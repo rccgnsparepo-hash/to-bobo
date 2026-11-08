@@ -384,12 +384,47 @@ export default function PrivacyCenterPage() {
               <span>Chat & Activity Indicators</span>
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Control what other people can see while you interact in direct messages.
+              Control what other people can see while you interact in direct messages. Both indicators are strictly reciprocal.
             </p>
           </div>
 
+          {/* Show when I'm typing (Reciprocal) */}
           <div className="p-3.5 rounded-2xl bg-secondary/40 border border-border/80 flex items-center justify-between">
-            <div>
+            <div className="pr-4">
+              <div className="text-xs font-bold text-foreground">Show when I'm typing</div>
+              <div className="text-[11px] text-muted-foreground">
+                Let others see when you type. Turning this off also hides when others are typing to you.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.typing_indicators !== false}
+              onChange={(e) => handleUpdate({ typing_indicators: e.target.checked })}
+              className="accent-lime-400 w-4 h-4 cursor-pointer shrink-0"
+              aria-label="Show when I'm typing"
+            />
+          </div>
+
+          {/* Show when I'm in a chat (Reciprocal Presence Peek) */}
+          <div className="p-3.5 rounded-2xl bg-secondary/40 border border-border/80 flex items-center justify-between">
+            <div className="pr-4">
+              <div className="text-xs font-bold text-foreground">Show when I'm in a chat</div>
+              <div className="text-[11px] text-muted-foreground">
+                Let others see when you have their chat open. Turning this off also hides their in-chat presence.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.show_chat_presence !== false}
+              onChange={(e) => handleUpdate({ show_chat_presence: e.target.checked })}
+              className="accent-lime-400 w-4 h-4 cursor-pointer shrink-0"
+              aria-label="Show when I'm in a chat"
+            />
+          </div>
+
+          {/* Read receipts */}
+          <div className="p-3.5 rounded-2xl bg-secondary/40 border border-border/80 flex items-center justify-between">
+            <div className="pr-4">
               <div className="text-xs font-bold text-foreground">Read receipts</div>
               <div className="text-[11px] text-muted-foreground">
                 Let senders know when you have viewed their incoming messages
@@ -399,22 +434,8 @@ export default function PrivacyCenterPage() {
               type="checkbox"
               checked={settings.read_receipts}
               onChange={(e) => handleUpdate({ read_receipts: e.target.checked })}
-              className="accent-lime-400 w-4 h-4 cursor-pointer"
-            />
-          </div>
-
-          <div className="p-3.5 rounded-2xl bg-secondary/40 border border-border/80 flex items-center justify-between">
-            <div>
-              <div className="text-xs font-bold text-foreground">Typing indicators</div>
-              <div className="text-[11px] text-muted-foreground">
-                Display the animated typing indicator while you compose a reply
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={settings.typing_indicators}
-              onChange={(e) => handleUpdate({ typing_indicators: e.target.checked })}
-              className="accent-lime-400 w-4 h-4 cursor-pointer"
+              className="accent-lime-400 w-4 h-4 cursor-pointer shrink-0"
+              aria-label="Read receipts"
             />
           </div>
         </section>

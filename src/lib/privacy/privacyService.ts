@@ -7,6 +7,7 @@ export type PrivacySettings = {
   content_visibility: "public" | "followers" | "close_friends";
   read_receipts: boolean;
   typing_indicators: boolean;
+  show_chat_presence: boolean;
   appear_in_search: boolean;
   disappearing_chat_default: "off" | "24h" | "7d" | "30d";
   updated_at?: string;
@@ -26,9 +27,50 @@ const DEFAULT_SETTINGS: PrivacySettings = {
   content_visibility: "public",
   read_receipts: true,
   typing_indicators: true,
+  show_chat_presence: true,
   appear_in_search: true,
   disappearing_chat_default: "off",
 };
+
+export type ChatPrivacyOverride = {
+  hideTyping: boolean;
+  hidePresence: boolean;
+};
+
+export function getChatPrivacyOverride(conversationId: string): ChatPrivacyOverride {
+  try {
+    const raw = localStorage.getItem(`flick:chat_privacy_override:${conversationId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        hideTyping: Boolean(parsed.hideTyping),
+        hidePresence: Boolean(parsed.hidePresence),
+      };
+    }
+  } catch {}
+  return { hideTyping: false, hidePresence: false };
+}
+
+export function setChatPrivacyOverride(
+  conversationId: string,
+  updates: Partial<ChatPrivacyOverride>
+): ChatPrivacyOverride {
+  const current = getChatPrivacyOverride(conversationId);
+  const next: ChatPrivacyOverride = {
+    ...current,
+    ...updates,
+  };
+  try {
+    localStorage.setItem(`flick:chat_privacy_override:${conversationId}`, JSON.stringify(next));
+    window.dispatchEvent(
+      new CustomEvent("flick:chat-privacy-override-updated", {
+        detail: { conversationId, ...next },
+      })
+    );
+  } catch {}
+  return next;
+}
+
 
 export async function getPrivacySettings(userId: string): Promise<PrivacySettings> {
   const localKey = `flick:privacy_settings:${userId}`;

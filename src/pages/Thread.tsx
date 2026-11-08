@@ -71,6 +71,14 @@ import { triggerUndoToast } from "@/components/ui/InteractiveMorphToast";
 import { FullEmojiPicker } from "@/components/common/FullEmojiPicker";
 import { AutocorrectBar } from "@/components/common/AutocorrectBar";
 import { applyInlineAutocorrect } from "@/lib/autocorrect";
+import { TypingBubble } from "@/components/chat/TypingBubble";
+import { ChatPresencePeek } from "@/components/chat/ChatPresencePeek";
+import {
+  typingPresenceService,
+  formatTypersLabel,
+  type ActiveTyper,
+  type ActivePresenceUser,
+} from "@/lib/chat/typingPresenceService";
 
 type Msg = {
   id: string;
@@ -130,6 +138,8 @@ export default function ThreadPage() {
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [peerTyping, setPeerTyping] = useState(false);
+  const [activeTypers, setActiveTypers] = useState<ActiveTyper[]>([]);
+  const [inChatUsers, setInChatUsers] = useState<ActivePresenceUser[]>([]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(null);
   const [reactionsMap, setReactionsMap] = useState<Record<string, Record<string, number>>>({});
@@ -189,6 +199,7 @@ export default function ThreadPage() {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordIntervalRef = useRef<number | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const { isUserOnline } = useOnlinePresence();
@@ -218,8 +229,30 @@ export default function ThreadPage() {
   const peerLiveSession = userId ? SpaceService.getUserLiveSession(userId) : null;
   const peerRoom = userId ? SpaceService.getUserAudioRoom(userId) : null;
 
-  const effectiveOnline = isPeerLive || peerTyping || isOnline || hasRecentMessage;
+  const isAnyPeerTyping = activeTypers.length > 0 || peerTyping;
+  const effectiveOnline = isPeerLive || isAnyPeerTyping || isOnline || hasRecentMessage;
   const typingRoomId = useMemo(() => (user && userId ? [user.id, userId].sort().join(":") : null), [user, userId]);
+
+  useEffect(() => {
+    if (!user || !typingRoomId) return;
+    typingPresenceService.setUser(user, profile);
+    typingPresenceService.openChat(typingRoomId);
+
+    const unsubscribe = typingPresenceService.subscribeToState(
+      ({ conversationId, typers, inChatUsers: inChat }) => {
+        if (conversationId === typingRoomId) {
+          setActiveTypers(typers);
+          setInChatUsers(inChat);
+          setPeerTyping(typers.length > 0);
+        }
+      }
+    );
+
+    return () => {
+      unsubscribe();
+      typingPresenceService.closeChat(typingRoomId);
+    };
+  }, [user, profile, typingRoomId]);
 
   const emitTypingSignal = (isTyping: boolean) => {
     if (!user || !userId || !typingRoomId) return;
@@ -467,8 +500,12 @@ export default function ThreadPage() {
   }, [userId]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [msgs.length, peerTyping]);
+    const el = scrollContainerRef.current;
+    const isAtBottom = el ? el.scrollHeight - el.scrollTop - el.clientHeight <= 120 : true;
+    if (isAtBottom) {
+      endRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [msgs.length, isAnyPeerTyping]);
 
   // Resolve private DM attachment paths into short-lived signed URLs.
   useEffect(() => {
@@ -520,6 +557,9 @@ export default function ThreadPage() {
     if (isActivelyTypingRef.current) {
       isActivelyTypingRef.current = false;
       emitTypingSignal(false);
+    }
+    if (typingRoomId) {
+      typingPresenceService.onMessageSent(typingRoomId);
     }
     if (typingInactivityTimerRef.current) {
       window.clearTimeout(typingInactivityTimerRef.current);
@@ -702,6 +742,10 @@ export default function ThreadPage() {
       saveChatTextDraft(userId, finalVal);
     }
     if (!user || !userId) return;
+
+    if (typingRoomId) {
+      typingPresenceService.onKeystroke(typingRoomId, finalVal);
+    }
 
     if (!v.trim()) {
       if (isActivelyTypingRef.current) {
@@ -1164,7 +1208,7 @@ export default function ThreadPage() {
 
   return (
     <div
-      className="flex flex-col h-full relative min-w-0 overflow-hidden bg-background"
+      className="flex flex-col flex-1 h-full min-h-0 relative min-w-0 overflow-hidden bg-background"
       style={{
         ...(bg
           ? { backgroundImage: `url(${bg})`, backgroundSize: "cover", backgroundPosition: "center" }
@@ -1172,8 +1216,13 @@ export default function ThreadPage() {
         fontFamily: FONT_MAP[fontFamily] ?? undefined,
       }}
     >
+      {/* Subtle wallpaper darkening scrim so chat bubbles and UI elements remain high-contrast */}
+      {bg && (
+        <div className="absolute inset-0 bg-black/45 backdrop-blur-[0.5px] pointer-events-none z-0" />
+      )}
+
       {/* Modern iOS Top Navigation Header */}
-      <header className="shrink-0 sticky top-0 z-20 bg-background/85 backdrop-blur-xl border-b border-border/80 px-3 py-2.5 flex items-center justify-between min-w-0 shadow-sm">
+      <header className="shrink-0 sticky top-0 z-20 bg-background/85 backdrop-blur-xl border-b border-border/80 px-3 py-2.5 flex items-center justify-between min-w-0 shadow-sm relative">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <Link
             to="/messages"
@@ -1200,7 +1249,16 @@ export default function ThreadPage() {
                 <span className="text-[10px] text-muted-foreground font-normal">@{other?.handle}</span>
               </div>
               <div className="text-[11px] flex items-center gap-1.5 leading-none mt-0.5">
-                {peerTyping ? (
+                {activeTypers.length > 0 ? (
+                  <span className="text-snap font-semibold flex items-center gap-1">
+                    <span className="flex gap-0.5">
+                      <span className="w-1 h-1 bg-snap rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
+                      <span className="w-1 h-1 bg-snap rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
+                      <span className="w-1 h-1 bg-snap rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
+                    </span>
+                    <span>{formatTypersLabel(activeTypers)}</span>
+                  </span>
+                ) : peerTyping ? (
                   <span className="text-snap font-semibold flex items-center gap-1">
                     <span className="flex gap-0.5">
                       <span className="w-1 h-1 bg-snap rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
@@ -1336,18 +1394,42 @@ export default function ThreadPage() {
           </button>
 
           {/* Chat Background Wallpaper Picker */}
-          <button
-            onClick={() => bgInputRef.current?.click()}
-            className={`p-2 rounded-full transition ${
-              bg
-                ? "text-snap bg-snap/20 border border-snap/40"
-                : "text-muted-foreground hover:text-foreground hover:bg-secondary"
-            }`}
-            title={bg ? "Change chat wallpaper (Active)" : "Set chat wallpaper"}
-            aria-label="Set chat background image"
-          >
-            <ImageIcon className="w-4 h-4" />
-          </button>
+          <div className="relative flex items-center">
+            <button
+              onClick={() => bgInputRef.current?.click()}
+              className={`p-2 rounded-full transition ${
+                bg
+                  ? "text-snap bg-snap/20 border border-snap/40"
+                  : "text-muted-foreground hover:text-foreground hover:bg-secondary"
+              }`}
+              title={bg ? "Change chat wallpaper (Active)" : "Set chat wallpaper"}
+              aria-label="Set chat background image"
+            >
+              <ImageIcon className="w-4 h-4" />
+            </button>
+            {bg && (
+              <button
+                type="button"
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  setBg(null);
+                  localStorage.removeItem(`flick:chat_bg:${userId}`);
+                  if (user && userId) {
+                    await supabase.from("chat_settings").upsert(
+                      { owner_id: user.id, peer_id: userId, bg_url: null, updated_at: new Date().toISOString() },
+                      { onConflict: "owner_id,peer_id" },
+                    );
+                  }
+                  toast.success("Wallpaper reset to default");
+                }}
+                className="w-4 h-4 -ml-2 -mt-3 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center transition shadow-sm z-10 cursor-pointer"
+                title="Remove wallpaper (Reset default)"
+                aria-label="Remove custom wallpaper"
+              >
+                <X className="w-2.5 h-2.5 stroke-[3]" />
+              </button>
+            )}
+          </div>
           <input
             ref={bgInputRef}
             type="file"
@@ -1443,9 +1525,12 @@ export default function ThreadPage() {
 
       {/* Main Message Stream */}
       <div
-        className="flex-1 overflow-y-auto px-3 sm:px-4 md:px-6 py-6 space-y-3 min-h-0 overscroll-contain"
+        ref={scrollContainerRef}
+        className="flex-1 flex flex-col overflow-y-auto px-3 sm:px-4 md:px-6 py-4 space-y-3 min-h-0 overscroll-contain relative z-10"
         style={{ fontSize: `${fontScale}rem` }}
       >
+        {/* Spacer that pushes message stream to bottom above the composer when few messages */}
+        <div className="flex-1 min-h-2" />
         {msgs.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full text-center py-16 text-muted-foreground space-y-3">
             <Avatar url={other?.avatar_url} name={other?.display_name} size={64} ring />
@@ -1878,22 +1963,32 @@ export default function ThreadPage() {
           })}
         </AnimatePresence>
 
-        {/* Peer Typing Bubble */}
-        {peerTyping && (
-          <motion.div
-            initial={{ opacity: 0, y: 5 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            className="flex items-center gap-2"
-          >
-            <Avatar url={other?.avatar_url} name={other?.display_name} size={28} />
-            <div className="bg-secondary/90 border border-white/10 rounded-2xl rounded-bl-sm px-3.5 py-2 flex items-center gap-1 shadow-sm">
-              <span className="w-1.5 h-1.5 bg-snap rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-              <span className="w-1.5 h-1.5 bg-snap rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-              <span className="w-1.5 h-1.5 bg-snap rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
-            </div>
-          </motion.div>
-        )}
+        {/* In-chat presence peek */}
+        <ChatPresencePeek
+          inChatUsers={inChatUsers}
+          defaultAvatarUrl={other?.avatar_url}
+          defaultName={other?.display_name}
+        />
+
+        {/* Snapchat-style typing bubble */}
+        <TypingBubble
+          typers={
+            activeTypers.length > 0
+              ? activeTypers
+              : peerTyping
+              ? [
+                  {
+                    sender_id: other?.id || "peer",
+                    display_name: other?.display_name,
+                    avatar_url: other?.avatar_url,
+                    lastSeenAt: Date.now(),
+                  },
+                ]
+              : []
+          }
+          defaultAvatarUrl={other?.avatar_url}
+          defaultName={other?.display_name}
+        />
 
         <div ref={endRef} />
       </div>
@@ -2005,7 +2100,7 @@ export default function ThreadPage() {
           e.preventDefault();
           send();
         }}
-        className="shrink-0 sticky bottom-0 z-20 bg-[#0d0f17]/95 backdrop-blur-2xl border-t border-white/10 px-3 sm:px-4 py-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] flex items-center gap-2 min-w-0"
+        className="shrink-0 mt-auto sticky bottom-0 z-20 bg-[#0d0f17]/95 backdrop-blur-2xl border-t border-white/10 px-3 sm:px-4 py-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] flex items-center gap-2 min-w-0"
       >
         {/* User avatar on composer left (as in design) */}
         <div className="shrink-0 hidden sm:block">
@@ -2085,7 +2180,10 @@ export default function ThreadPage() {
               <input
                 value={text}
                 onChange={(e) => onType(e.target.value)}
-                onBlur={() => emitTypingSignal(false)}
+                onBlur={() => {
+                  if (typingRoomId) typingPresenceService.onComposerBlur(typingRoomId);
+                  emitTypingSignal(false);
+                }}
                 placeholder="Send a flick message…"
                 className="bg-transparent flex-1 text-sm focus:outline-none placeholder:text-zinc-500 min-w-0 text-white"
               />
@@ -2211,7 +2309,7 @@ export default function ThreadPage() {
                         localStorage.removeItem(`flick:chat_bg:${userId}`);
                         if (user && userId) {
                           await supabase.from("chat_settings").upsert(
-                            { owner_id: user.id, peer_id: userId, background_url: null, updated_at: new Date().toISOString() },
+                            { owner_id: user.id, peer_id: userId, bg_url: null, updated_at: new Date().toISOString() },
                             { onConflict: "owner_id,peer_id" },
                           );
                         }
@@ -2262,6 +2360,17 @@ export default function ThreadPage() {
         peer={other}
         hasWallpaper={Boolean(bg)}
         onSetWallpaper={() => bgInputRef.current?.click()}
+        onResetWallpaper={async () => {
+          setBg(null);
+          localStorage.removeItem(`flick:chat_bg:${userId}`);
+          if (user && userId) {
+            await supabase.from("chat_settings").upsert(
+              { owner_id: user.id, peer_id: userId, bg_url: null, updated_at: new Date().toISOString() },
+              { onConflict: "owner_id,peer_id" },
+            );
+          }
+          toast.success("Wallpaper reset to default");
+        }}
         onStartCall={(type) => handleStartCall(type)}
         onSearchInChat={() => setShowSearch(true)}
         onDeleted={() => {

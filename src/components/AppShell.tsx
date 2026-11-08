@@ -458,7 +458,7 @@ export function AppShell() {
         ref={viewportRef}
         data-app-viewport
         className={`flex-1 min-w-0 min-h-0 bg-background relative z-10 overflow-x-hidden no-scrollbar ${
-          fullBleed ? "overflow-y-hidden h-full" : "overflow-y-auto"
+          fullBleed ? "overflow-y-hidden h-full flex flex-col" : "overflow-y-auto"
         }`}
       >
         {/* Offline Audio & Visual Alert Banner */}
@@ -515,7 +515,7 @@ export function AppShell() {
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className={`w-full overflow-x-hidden ${
               fullBleed
-                ? "h-full"
+                ? "h-full flex flex-col flex-1 min-h-0"
                 : `mx-auto max-w-[640px] lg:max-w-none lg:px-8 xl:px-10 ${chrome ? "pb-28 lg:pb-10" : ""}`
             }`}
             drag={chrome && currentIdx >= 0 ? "x" : false}

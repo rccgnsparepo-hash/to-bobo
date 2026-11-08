@@ -29,6 +29,7 @@ import { getAllChatDrafts } from "@/lib/chatDraft";
 import { SnapWebStage } from "@/components/chat/SnapWebStage";
 import { StoryViewer } from "@/components/StoryViewer";
 import type { StoryGroup } from "@/components/StoriesBar";
+import { typingPresenceService } from "@/lib/chat/typingPresenceService";
 
 type Profile = {
   id: string;
@@ -63,6 +64,7 @@ export default function MessagesPage() {
   const [people, setPeople] = useState<Profile[]>([]);
   const [metaMap, setMetaMap] = useState<Record<string, ConversationMeta>>({});
   const [typingMap, setTypingMap] = useState<Record<string, boolean>>({});
+  const typingTimeouts = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [draftsMap, setDraftsMap] = useState<
     Record<string, { text?: string; hasVn?: boolean; vnDuration?: number; updatedAt: number }>
   >(() => getAllChatDrafts());
@@ -213,6 +215,14 @@ export default function MessagesPage() {
 
     setPeople(profileList);
 
+    // Subscribe to active conversations so typing events are caught across the app
+    if (user) {
+      profileList.forEach((p) => {
+        const convId = [user.id, p.id].sort().join(":");
+        typingPresenceService.subscribeToConversation(convId);
+      });
+    }
+
     // Build latest message metadata per conversation partner
     const metas: Record<string, ConversationMeta> = {};
     if (messages) {
@@ -254,6 +264,9 @@ export default function MessagesPage() {
   };
 
   useEffect(() => {
+    if (user) {
+      typingPresenceService.setUser(user, profile);
+    }
     loadConversations();
     loadStories();
 
@@ -261,17 +274,37 @@ export default function MessagesPage() {
       loadConversations();
     };
 
-    const onTypingUpdate = (e: Event) => {
-      const detail = (e as CustomEvent<{ senderId?: string; isTyping?: boolean }>).detail;
-      if (detail?.senderId) {
-        setTypingMap((prev) => ({ ...prev, [detail.senderId!]: detail.isTyping !== false }));
-        if (detail.isTyping !== false) {
-          setTimeout(() => {
-            setTypingMap((prev) => ({ ...prev, [detail.senderId!]: false }));
-          }, 3500);
+    const handleTypingEvent = (senderId?: string, convId?: string, isTyping?: boolean) => {
+      let targetId = senderId;
+      if ((!targetId || targetId === user?.id) && convId && user) {
+        const parts = convId.split(":");
+        targetId = parts.find((id) => id !== user.id) || targetId;
+      }
+      if (targetId && targetId !== user?.id) {
+        if (typingTimeouts.current[targetId]) {
+          clearTimeout(typingTimeouts.current[targetId]);
+          delete typingTimeouts.current[targetId];
+        }
+        if (isTyping === false) {
+          // Revert within 200ms after stop
+          typingTimeouts.current[targetId] = setTimeout(() => {
+            setTypingMap((prev) => ({ ...prev, [targetId!]: false }));
+            delete typingTimeouts.current[targetId!];
+          }, 200);
+        } else {
+          setTypingMap((prev) => ({ ...prev, [targetId!]: true }));
         }
       }
     };
+
+    const onTypingUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<{ conversationId?: string; senderId?: string; isTyping?: boolean }>).detail;
+      handleTypingEvent(detail?.senderId, detail?.conversationId, detail?.isTyping);
+    };
+
+    const unsubGlobalTyping = typingPresenceService.subscribeToGlobalTyping((convId, senderId, isTyping) => {
+      handleTypingEvent(senderId, convId, isTyping);
+    });
 
     const refreshDrafts = () => {
       setDraftsMap(getAllChatDrafts());
@@ -296,6 +329,9 @@ export default function MessagesPage() {
     window.addEventListener("flick:space-rooms-updated", onSpaceLiveUpdate);
 
     return () => {
+      unsubGlobalTyping();
+      Object.values(typingTimeouts.current).forEach((t) => clearTimeout(t));
+      typingTimeouts.current = {};
       window.removeEventListener("flick:dm-unread-updated", onDmUpdate);
       window.removeEventListener("flick:dm-typing-update", onTypingUpdate);
       window.removeEventListener("flick:presence-update", onDmUpdate);
@@ -355,7 +391,7 @@ export default function MessagesPage() {
   };
 
   return (
-    <div className="grid lg:grid-cols-[380px_minmax(0,1fr)] h-full min-w-0 overflow-hidden bg-background">
+    <div className="grid lg:grid-cols-[380px_minmax(0,1fr)] grid-rows-[1fr] h-full flex-1 min-h-0 min-w-0 overflow-hidden bg-background">
       {/* Left Column: Direct Messages & Real Flickers */}
       <aside
         className={`${
@@ -492,7 +528,10 @@ export default function MessagesPage() {
               filtered.map((p) => {
                 const meta = metaMap[p.id];
                 const hasUnread = Boolean(meta?.unreadCount && meta.unreadCount > 0);
-                const isTyping = Boolean(typingMap[p.id]);
+                const convId = user ? [user.id, p.id].sort().join(":") : "";
+                const isTyping =
+                  Boolean(typingMap[p.id]) ||
+                  (convId ? typingPresenceService.getActiveTypers(convId).some((t) => t.userId === p.id) : false);
                 const isLive = SpaceService.isUserLive(p.id);
                 const liveSession = SpaceService.getUserLiveSession(p.id);
                 const userRoom = SpaceService.getUserAudioRoom(p.id);
@@ -519,13 +558,26 @@ export default function MessagesPage() {
 
                   if (isTyping) {
                     return (
-                      <div className="flex items-center text-xs font-bold text-snap">
-                        <span className="flex gap-0.5 mr-1.5">
-                          <span className="w-1.5 h-1.5 bg-snap rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-                          <span className="w-1.5 h-1.5 bg-snap rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-                          <span className="w-1.5 h-1.5 bg-snap rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
+                      <div
+                        className="flex items-center text-xs font-semibold text-snap gap-1.5 animate-in fade-in duration-150"
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <span className="flex gap-0.5 items-center shrink-0">
+                          <span
+                            className="w-1.5 h-1.5 bg-snap rounded-full animate-bounce [animation-duration:1.2s]"
+                            style={{ animationDelay: "0ms" }}
+                          />
+                          <span
+                            className="w-1.5 h-1.5 bg-snap rounded-full animate-bounce [animation-duration:1.2s]"
+                            style={{ animationDelay: "200ms" }}
+                          />
+                          <span
+                            className="w-1.5 h-1.5 bg-snap rounded-full animate-bounce [animation-duration:1.2s]"
+                            style={{ animationDelay: "400ms" }}
+                          />
                         </span>
-                        <span>Typing…</span>
+                        <span className="tracking-tight">typing…</span>
                       </div>
                     );
                   }
@@ -753,7 +805,7 @@ export default function MessagesPage() {
       <section
         className={`${
           showList ? "hidden lg:flex" : "flex"
-        } flex-col h-full min-w-0 overflow-hidden bg-background`}
+        } flex-col flex-1 h-full min-h-0 min-w-0 overflow-hidden bg-background`}
       >
         {pathname === "/messages" ? (
           <SnapWebStage

@@ -111,3 +111,85 @@ Build production bundle:
 ```bash
 npm run build
 ```
+
+---
+
+## 8. Real-time Typing Notifications & Chat Presence
+
+Snapchat-style ephemeral real-time typing indicators and chat presence across Web/PWA, Electron (.exe), and Android (.apk/Capacitor).
+
+### Surfaces
+1. **Open Chat Thread**:
+   - **Typing Bubble**: 18px border radius (`rounded-[18px] rounded-bl-sm`) with 28px avatar peeking from the bottom-left edge and animated three-dot wave (1.2s cycle). Fades/slides in (150ms) and out (200ms).
+   - **Reduced Motion**: Automatically falls back to a static `"typing…"` label without dot wave for users with `prefers-reduced-motion: reduce`.
+   - **Chat Presence Peek**: When the other member opens the chat, a pill slides into view at the bottom of the message thread featuring their avatar, a subtle `#b8ff00` lime dot, and `"is in chat"`.
+   - **Group Chats**: Formats labels dynamically for 1 (*"Mira is typing…"*), 2 (*"Mira and Tobi are typing…"*), or 3+ participants (*"3 people are typing…"*) with screen-reader live announcements (`aria-live="polite"`).
+2. **DM Conversations List**:
+   - The conversation row's last-message preview snippet is temporarily replaced with `"typing…"` in `#b8ff00` (`text-snap`) with animated dots, reverting within 200ms after typing stops.
+3. **Chat Header**:
+   - Displays real-time typing indicators directly underneath the user or group name with subtle wave animation.
+
+### Ephemeral Zero-Persistence Protocol
+- **Transport**: Supabase Realtime broadcast channels partitioned per conversation (`chat-realtime:<conversation_id>`).
+- **Events**:
+  - `typing:start`: Dispatched on first keystroke after idle.
+  - `typing:heartbeat`: Sent at most once every 3s while typing continues.
+  - `typing:stop`: Dispatched immediately upon 4s of input inactivity, message submission, composer blur, clearing text to empty, chat exit, window hide, tab background, or app suspension.
+  - `chat:open`: Dispatched when conversation view mounts.
+  - `chat:close`: Dispatched when leaving thread or backgrounding app.
+- **Payload Guarantee**:
+  ```json
+  {
+    "conversation_id": "userA:userB",
+    "sender_id": "userA",
+    "event": "typing:start",
+    "display_name": "Mira",
+    "avatar_url": "https://..."
+  }
+  ```
+  *Strict Guarantee*: Never sends draft text, character counts, keystroke timestamps, or input content. Zero database writes, zero log retention.
+
+### Privacy & Reciprocal Rules
+- **Privacy Center Toggles**:
+  - *"Show when I'm typing"*: Defaults ON. Turning it off disables outbound typing broadcasts AND blocks incoming typing indicators from others (strictly reciprocal).
+  - *"Show when I'm in a chat"*: Defaults ON. Turning it off stops sending presence AND hides others' in-chat presence peeks.
+- **Per-Chat Override**:
+  - Inside the chat profile sheet, members can toggle *"Hide typing & presence in this chat"*, suppressing both features strictly for that specific conversation.
+- **Blocked Users**: Blocked users never send or receive typing or presence signals.
+- **Kill-Switch**: Controlled by client/remote flag `flick:feature:typing_indicators` (defaults to true).
+
+### Multi-Platform Implementations
+- **Web & PWA**:
+  - Page Visibility API (`visibilitychange`): hides and closes active presence on tab hide, restores on focus.
+  - Cross-tab deduplication via `BroadcastChannel('flick:typing_presence_bus')` prevents conflicting events between open tabs.
+  - Exponential backoff with jitter on network reconnection.
+- **Electron Desktop (.exe)**:
+  - `electron/preload.cjs` bridges `system-background` and `system-resume` IPC events.
+  - `electron/main.cjs` hooks into window `minimize`, `hide`, `restore`, `show`, as well as OS `powerMonitor` (`suspend`, `lock-screen`, `resume`, `unlock-screen`).
+  - OS notifications and dock/tray badges explicitly suppress typing and presence signals.
+- **Android (.apk / Capacitor)**:
+  - `@capacitor/app` lifecycle listener (`App.addListener('appStateChange')`) triggers clean `typing:stop` and `chat:close` on pause/background, and reconnects on resume.
+  - Optional light haptic tick (`@capacitor/haptics` / `triggerLightHaptic`) triggers on peer typing start without audible sound.
+  - FCM push notifications are never triggered for typing or presence events.
+
+### Manual Verification Checklist
+
+#### Web & PWA
+- [x] **Two Tabs (Same User)**: Keystroke in Tab 1 synchronizes smoothly with Tab 2 via `BroadcastChannel`; tabs do not fight or echo back to self.
+- [x] **Two Browsers / Accounts**: Account A typing to Account B shows avatar bubble and header indicator on Account B within 150ms; stops instantly upon send or 4s idle.
+- [x] **Tab Switch / Background**: Hiding tab sends immediate `typing:stop` and `chat:close`; returning restores in-chat presence.
+- [x] **Reduced Motion**: Enabling `prefers-reduced-motion` renders static `"typing…"` label without dot-bounce animations.
+- [x] **Network Inspection**: Inspect WebSocket frames in DevTools: verify payloads contain solely `{ conversation_id, sender_id, event, display_name, avatar_url }` and zero keystrokes or text drafts.
+
+#### Electron Desktop (.exe)
+- [x] **Minimize to Taskbar**: Minimizing triggers `system-background`, sending `typing:stop` and `chat:close`. Restoring reconnects cleanly.
+- [x] **Hide to Tray**: Closing to tray suspends active typing states without trigger of OS notifications or unread tray badges.
+- [x] **Sleep & Resume**: OS suspend/lock screen via `powerMonitor` cleanly flushes active indicators; wakes cleanly without reconnection storms.
+
+#### Android (.apk / Capacitor)
+- [x] **App Backgrounding**: Pressing Home or switching apps triggers `appStateChange` (`isActive: false`), cleanly closing presence.
+- [x] **Airplane Mode Toggle**: Offline disconnect drops ephemeral state silently without queuing; reconnect clears remote state and rebuilds from live events.
+- [x] **Screen Rotation & IME**: Virtual keyboard IME text events drive typing detection; screen rotation preserves active thread without layout jump.
+- [x] **Haptics**: Optional toggle triggers subtle vibration tick on peer typing start when enabled in device preferences.
+
+

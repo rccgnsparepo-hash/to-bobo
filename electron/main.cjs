@@ -134,6 +134,30 @@ function createWindow() {
     }
   });
 
+  mainWindow.on("minimize", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("system-background");
+    }
+  });
+
+  mainWindow.on("restore", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("system-resume");
+    }
+  });
+
+  mainWindow.on("hide", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("system-background");
+    }
+  });
+
+  mainWindow.on("show", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("system-resume");
+    }
+  });
+
   // Minimize to System Tray when user clicks the Close (X) button
   mainWindow.on("close", (event) => {
     if (!isQuitting) {
@@ -223,8 +247,18 @@ app.whenReady().then(() => {
     });
   }
 
-  // Telegram-style notification trigger on system wake / resume / unlock
+  // Telegram-style notification trigger on system wake / resume / unlock & backgrounding
   if (powerMonitor) {
+    powerMonitor.on("suspend", () => {
+      if (mainWindow) {
+        mainWindow.webContents.send("system-background");
+      }
+    });
+    powerMonitor.on("lock-screen", () => {
+      if (mainWindow) {
+        mainWindow.webContents.send("system-background");
+      }
+    });
     powerMonitor.on("resume", () => {
       if (mainWindow) {
         mainWindow.webContents.send("system-resume");

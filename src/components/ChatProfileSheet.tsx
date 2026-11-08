@@ -17,6 +17,7 @@ import {
   Image as ImageIcon,
   ExternalLink,
   X,
+  EyeOff,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
@@ -24,6 +25,7 @@ import { createPortal } from "react-dom";
 import { Avatar } from "./Avatar";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { getChatPrivacyOverride, setChatPrivacyOverride } from "@/lib/privacy/privacyService";
 
 type Profile = { id: string; handle: string; display_name: string; avatar_url: string | null; bio?: string | null };
 
@@ -36,6 +38,7 @@ export function ChatProfileSheet({
   onSearchInChat,
   hasWallpaper,
   onSetWallpaper,
+  onResetWallpaper,
 }: {
   open: boolean;
   onClose: () => void;
@@ -45,6 +48,7 @@ export function ChatProfileSheet({
   onSearchInChat?: () => void;
   hasWallpaper?: boolean;
   onSetWallpaper?: () => void;
+  onResetWallpaper?: () => void;
 }) {
   const [menu, setMenu] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -52,12 +56,17 @@ export function ChatProfileSheet({
   const [disappearSec, setDisappearSec] = useState<number | null>(null);
   const [mediaTabOpen, setMediaTabOpen] = useState(false);
   const [sharedMedia, setSharedMedia] = useState<{ id: string; media_url: string | null; media_type: string | null; created_at: string; content?: string }[]>([]);
+  const [hideTypingAndPresence, setHideTypingAndPresence] = useState(false);
 
   useEffect(() => {
     if (!open || !peer) return;
     (async () => {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) return;
+      const conversationId = [u.user.id, peer.id].sort().join(":");
+      const override = getChatPrivacyOverride(conversationId);
+      setHideTypingAndPresence(override.hideTyping && override.hidePresence);
+
       const [{ data: m }, { data: b }, { data: cs }, { data: msgs }] = await Promise.all([
         supabase.from("muted_chats").select("peer_id").eq("owner_id", u.user.id).eq("peer_id", peer.id).maybeSingle(),
         supabase.from("blocks").select("blocked_id").eq("blocker_id", u.user.id).eq("blocked_id", peer.id).maybeSingle(),
@@ -76,6 +85,24 @@ export function ChatProfileSheet({
       setSharedMedia((msgs ?? []) as typeof sharedMedia);
     })();
   }, [open, peer]);
+
+  const toggleHideTypingAndPresence = async () => {
+    if (!peer) return;
+    const { data: u } = await supabase.auth.getUser();
+    if (!u.user) return;
+    const conversationId = [u.user.id, peer.id].sort().join(":");
+    const nextVal = !hideTypingAndPresence;
+    setHideTypingAndPresence(nextVal);
+    setChatPrivacyOverride(conversationId, {
+      hideTyping: nextVal,
+      hidePresence: nextVal,
+    });
+    toast.success(
+      nextVal
+        ? "Typing & presence hidden in this chat"
+        : "Typing & presence enabled in this chat"
+    );
+  };
 
   const toggleMute = async () => {
     if (!peer) return;
@@ -288,13 +315,30 @@ export function ChatProfileSheet({
               <Row
                 icon={ImageIcon}
                 label="Chat Wallpaper"
-                right={hasWallpaper ? "Custom ›" : "Default ›"}
+                right={hasWallpaper ? "Change (Custom) ›" : "Default ›"}
                 onClick={() => {
                   onClose();
                   onSetWallpaper?.();
                 }}
               />
+              {hasWallpaper && onResetWallpaper && (
+                <Row
+                  icon={X}
+                  label="Remove Wallpaper"
+                  right="Reset to default"
+                  dim
+                  onClick={() => {
+                    onResetWallpaper();
+                  }}
+                />
+              )}
               <DisappearingRow value={disappearSec} onChange={setDisappear} />
+              <Row
+                icon={EyeOff}
+                label="Hide typing & presence in this chat"
+                right={hideTypingAndPresence ? "On" : "Off"}
+                onClick={toggleHideTypingAndPresence}
+              />
               <Row
                 icon={BellOff}
                 label={muted ? "Muted" : "Notifications on"}

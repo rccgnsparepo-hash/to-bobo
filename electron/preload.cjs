@@ -47,3 +47,9 @@ ipcRenderer.on("navigate-to", (_event, targetUrl) => {
 ipcRenderer.on("system-resume", () => {
   window.dispatchEvent(new CustomEvent("flick:system-resume"));
 });
+
+// Forward system background events for typing:stop and chat:close
+ipcRenderer.on("system-background", () => {
+  window.dispatchEvent(new CustomEvent("flick:platform-background"));
+});
+
