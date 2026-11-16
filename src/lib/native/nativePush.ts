@@ -30,9 +30,9 @@ export async function setupNativeAndroidPush(userId?: string) {
       console.log("[NativePush] Device registered with FCM token:", token.value);
       if (userId) {
         try {
-          await supabase
+          await (supabase as any)
             .from("profiles")
-            .update({ fcm_token: token.value } as Record<string, unknown>)
+            .update({ fcm_token: token.value })
             .eq("id", userId);
         } catch {
           /* optional column */

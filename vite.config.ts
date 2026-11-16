@@ -11,11 +11,12 @@ function wallpaperApiProxyPlugin() {
     name: "wallpaper-api-proxy",
     configureServer(server: any) {
       server.middlewares.use("/api/wallpapers", async (req: any, res: any) => {
+        let page = 1;
         try {
           const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
           const q = (url.searchParams.get("q") || "").trim();
           const category = (url.searchParams.get("category") || "all").trim();
-          const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
+          page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
           const searchTerm = q || (category !== "all" && category !== "All" ? category : "toplist");
           
           const rawResults: any[] = [];

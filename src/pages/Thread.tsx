@@ -73,6 +73,7 @@ import { AutocorrectBar } from "@/components/common/AutocorrectBar";
 import { applyInlineAutocorrect } from "@/lib/autocorrect";
 import { TypingBubble } from "@/components/chat/TypingBubble";
 import { ChatPresencePeek } from "@/components/chat/ChatPresencePeek";
+import { triggerLightHaptic } from "@/lib/haptics";
 import {
   typingPresenceService,
   formatTypersLabel,
@@ -1871,12 +1872,16 @@ export default function ThreadPage() {
                           {m.read_at ? (
                             <>
                               <span className="text-[9px] font-medium text-snap">Read</span>
-                              <CheckCheck className="w-3.5 h-3.5 text-snap" title="Read" />
+                              <span title="Read" className="inline-flex">
+                                <CheckCheck className="w-3.5 h-3.5 text-snap" />
+                              </span>
                             </>
                           ) : (
                             <>
                               <span className="text-[9px] text-zinc-400">Sent</span>
-                              <Check className="w-3 h-3 text-zinc-400" title="Sent" />
+                              <span title="Sent" className="inline-flex">
+                                <Check className="w-3 h-3 text-zinc-400" />
+                              </span>
                             </>
                           )}
                         </span>

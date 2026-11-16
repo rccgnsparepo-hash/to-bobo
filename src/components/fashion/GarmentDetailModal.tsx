@@ -93,8 +93,8 @@ export function GarmentDetailModal({ garment, currency, onClose, onEquip, isEqui
             </p>
 
             <div className="text-xs text-foreground/80 space-y-1">
-              <div><strong className="text-foreground">Material:</strong> {garment.material}</div>
-              <div><strong className="text-foreground">Seller:</strong> {garment.seller}</div>
+              <div><strong className="text-foreground">Material:</strong> {garment.materials}</div>
+              <div><strong className="text-foreground">Seller:</strong> {garment.brand}</div>
             </div>
           </div>
         </div>

@@ -172,7 +172,7 @@ export async function sendDesktopNotification({
           renotify: true,
           vibrate: [120, 60, 120],
           data: { url: targetUrl },
-        });
+        } as NotificationOptions & { renotify?: boolean; vibrate?: number[] });
         swHandled = true;
       } else if (navigator.serviceWorker.controller) {
         navigator.serviceWorker.controller.postMessage({

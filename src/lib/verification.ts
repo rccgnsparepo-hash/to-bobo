@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
 import { notify } from "@/lib/notify";
 import { playSound } from "@/lib/soundEngine";
 import { trigger3DToast } from "@/components/ui/Auth3DToast";
@@ -315,7 +316,7 @@ export async function submitVerificationApplication(
         theme: {
           ...currentTheme,
           verification_application: fullApp,
-        },
+        } as unknown as Json,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "user_id" }
@@ -400,7 +401,7 @@ export async function approveVerification(
         theme: {
           ...currentTheme,
           verification_application: updatedApp,
-        },
+        } as unknown as Json,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "user_id" }
@@ -494,7 +495,7 @@ export async function requestAdditionalInfo(
         theme: {
           ...currentTheme,
           verification_application: updatedApp,
-        },
+        } as unknown as Json,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "user_id" }
@@ -587,7 +588,7 @@ export async function rejectVerification(
         theme: {
           ...currentTheme,
           verification_application: updatedApp,
-        },
+        } as unknown as Json,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "user_id" }
@@ -676,7 +677,7 @@ export async function revokeVerification(
         theme: {
           ...currentTheme,
           verification_application: updatedApp,
-        },
+        } as unknown as Json,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "user_id" }

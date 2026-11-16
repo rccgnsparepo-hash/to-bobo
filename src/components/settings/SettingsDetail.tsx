@@ -308,7 +308,7 @@ export function SettingsDetail({
     const body = "Hey! Testing your custom audio notification sounds.";
     if (typeof window !== "undefined" && window.electronAPI?.showNotification) {
       window.electronAPI.showNotification({ title, body, url: "/messages" });
-      window.electronAPI.flashFrame();
+      window.electronAPI.flashFrame?.();
     } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
       new Notification(title, { body, icon: "/icon-512.png" });
     }

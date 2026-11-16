@@ -5,6 +5,7 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
 import type {
   ClassRoom,
   ClassMember,
@@ -74,7 +75,10 @@ export class FlickClassService {
     try {
       const { data, error } = await supabase
         .from("class_rooms")
-        .insert(roomPayload)
+        .insert({
+          ...roomPayload,
+          slides_data: slides as unknown as Json,
+        })
         .select("*")
         .single();
 
@@ -198,7 +202,7 @@ export class FlickClassService {
       await supabase
         .from("class_rooms")
         .update({
-          slides_data: slides,
+          slides_data: slides as unknown as Json,
           total_slides: slides.length,
           updated_at: new Date().toISOString(),
         })

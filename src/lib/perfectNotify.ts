@@ -1,5 +1,5 @@
 import { notificationAudio } from "@/lib/notificationAudio";
-import { triggerNotchNotification } from "@/lib/notchNotification";
+import { triggerNotchNotification, type NotchNotificationItem } from "@/lib/notchNotification";
 import { supabase } from "@/integrations/supabase/client";
 
 export type NotifyKind =
@@ -21,7 +21,7 @@ export type NotifyInput = {
   title?: string;
   message?: string;
   url?: string;
-  actor?: { id?: string; handle?: string | null; display_name?: string | null } | null;
+  actor?: { id?: string; handle?: string | null; display_name?: string | null; avatar_url?: string | null } | null;
   data?: Record<string, unknown>;
   recipients?: string[];
   dedupe_id?: string | null;
@@ -59,8 +59,15 @@ export async function perfectNotify(input: NotifyInput) {
 
     // 1) In-app banner + visual
     try {
+      const notchKind: NotchNotificationItem["kind"] =
+        input.kind === "reaction"
+          ? "like"
+          : input.kind === "follow" || input.kind === "verification" || input.kind === "other"
+            ? "system"
+            : input.kind;
+
       triggerNotchNotification({
-        kind: input.kind,
+        kind: notchKind,
         title: title,
         message: body,
         url: input.url,

@@ -325,7 +325,7 @@ export function StoryViewer({
     }
   };
 
-  const handleQuickReaction = (emoji: string) => {
+  const handleQuickReaction = async (emoji: string) => {
     if (!seg) return;
     const currentAuthorId = seg?.author_id || group?.author?.id;
     // STRICT RULE: An author can NEVER react to their own story!
@@ -342,7 +342,7 @@ export function StoryViewer({
     };
     
     // addStoryReaction safely records the viewer's reaction and notifies author
-    const updated = addStoryReaction(seg.id, actor, emoji, currentAuthorId);
+    const updated = await addStoryReaction(seg.id, actor, emoji, currentAuthorId);
     const cleanViewers = currentAuthorId
       ? updated.viewers.filter((v) => v.id !== currentAuthorId && !v.id.startsWith("u-"))
       : updated.viewers.filter((v) => !v.id.startsWith("u-"));

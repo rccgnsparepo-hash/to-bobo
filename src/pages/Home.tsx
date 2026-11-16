@@ -439,7 +439,7 @@ export default function HomePage() {
       </div>
 
       {/* Today's News */}
-      {!searching && news.length > 0 && chip === "News" && (
+      {!searching && news.length > 0 && chip === "Trending" && (
         <section className="px-5 pt-5 xl:hidden">
           <div className="flex items-baseline justify-between mb-3">
             <h2 className="font-display text-lg flex items-center gap-2">

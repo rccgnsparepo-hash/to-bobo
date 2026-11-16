@@ -122,7 +122,7 @@ export function SystemLifeCycle() {
           body: messageSnippet,
           url: chatUrl,
         });
-        window.electronAPI.flashFrame();
+        window.electronAPI.flashFrame?.();
       } else {
         // OS Desktop / PWA Browser Notification API only when Electron bridge is absent
         sendDesktopNotification({
@@ -267,7 +267,7 @@ export function SystemLifeCycle() {
               body,
               url: "/messages",
             });
-            window.electronAPI.flashFrame();
+            window.electronAPI.flashFrame?.();
           }
         }
       } catch {

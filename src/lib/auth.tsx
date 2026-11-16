@@ -8,6 +8,8 @@ export type Profile = {
   display_name: string;
   avatar_url: string | null;
   bio: string | null;
+  created_at?: string;
+  is_verified?: boolean;
 };
 
 type AuthCtx = {

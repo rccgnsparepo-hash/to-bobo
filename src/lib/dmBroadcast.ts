@@ -51,7 +51,6 @@ export async function sendDmBroadcast(
   let ch = activeSendChannels.get(channelName);
 
   // If channel is missing or closed/errored, rebuild and subscribe
-  // @ts-expect-error Supabase channel state string
   const isJoined = ch && (ch.state === "joined" || ch.state === "joining");
 
   if (!ch || !isJoined) {

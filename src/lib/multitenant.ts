@@ -178,14 +178,14 @@ export async function createTenantWorkspace(params: {
 
   // Attempt database persistence in Supabase
   try {
-    await supabase.from("tenants" as unknown as "profiles").insert({
+    await (supabase as any).from("tenants").insert({
       id: newTenant.id,
       name: newTenant.name,
       slug: newTenant.slug,
       description: newTenant.description,
       owner_id: newTenant.owner_id,
       created_at: newTenant.created_at,
-    } as unknown as Record<string, unknown>);
+    });
   } catch {
     // Handled by local persistence
   }

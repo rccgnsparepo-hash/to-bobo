@@ -53,11 +53,17 @@ export function DuelChallengeReceiver() {
       handle: incomingInvite.challengerHandle,
       display_name: incomingInvite.challengerName,
       avatar_url: incomingInvite.challengerAvatar || null,
+      bio: null,
       rank: 1,
       engagementScore: 500,
       flicksCount: 1,
+      recentFlicksCount: 0,
       likesReceived: 1,
-      badgeLabel: "Challenger",
+      commentsReceived: 0,
+      resharesReceived: 0,
+      badgeTitle: "Challenger",
+      badgeIcon: "⚔️",
+      badgeColor: "from-red-500 to-amber-500",
       haloColor: "rgba(239, 68, 68, 0.6)",
     };
 

@@ -6,14 +6,40 @@
  */
 
 import type {
-  CampusLevel,
-  CampusProfile,
+  AcademicLevel,
+  AcademicProfile,
+  CampusCollege,
   CampusCourse,
   CampusTimetableSlot,
-  CampusSlideDeck,
-  CampusTenantQuota,
+  ClassSlide,
 } from "./types";
 import { SpaceService } from "@/lib/space/spaceService";
+
+type CampusLevel = AcademicLevel;
+type CampusProfile = AcademicProfile;
+
+interface CampusSlideDeck {
+  id: string;
+  title: string;
+  courseCode: string;
+  level: CampusLevel;
+  department: string;
+  slides: ClassSlide[];
+  fileSizeMb?: number;
+  createdAt: string;
+  downloadCount: number;
+}
+
+interface CampusTenantQuota {
+  tenantName: string;
+  allocatedGb: number;
+  usedGb: number;
+  slidesCount: number;
+  coursesCount: number;
+  activeRoomsCount: number;
+  studentCount: number;
+  lecturerCount: number;
+}
 
 // Strictly required faculty verification passcode
 export const TEACHER_SECRET_KEY = "A1B2C3D4E5";
@@ -185,117 +211,135 @@ export class CampusService {
     const standardCurriculum: Omit<CampusTimetableSlot, "id">[] = [
       // 100 Level
       {
+        college: "CBAS" as CampusCollege,
         courseCode: "CSC 101",
         courseTitle: "Introduction to Computer Science & Algorithms",
         level: 100,
         department: "Computer Science & Software Eng",
-        day: "Monday",
+        dayOfWeek: "Monday",
         startTime: "09:00",
         endTime: "11:00",
         venue: "Lecture Theatre Alpha (LTA)",
         lecturerName,
         lecturerId,
+        isInSession: false,
       },
       {
+        college: "CBAS" as CampusCollege,
         courseCode: "MTH 101",
         courseTitle: "Elementary Mathematics I (Calculus & Algebra)",
         level: 100,
         department: "Computer Science & Software Eng",
-        day: "Wednesday",
+        dayOfWeek: "Wednesday",
         startTime: "10:00",
         endTime: "12:00",
         venue: "Faculty Hall 1",
         lecturerName: "Dr. Math Faculty",
         lecturerId: "faculty_mth",
+        isInSession: false,
       },
       // 200 Level
       {
+        college: "CBAS" as CampusCollege,
         courseCode: "CSC 201",
         courseTitle: "Data Structures & Algorithm Analysis",
         level: 200,
         department: "Computer Science & Software Eng",
-        day: "Tuesday",
+        dayOfWeek: "Tuesday",
         startTime: "11:00",
         endTime: "13:00",
         venue: "CS Computer Lab 2",
         lecturerName,
         lecturerId,
+        isInSession: false,
       },
       {
+        college: "CBAS" as CampusCollege,
         courseCode: "EEE 203",
         courseTitle: "Circuit Theory & Digital Logic",
         level: 200,
         department: "Electrical & Electronics Engineering",
-        day: "Thursday",
+        dayOfWeek: "Thursday",
         startTime: "14:00",
         endTime: "16:00",
         venue: "Engineering Workshop B",
         lecturerName: "Engr. Electronics Lead",
         lecturerId: "faculty_eee",
+        isInSession: false,
       },
       // 300 Level
       {
+        college: "CBAS" as CampusCollege,
         courseCode: "CSC 301",
         courseTitle: "Operating Systems Principles & Concurrency",
         level: 300,
         department: "Computer Science & Software Eng",
-        day: "Monday",
+        dayOfWeek: "Monday",
         startTime: "12:00",
         endTime: "14:00",
         venue: "Virtual Lecture Zone & Hall 3",
         lecturerName,
         lecturerId,
+        isInSession: false,
       },
       {
+        college: "CBAS" as CampusCollege,
         courseCode: "CSC 315",
         courseTitle: "Database Design, Normalization & Storage",
         level: 300,
         department: "Computer Science & Software Eng",
-        day: "Thursday",
+        dayOfWeek: "Thursday",
         startTime: "09:00",
         endTime: "11:00",
         venue: "Cloud Computing Suite",
         lecturerName,
         lecturerId,
+        isInSession: false,
       },
       // 400 Level
       {
+        college: "CBAS" as CampusCollege,
         courseCode: "CSC 401",
         courseTitle: "Distributed Systems & Cloud Infrastructure",
         level: 400,
         department: "Computer Science & Software Eng",
-        day: "Wednesday",
+        dayOfWeek: "Wednesday",
         startTime: "14:00",
         endTime: "16:00",
         venue: "Advanced Research Lab 1",
         lecturerName,
         lecturerId,
+        isInSession: false,
       },
       // 500 Level (Engineering & Professional 5-year tracks)
       {
+        college: "CBAS" as CampusCollege,
         courseCode: "ENG 501",
         courseTitle: "Engineering Management & Professional Ethics",
         level: 500,
         department: "Mechanical & Mechatronics Eng",
-        day: "Tuesday",
+        dayOfWeek: "Tuesday",
         startTime: "10:00",
         endTime: "12:00",
         venue: "Faculty Board Room & Virtual Stream",
         lecturerName: "Prof. Dean of Faculty",
         lecturerId: "faculty_dean",
+        isInSession: false,
       },
       // 600 Level (Medical / Clinical / Extended Professional tracks)
       {
+        college: "CHAS" as CampusCollege,
         courseCode: "MED 601",
         courseTitle: "Advanced Clinical Diagnostics & Therapeutics",
         level: 600,
         department: "Medicine & Surgery",
-        day: "Friday",
+        dayOfWeek: "Friday",
         startTime: "08:30",
         endTime: "11:30",
         venue: "College of Medicine Auditorium",
         lecturerName: "Prof. Chief Medical Consultant",
         lecturerId: "faculty_med",
+        isInSession: false,
       },
     ];
 

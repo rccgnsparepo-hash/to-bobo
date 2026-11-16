@@ -379,8 +379,8 @@ export default function FashionPage() {
                   {/* Cover Artwork */}
                   <div className="relative aspect-[3/4] w-full bg-secondary overflow-hidden">
                     <img
-                      src={look.coverImage}
-                      alt={look.title}
+                      src={look.angles.front || look.thumbnailUrl}
+                      alt={look.title || look.name}
                       className="w-full h-full object-cover group-hover:scale-102 transition duration-500"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent pointer-events-none" />
@@ -400,8 +400,8 @@ export default function FashionPage() {
 
                     {/* Bottom Metadata inside artwork */}
                     <div className="absolute bottom-3 inset-x-3 text-white space-y-1">
-                      <h3 className="font-display font-bold text-lg leading-tight">{look.title}</h3>
-                      <p className="text-xs text-white/80 line-clamp-2">{look.description}</p>
+                      <h3 className="font-display font-bold text-lg leading-tight">{look.title || look.name}</h3>
+                      <p className="text-xs text-white/80 line-clamp-2">{look.occasion || look.stylingRule}</p>
                     </div>
                   </div>
 
@@ -611,7 +611,7 @@ export default function FashionPage() {
                   "Y2K",
                   "Athleisure",
                 ].map((st) => {
-                  const active = stylePrefs.preferredStyles.includes(st as FashionStyle);
+                  const active = stylePrefs.preferredAesthetics.includes(st);
                   return (
                     <button
                       key={st}
@@ -619,9 +619,9 @@ export default function FashionPage() {
                       onClick={() => {
                         void triggerLightHaptic();
                         const next = active
-                          ? stylePrefs.preferredStyles.filter((s) => s !== st)
-                          : [...stylePrefs.preferredStyles, st as FashionStyle];
-                        const updated = saveUserStylePreferences({ preferredStyles: next });
+                          ? stylePrefs.preferredAesthetics.filter((s) => s !== st)
+                          : [...stylePrefs.preferredAesthetics, st];
+                        const updated = saveUserStylePreferences({ preferredAesthetics: next });
                         setStylePrefs(updated);
                       }}
                       className={`px-3 py-1.5 rounded-full text-xs font-semibold transition ${
@@ -649,7 +649,7 @@ export default function FashionPage() {
                   { name: "Emerald Glaze", hex: "#097969" },
                   { name: "Burgundy Wine", hex: "#58111A" },
                 ].map((col) => {
-                  const active = stylePrefs.preferredColors.includes(col.hex);
+                  const active = stylePrefs.favoriteColors.includes(col.hex);
                   return (
                     <button
                       key={col.hex}
@@ -657,9 +657,9 @@ export default function FashionPage() {
                       onClick={() => {
                         void triggerLightHaptic();
                         const next = active
-                          ? stylePrefs.preferredColors.filter((c) => c !== col.hex)
-                          : [...stylePrefs.preferredColors, col.hex];
-                        const updated = saveUserStylePreferences({ preferredColors: next });
+                          ? stylePrefs.favoriteColors.filter((c) => c !== col.hex)
+                          : [...stylePrefs.favoriteColors, col.hex];
+                        const updated = saveUserStylePreferences({ favoriteColors: next });
                         setStylePrefs(updated);
                       }}
                       className={`w-8 h-8 rounded-full border-2 transition relative ${
@@ -685,10 +685,10 @@ export default function FashionPage() {
                   <span className="text-[11px] text-muted-foreground">Top Size</span>
                   <input
                     type="text"
-                    value={stylePrefs.sizes.top}
+                    value={stylePrefs.topSize}
                     onChange={(e) => {
                       const updated = saveUserStylePreferences({
-                        sizes: { ...stylePrefs.sizes, top: e.target.value },
+                        topSize: e.target.value,
                       });
                       setStylePrefs(updated);
                     }}
@@ -699,10 +699,10 @@ export default function FashionPage() {
                   <span className="text-[11px] text-muted-foreground">Bottom Waist</span>
                   <input
                     type="text"
-                    value={stylePrefs.sizes.bottom}
+                    value={stylePrefs.bottomSize}
                     onChange={(e) => {
                       const updated = saveUserStylePreferences({
-                        sizes: { ...stylePrefs.sizes, bottom: e.target.value },
+                        bottomSize: e.target.value,
                       });
                       setStylePrefs(updated);
                     }}
@@ -713,10 +713,10 @@ export default function FashionPage() {
                   <span className="text-[11px] text-muted-foreground">Shoe (EU)</span>
                   <input
                     type="text"
-                    value={stylePrefs.sizes.shoes}
+                    value={stylePrefs.shoeSize}
                     onChange={(e) => {
                       const updated = saveUserStylePreferences({
-                        sizes: { ...stylePrefs.sizes, shoes: e.target.value },
+                        shoeSize: e.target.value,
                       });
                       setStylePrefs(updated);
                     }}
@@ -757,7 +757,7 @@ export default function FashionPage() {
                 <div className="space-y-1">
                   <span className="text-[11px] text-muted-foreground">Budget Tier</span>
                   <div className="flex items-center gap-1">
-                    {(["budget", "mid", "luxury"] as const).map((b) => (
+                    {(["Essential ($)", "Mid-Range ($$)", "Luxury ($$$)"] as const).map((b) => (
                       <button
                         key={b}
                         type="button"
@@ -765,13 +765,13 @@ export default function FashionPage() {
                           const updated = saveUserStylePreferences({ budgetTier: b });
                           setStylePrefs(updated);
                         }}
-                        className={`flex-1 py-1.5 rounded-xl border text-xs capitalize font-semibold transition ${
+                        className={`flex-1 py-1.5 rounded-xl border text-[11px] font-semibold transition ${
                           stylePrefs.budgetTier === b
                             ? "border-rose-500 bg-rose-500/10 text-rose-500"
                             : "border-border bg-secondary text-muted-foreground"
                         }`}
                       >
-                        {b}
+                        {b === "Essential ($)" ? "Budget" : b === "Mid-Range ($$)" ? "Mid" : "Luxury"}
                       </button>
                     ))}
                   </div>

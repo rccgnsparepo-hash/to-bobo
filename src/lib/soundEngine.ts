@@ -13,7 +13,12 @@ export type SoundEffectType =
   | "auth_error"
   | "verification_badge"
   | "camera_snap"
-  | "notification_chime";
+  | "notification_chime"
+  | "pop"
+  | "like"
+  | "message"
+  | "call_connect"
+  | "call_disconnect";
 
 const SOUND_PREF_KEY = "flick:sound_enabled";
 const VOLUME_PREF_KEY = "flick:sound_volume";
@@ -108,6 +113,8 @@ class SoundManager {
       const t0 = ctx.currentTime;
 
       switch (type) {
+        case "message":
+        case "call_connect":
         case "message_sent": {
           // Delicate snappy upward blip (520Hz -> 840Hz)
           const osc = ctx.createOscillator();
@@ -151,6 +158,8 @@ class SoundManager {
           break;
         }
 
+        case "pop":
+        case "like":
         case "flick_reaction": {
           // Sparkle resonance (1046Hz -> 1568Hz)
           const osc = ctx.createOscillator();
@@ -166,6 +175,24 @@ class SoundManager {
           gain.connect(masterGain);
           osc.start(t0);
           osc.stop(t0 + 0.23);
+          break;
+        }
+
+        case "call_disconnect": {
+          // Soft descending tone (480Hz -> 240Hz)
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(480, t0);
+          osc.frequency.exponentialRampToValueAtTime(240, t0 + 0.14);
+
+          gain.gain.setValueAtTime(0.22, t0);
+          gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16);
+
+          osc.connect(gain);
+          gain.connect(masterGain);
+          osc.start(t0);
+          osc.stop(t0 + 0.17);
           break;
         }
 

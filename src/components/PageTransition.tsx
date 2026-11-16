@@ -14,7 +14,7 @@ const pageVariants = {
     scale: 1,
     transition: {
       duration: 0.28,
-      ease: [0.16, 1, 0.3, 1],
+      ease: [0.16, 1, 0.3, 1] as const,
     },
   },
   exit: {
@@ -23,7 +23,7 @@ const pageVariants = {
     scale: 0.995,
     transition: {
       duration: 0.2,
-      ease: [0.16, 1, 0.3, 1],
+      ease: [0.16, 1, 0.3, 1] as const,
     },
   },
 };

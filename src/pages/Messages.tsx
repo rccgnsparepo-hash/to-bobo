@@ -302,8 +302,8 @@ export default function MessagesPage() {
       handleTypingEvent(detail?.senderId, detail?.conversationId, detail?.isTyping);
     };
 
-    const unsubGlobalTyping = typingPresenceService.subscribeToGlobalTyping((convId, senderId, isTyping) => {
-      handleTypingEvent(senderId, convId, isTyping);
+    const unsubGlobalTyping = typingPresenceService.subscribeToGlobalTyping(({ conversationId, senderId, isTyping }) => {
+      handleTypingEvent(senderId, conversationId, isTyping);
     });
 
     const refreshDrafts = () => {
@@ -531,7 +531,7 @@ export default function MessagesPage() {
                 const convId = user ? [user.id, p.id].sort().join(":") : "";
                 const isTyping =
                   Boolean(typingMap[p.id]) ||
-                  (convId ? typingPresenceService.getActiveTypers(convId).some((t) => t.userId === p.id) : false);
+                  (convId ? typingPresenceService.getActiveTypers(convId).some((t) => t.sender_id === p.id) : false);
                 const isLive = SpaceService.isUserLive(p.id);
                 const liveSession = SpaceService.getUserLiveSession(p.id);
                 const userRoom = SpaceService.getUserAudioRoom(p.id);

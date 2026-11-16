@@ -450,7 +450,6 @@ export default function ClassroomPage() {
     return (
       <ClassroomEntrance
         title="Flick Class"
-        courseCode={room?.course_code || undefined}
         onEnter={startEntranceWarp}
         onSkip={skipEntrance}
         isTransitioning={false}
@@ -464,7 +463,6 @@ export default function ClassroomPage() {
       {isWarpingIn && (
         <ClassroomEntrance
           title="Flick Class"
-          courseCode={room?.course_code || undefined}
           onEnter={() => {}}
           onSkip={skipEntrance}
           isTransitioning={true}
@@ -888,7 +886,7 @@ export default function ClassroomPage() {
                   profile={academicProfile}
                   onGoLiveWithCourse={(slot) => {
                     void handleCreateRoom({
-                      title: `${slot.courseCode}: ${slot.courseTitle}`,
+                      title: `${slot.courseCode}: ${slot.title}`,
                       courseCode: slot.courseCode,
                       academicLevel: slot.level,
                       department: slot.department,

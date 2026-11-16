@@ -14,6 +14,27 @@ export type Database = {
   }
   public: {
     Tables: {
+      account_deletion_requests: {
+        Row: {
+          requested_at: string
+          scheduled_deletion_at: string
+          status: string
+          user_id: string
+        }
+        Insert: {
+          requested_at?: string
+          scheduled_deletion_at: string
+          status?: string
+          user_id: string
+        }
+        Update: {
+          requested_at?: string
+          scheduled_deletion_at?: string
+          status?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       blocks: {
         Row: {
           blocked_id: string
@@ -29,6 +50,96 @@ export type Database = {
           blocked_id?: string
           blocker_id?: string
           created_at?: string
+        }
+        Relationships: []
+      }
+      bookmark_folders: {
+        Row: {
+          color: string
+          created_at: string
+          id: string
+          name: string
+          user_id: string
+        }
+        Insert: {
+          color?: string
+          created_at?: string
+          id?: string
+          name: string
+          user_id: string
+        }
+        Update: {
+          color?: string
+          created_at?: string
+          id?: string
+          name?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      bookmarks: {
+        Row: {
+          created_at: string
+          folder_id: string | null
+          id: string
+          post_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          folder_id?: string | null
+          id?: string
+          post_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          folder_id?: string | null
+          id?: string
+          post_id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      campus_academic_users: {
+        Row: {
+          academic_level: number | null
+          courses_taught: string[] | null
+          created_at: string
+          department: string
+          full_name: string
+          id: string
+          matric_no: string | null
+          role: string
+          staff_id: string | null
+          teacher_verified: boolean
+          user_id: string | null
+        }
+        Insert: {
+          academic_level?: number | null
+          courses_taught?: string[] | null
+          created_at?: string
+          department: string
+          full_name: string
+          id: string
+          matric_no?: string | null
+          role: string
+          staff_id?: string | null
+          teacher_verified?: boolean
+          user_id?: string | null
+        }
+        Update: {
+          academic_level?: number | null
+          courses_taught?: string[] | null
+          created_at?: string
+          department?: string
+          full_name?: string
+          id?: string
+          matric_no?: string | null
+          role?: string
+          staff_id?: string | null
+          teacher_verified?: boolean
+          user_id?: string | null
         }
         Relationships: []
       }
@@ -86,6 +197,90 @@ export type Database = {
           peer_id?: string
           theme?: string
           updated_at?: string
+        }
+        Relationships: []
+      }
+      class_rooms: {
+        Row: {
+          academic_level: number | null
+          course_code: string | null
+          created_at: string
+          current_slide_index: number
+          department: string | null
+          id: string
+          is_live: boolean
+          join_code: string
+          lecturer_avatar: string | null
+          lecturer_id: string
+          lecturer_name: string
+          lecturer_notes: string
+          notes_downloadable: boolean
+          recording_enabled: boolean
+          slides_data: Json
+          slides_downloadable: boolean
+          title: string
+          total_slides: number
+          updated_at: string
+        }
+        Insert: {
+          academic_level?: number | null
+          course_code?: string | null
+          created_at?: string
+          current_slide_index?: number
+          department?: string | null
+          id?: string
+          is_live?: boolean
+          join_code: string
+          lecturer_avatar?: string | null
+          lecturer_id: string
+          lecturer_name: string
+          lecturer_notes?: string
+          notes_downloadable?: boolean
+          recording_enabled?: boolean
+          slides_data?: Json
+          slides_downloadable?: boolean
+          title: string
+          total_slides?: number
+          updated_at?: string
+        }
+        Update: {
+          academic_level?: number | null
+          course_code?: string | null
+          created_at?: string
+          current_slide_index?: number
+          department?: string | null
+          id?: string
+          is_live?: boolean
+          join_code?: string
+          lecturer_avatar?: string | null
+          lecturer_id?: string
+          lecturer_name?: string
+          lecturer_notes?: string
+          notes_downloadable?: boolean
+          recording_enabled?: boolean
+          slides_data?: Json
+          slides_downloadable?: boolean
+          title?: string
+          total_slides?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      close_friends: {
+        Row: {
+          created_at: string
+          friend_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          friend_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          friend_id?: string
+          user_id?: string
         }
         Relationships: []
       }
@@ -260,6 +455,72 @@ export type Database = {
           },
         ]
       }
+      moderation_appeals: {
+        Row: {
+          created_at: string
+          explanation: string
+          id: string
+          report_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          explanation: string
+          id?: string
+          report_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          explanation?: string
+          id?: string
+          report_id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      moderation_reports: {
+        Row: {
+          created_at: string
+          id: string
+          note: string | null
+          reason: string
+          reporter_id: string
+          resolution_action: string | null
+          resolved_at: string | null
+          resolved_by: string | null
+          status: string
+          target_id: string
+          target_type: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          note?: string | null
+          reason: string
+          reporter_id: string
+          resolution_action?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          target_id: string
+          target_type: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          note?: string | null
+          reason?: string
+          reporter_id?: string
+          resolution_action?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          target_id?: string
+          target_type?: string
+        }
+        Relationships: []
+      }
       muted_chats: {
         Row: {
           created_at: string
@@ -275,6 +536,24 @@ export type Database = {
           created_at?: string
           owner_id?: string
           peer_id?: string
+        }
+        Relationships: []
+      }
+      muted_keywords: {
+        Row: {
+          created_at: string
+          keyword: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          keyword: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          keyword?: string
+          user_id?: string
         }
         Relationships: []
       }
@@ -354,6 +633,45 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      privacy_settings: {
+        Row: {
+          appear_in_search: boolean
+          content_visibility: "public" | "followers" | "close_friends"
+          disappearing_chat_default: "off" | "24h" | "7d" | "30d"
+          dm_permission: "everyone" | "following" | "none"
+          is_private: boolean
+          read_receipts: boolean
+          show_chat_presence: boolean
+          typing_indicators: boolean
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          appear_in_search?: boolean
+          content_visibility?: "public" | "followers" | "close_friends"
+          disappearing_chat_default?: "off" | "24h" | "7d" | "30d"
+          dm_permission?: "everyone" | "following" | "none"
+          is_private?: boolean
+          read_receipts?: boolean
+          show_chat_presence?: boolean
+          typing_indicators?: boolean
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          appear_in_search?: boolean
+          content_visibility?: "public" | "followers" | "close_friends"
+          disappearing_chat_default?: "off" | "24h" | "7d" | "30d"
+          dm_permission?: "everyone" | "following" | "none"
+          is_private?: boolean
+          read_receipts?: boolean
+          show_chat_presence?: boolean
+          typing_indicators?: boolean
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       profiles: {
         Row: {
@@ -548,6 +866,42 @@ export type Database = {
         }
         Update: {
           story_id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      user_blocks: {
+        Row: {
+          blocked_id: string
+          blocker_id: string
+          created_at: string
+        }
+        Insert: {
+          blocked_id: string
+          blocker_id: string
+          created_at?: string
+        }
+        Update: {
+          blocked_id?: string
+          blocker_id?: string
+          created_at?: string
+        }
+        Relationships: []
+      }
+      user_mutes: {
+        Row: {
+          created_at: string
+          muted_user_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          muted_user_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          muted_user_id?: string
           user_id?: string
         }
         Relationships: []

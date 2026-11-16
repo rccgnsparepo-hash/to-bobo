@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { triggerNotchNotification } from "@/lib/notchNotification";
+import { triggerNotchNotification, type NotchNotificationItem } from "@/lib/notchNotification";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
 
 export type NotifyKind =
@@ -21,7 +21,7 @@ export type NotifyInput = {
   title?: string;
   message?: string;
   url?: string;
-  actor?: { id?: string; handle?: string | null; display_name?: string | null } | null;
+  actor?: { id?: string; handle?: string | null; display_name?: string | null; avatar_url?: string | null } | null;
   data?: Record<string, unknown>;
   /** Specific recipients to drop into the in-app inbox. Empty/undefined = broadcast (just webhook/onesignal). */
   recipients?: string[];
@@ -228,10 +228,17 @@ export async function notify(input: NotifyInput) {
     } catch {}
 
     if (shouldShowNotchLocally) {
+      const notchKind: NotchNotificationItem["kind"] =
+        input.kind === "reaction"
+          ? "like"
+          : input.kind === "follow" || input.kind === "verification" || input.kind === "other"
+            ? "system"
+            : input.kind;
+
       triggerNotchNotification({
-        kind: input.kind,
+        kind: notchKind,
         title: input.title ?? fallbackTitle,
-        message: input.kind === "typing" ? "Typing…" : input.message,
+        message: input.message,
         url: input.url,
         actor: input.actor ?? undefined,
         data: input.data,
@@ -249,13 +256,13 @@ export async function notify(input: NotifyInput) {
         if (electronBridge?.showNotification) {
           electronBridge.showNotification({
             title: input.title ?? fallbackTitle,
-            body: input.kind === "typing" ? "Typing…" : input.message ?? "",
+            body: input.message ?? "",
             url: input.url,
           });
           electronBridge.flashFrame();
         } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
           try {
-            const bodyText = input.kind === "typing" ? "Typing…" : input.message ?? "";
+            const bodyText = input.message ?? "";
             const notif = new Notification(input.title ?? fallbackTitle, {
               body: bodyText,
               icon: "/icon-192.png",
@@ -288,7 +295,7 @@ export async function notify(input: NotifyInput) {
               notifications: [
                 {
                   title: input.title ?? fallbackTitle,
-                  body: input.kind === "typing" ? "Typing…" : input.message ?? "",
+                  body: input.message ?? "",
                   id: Math.floor(Math.random() * 1000000),
                   channelId,
                   smallIcon: "ic_launcher",

@@ -190,7 +190,7 @@ export interface ScheduledReminder {
   userId?: string;
   title: string;
   targetType?: "live" | "room" | "class" | "prep" | "meeting" | "other" | "custom";
-  category?: "live" | "class" | "meeting" | "prep" | "other";
+  category?: "live" | "room" | "class" | "meeting" | "prep" | "other";
   targetId?: string;
   targetUrl?: string;
   triggerTime: number; // Unix timestamp

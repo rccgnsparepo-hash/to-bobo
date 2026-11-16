@@ -128,7 +128,7 @@ export function PushStatusCard() {
       <div className="pt-2.5 border-t border-border/50 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-[11px] font-bold text-muted-foreground">Banner style:</span>
-          {(["island", "notch", "expanded", "glow", "live", "minimal"] as NotchStyle[]).map((s) => (
+          {(["big-card", "expanded", "glow", "live", "minimal"] as NotchStyle[]).map((s) => (
             <button
               key={s}
               onClick={() => {
@@ -142,7 +142,7 @@ export function PushStatusCard() {
                   : "bg-secondary text-muted-foreground hover:text-foreground"
               }`}
             >
-              {s === "notch" ? "bar" : s}
+              {s === "big-card" ? "card" : s}
             </button>
           ))}
         </div>

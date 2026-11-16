@@ -1,5 +1,6 @@
 import { SavedOutfit, GarmentItem, CurrentOutfit, GARMENT_CATALOG } from "./fashionData";
 import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
 
 export type WardrobeCollection =
   | "All"
@@ -99,7 +100,7 @@ export async function saveOutfitToWardrobe(
         theme: {
           ...existingTheme,
           fashion_wardrobe: current.slice(0, 50),
-        },
+        } as unknown as Json,
         updated_at: now,
       });
     } catch (e) {
@@ -215,15 +216,19 @@ export function getUserStyleProfile(userId: string = "guest"): UserStyleProfile 
 /**
  * Saves user style profile
  */
-export function saveUserStyleProfile(profile: Partial<UserStyleProfile>, userId: string = "guest") {
+export function saveUserStyleProfile(
+  profile: Partial<UserStyleProfile>,
+  userId: string = "guest"
+): UserStyleProfile {
+  const curr = getUserStyleProfile(userId);
+  const updated: UserStyleProfile = { ...curr, ...profile };
   try {
-    const curr = getUserStyleProfile(userId);
-    const updated = { ...curr, ...profile };
     localStorage.setItem(`flick:style_profile:${userId}`, JSON.stringify(updated));
     window.dispatchEvent(new CustomEvent("flick:style-profile-updated", { detail: updated }));
   } catch {
     /* fallback */
   }
+  return updated;
 }
 
 /**

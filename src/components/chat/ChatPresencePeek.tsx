@@ -25,10 +25,9 @@ export function ChatPresencePeek({
         <motion.div
           initial={{ opacity: 0, y: 10, scale: 0.95 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 8, scale: 0.95 }}
+          exit={{ opacity: 0, y: 8, scale: 0.95, transition: { duration: 0.2, ease: "easeOut" } }}
           transition={{
             duration: 0.15,
-            exit: { duration: 0.2 },
             ease: "easeOut",
           }}
           className="flex items-center gap-2 px-3 py-1.5 my-1.5 rounded-full bg-secondary/80 border border-white/10 w-fit backdrop-blur shadow-sm select-none"

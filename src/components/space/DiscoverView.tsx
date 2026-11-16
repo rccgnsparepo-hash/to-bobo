@@ -248,7 +248,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ onSelectTab, onWatch
                     <div className="flex items-center justify-between mb-2 flex-wrap gap-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 text-[10px] font-bold">
-                          {room.category.toUpperCase()}
+                          {(room.topicTag || room.roomType || "Audio Room").toUpperCase()}
                         </span>
                         {isMyRoom && (
                           <span className="px-2 py-0.5 rounded-full bg-purple-500 text-white text-[10px] font-bold flex items-center gap-1 shadow-sm">
@@ -258,7 +258,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ onSelectTab, onWatch
                         )}
                       </div>
                       <span className="text-[11px] text-zinc-400">
-                        {room.speakers.length + room.listeners.length} participants
+                        {room.participants.length} participants
                       </span>
                     </div>
                     <h4 className="text-sm font-bold text-white">{room.title}</h4>

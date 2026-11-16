@@ -143,10 +143,10 @@ export function initPresenceTracking(userId: string) {
     onlineUserIds.add(key);
     recentActivityMap.set(key, now);
     if (Array.isArray(newPresences)) {
-      newPresences.forEach((p: { user_id?: string; online_at?: number }) => {
-        if (p?.user_id) {
+      newPresences.forEach((p: Record<string, any>) => {
+        if (typeof p?.user_id === "string") {
           onlineUserIds.add(p.user_id);
-          recentActivityMap.set(p.user_id, p.online_at || now);
+          recentActivityMap.set(p.user_id, (typeof p.online_at === "number" ? p.online_at : now));
         }
       });
     }

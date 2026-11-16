@@ -808,12 +808,12 @@ function CommentSheet({
   const QUICK_EMOJIS = ["😂", "🤣", "🔥", "❤️", "😍", "👏", "💀", "🙌", "💯"] as const;
 
   const handleAddEmoji = (emoji: string) => {
-    setDraft((prev: string) => (prev ? `${prev} ${emoji}` : emoji));
+    setDraft(draft ? `${draft} ${emoji}` : emoji);
     inputRef.current?.focus();
   };
 
   const handleReplyTo = (handle: string) => {
-    setDraft((prev: string) => (prev ? `${prev} @${handle} ` : `@${handle} `));
+    setDraft(draft ? `${draft} @${handle} ` : `@${handle} `);
     inputRef.current?.focus();
   };
 

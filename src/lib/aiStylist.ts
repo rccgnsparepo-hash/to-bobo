@@ -160,6 +160,10 @@ User style preferences: ${JSON.stringify(prefs)}`;
       rule: "Regal Symmetry & Focal Embroidery",
       advice: "Anchor bespoke tunic stitch work with clean tapered pants and burnished leather mules for timeless dignity.",
     },
+    "Traditional & African": {
+      rule: "Regal Symmetry & Focal Embroidery",
+      advice: "Anchor bespoke tunic stitch work with clean tapered pants and burnished leather mules for timeless dignity.",
+    },
     "Old Money": {
       rule: "The High-Low Tailoring Balance",
       advice: "Combine soft-shoulder unstructured blazers with fluid wide trousers and hand-welted leather penny loafers.",

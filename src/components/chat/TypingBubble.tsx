@@ -56,10 +56,9 @@ export function TypingBubble({ typers, defaultAvatarUrl, defaultName }: TypingBu
           <motion.div
             initial={{ opacity: 0, y: 6, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.96 }}
+            exit={{ opacity: 0, y: 4, scale: 0.96, transition: { duration: 0.2, ease: "easeOut" } }}
             transition={{
               duration: 0.15,
-              exit: { duration: 0.2 },
               ease: "easeOut",
             }}
             className="flex items-end gap-2 my-1.5 select-none"

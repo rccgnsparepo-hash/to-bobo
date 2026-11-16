@@ -53,14 +53,14 @@ export function CampusTimetableZone({
 
   useEffect(() => {
     const load = () => {
-      setTimetable(CampusStorageService.getTimetable(selectedLevel, selectedDay));
+      setTimetable(CampusStorageService.getTimetable(profile?.college, selectedLevel, selectedDay));
     };
     load();
     window.addEventListener("flick:campus-timetable-updated", load);
     return () => {
       window.removeEventListener("flick:campus-timetable-updated", load);
     };
-  }, [selectedLevel, selectedDay]);
+  }, [profile?.college, selectedLevel, selectedDay]);
 
   const handleAddSlot = (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,6 +71,7 @@ export function CampusTimetableZone({
 
     void triggerMediumHaptic();
     CampusStorageService.addTimetableSlot({
+      college: profile?.college || "CBAS",
       courseCode: courseCode.trim().toUpperCase(),
       courseTitle: courseTitle.trim(),
       department: profile?.department || "General Sciences",
