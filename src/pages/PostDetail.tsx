@@ -131,6 +131,11 @@ export default function PostDetailPage() {
           return;
         }
 
+        if (postData.content?.startsWith("[FLICK_ANON|")) {
+          if (isMounted) navigate(`/anonymous?drop=${postData.id}`, { replace: true });
+          return;
+        }
+
         if (isMounted) {
           setPost(postData);
 

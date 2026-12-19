@@ -23,7 +23,10 @@ import {
   Radio,
   Globe,
   Compass,
+  Search,
+  VenetianMask,
 } from "lucide-react";
+import { CommandPalette } from "./CommandPalette";
 import { FlickPostModal } from "./post/FlickPostModal";
 import { CreateActionSheet } from "./CreateActionSheet";
 import { useAuth } from "@/lib/auth";
@@ -34,6 +37,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { CoachMark } from "./CoachMark";
 import { ScrollHint } from "./ScrollHint";
 import { NotificationsInbox } from "./NotificationsInbox";
+import { InstitutionalNewsDrawer } from "./notifications/InstitutionalNewsDrawer";
 import { GlobalAudioOverlay } from "./GlobalAudioOverlay";
 import { initOfflineEngine } from "@/lib/offlineManager";
 import { useHomeCameraSwipe } from "@/hooks/useHomeCameraSwipe";
@@ -75,10 +79,13 @@ export function AppShell() {
   const { currentTenant } = useTenant();
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [newsDrawerOpen, setNewsDrawerOpen] = useState(false);
   const [unread, setUnread] = useState(0);
+  const [unreadNews, setUnreadNews] = useState(0);
   const [unreadDMs, setUnreadDMs] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
   const [postModalOpen, setPostModalOpen] = useState(false);
+  const [postModalMode, setPostModalMode] = useState<"flick" | "institution">("flick");
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
 
@@ -89,12 +96,19 @@ export function AppShell() {
   }, []);
 
   useEffect(() => {
-    const handleOpenPost = () => setPostModalOpen(true);
+    const handleOpenPost = (e: Event) => {
+      const custom = e as CustomEvent<{ mode?: "flick" | "institution" }>;
+      setPostModalMode(custom?.detail?.mode === "institution" ? "institution" : "flick");
+      setPostModalOpen(true);
+    };
+    const handleOpenNewsDrawer = () => setNewsDrawerOpen(true);
     window.addEventListener("flick:open-post-modal", handleOpenPost);
     window.addEventListener("flick:open-composer", handleOpenPost);
+    window.addEventListener("flick:open-news-drawer", handleOpenNewsDrawer);
     return () => {
       window.removeEventListener("flick:open-post-modal", handleOpenPost);
       window.removeEventListener("flick:open-composer", handleOpenPost);
+      window.removeEventListener("flick:open-news-drawer", handleOpenNewsDrawer);
     };
   }, []);
 
@@ -104,8 +118,9 @@ export function AppShell() {
   const chrome = !inThread && !isChatRoute;
   // Pages that manage their own viewport height (no extra main padding/max-width)
   const fullBleed = inThread || isChatRoute;
+  const isAnonymousRoute = pathname.startsWith("/anonymous");
   // Wide desktops get a secondary contextual column on feed-style routes.
-  const showRail = !fullBleed && ["/", "/explore", "/news", "/challenges", "/wallpapers", "/fashion", "/games", "/bookmarks"].includes(pathname);
+  const showRail = !fullBleed && !isAnonymousRoute && ["/", "/explore", "/news", "/challenges", "/wallpapers", "/fashion", "/games", "/bookmarks"].includes(pathname);
 
   // Top-level tab order for swipe navigation
   const tabOrder = ["/", "/explore", "/messages", "/profile"];
@@ -159,12 +174,14 @@ export function AppShell() {
       } catch {}
       const { data } = await supabase
         .from("notifications")
-        .select("id, kind")
+        .select("id, kind, data")
         .eq("user_id", user.id)
         .is("read_at", null);
-      const remainingUnread = (data ?? []).filter(
-        (n: { id: string; kind?: string }) => !readCache.has(n.id) && isNotificationCategoryEnabled(n.kind || "")
-      ).length;
+      const remainingUnread = (data ?? []).filter((n: { id: string; kind?: string; data?: unknown }) => {
+        const meta = n.data as Record<string, unknown> | null | undefined;
+        if (n.kind === "news" || Boolean(meta?.news_category)) return false;
+        return !readCache.has(n.id) && isNotificationCategoryEnabled(n.kind || "");
+      }).length;
       setUnread(remainingUnread);
       setGlobalBadge(remainingUnread);
     };
@@ -214,7 +231,10 @@ export function AppShell() {
     window.addEventListener("focus", loadDMs);
     window.addEventListener("flick:system-resume", loadDMs);
 
-    const dmInterval = setInterval(loadDMs, 3500);
+    const dmInterval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void loadDMs();
+    }, 15000);
 
     const notifCh = supabase
       .channel(`inbox-count-${user.id}`)
@@ -295,7 +315,7 @@ export function AppShell() {
     <div className="app-shell h-[100dvh] overflow-hidden flex relative bg-background">
       {/* Persistent desktop sidebar — compact ≥1024px, full ≥1280px. Never scrolls with content. */}
       <aside className="hidden lg:flex w-[88px] xl:w-[260px] shrink-0 flex-col border-r border-border p-3 xl:p-6 h-full overflow-y-auto bg-background z-30">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between gap-2 mb-4">
           <Link
             to="/"
             className="font-display text-2xl xl:text-3xl tracking-tight text-center xl:text-left"
@@ -303,6 +323,21 @@ export function AppShell() {
             f<span className="hidden xl:inline">lick</span>
             <span className="text-snap">.</span>
           </Link>
+          <button
+            type="button"
+            onClick={() => setNewsDrawerOpen(true)}
+            title="Institutional News Wire"
+            aria-label="Open Institutional News Drawer"
+            className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-secondary/70 hover:bg-secondary border border-border text-xs font-semibold text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
+          >
+            <Building2 className="w-3.5 h-3.5 text-snap shrink-0" />
+            <span>Wire</span>
+            {formatNavBadge(unreadNews) && (
+              <span className="font-mono text-[10px] font-bold text-snap tabular-nums">
+                {formatNavBadge(unreadNews)}
+              </span>
+            )}
+          </button>
         </div>
 
         {/* Multitenant Workspace Selector Pill */}
@@ -436,8 +471,40 @@ export function AppShell() {
             <Gamepad2 className="w-6 h-6 shrink-0 text-amber-400" />
             <span className="hidden xl:inline">Flick Games</span>
           </Link>
+
+          {/* 7. Anonymous Vault */}
+          <Link
+            to="/anonymous"
+            title="Anonymous"
+            aria-label="Anonymous"
+            className={`flex items-center justify-center xl:justify-start gap-4 px-3 xl:px-4 py-3 rounded-full text-lg transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
+              pathname.startsWith("/anonymous")
+                ? "bg-snap/15 text-snap font-semibold"
+                : "hover:bg-snap/10 text-foreground/90"
+            }`}
+          >
+            <VenetianMask className="w-6 h-6 shrink-0 text-snap" />
+            <span className="hidden xl:inline">Anonymous</span>
+          </Link>
         </nav>
-        <div className="mt-auto flex items-center justify-center xl:justify-start gap-3 p-2 xl:p-3 rounded-2xl xl:border border-border">
+        <div className="mt-auto space-y-2.5">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("flick:open-command-palette"))}
+            title="Quick Jump & Actions (Ctrl+K)"
+            aria-label="Quick Jump and Actions"
+            className="w-full flex items-center justify-center xl:justify-between gap-2 px-3 py-2 rounded-xl bg-secondary/50 hover:bg-secondary border border-border/80 text-xs text-muted-foreground hover:text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
+          >
+            <span className="flex items-center gap-2">
+              <Search className="w-3.5 h-3.5 text-snap shrink-0" />
+              <span className="hidden xl:inline font-medium">Quick jump</span>
+            </span>
+            <kbd className="hidden xl:inline px-1.5 py-0.5 rounded bg-background border border-border text-[10px] font-mono text-muted-foreground">
+              Ctrl+K
+            </kbd>
+          </button>
+
+          <div className="flex items-center justify-center xl:justify-start gap-3 p-2 xl:p-3 rounded-2xl xl:border border-border">
           <Avatar url={profile?.avatar_url} name={profile?.display_name} size={40} />
           <div className="hidden xl:block flex-1 min-w-0">
             <div className="font-semibold truncate text-sm">{profile?.display_name}</div>
@@ -450,6 +517,7 @@ export function AppShell() {
           >
             <LogOut className="w-4 h-4" />
           </button>
+          </div>
         </div>
       </aside>
 
@@ -457,7 +525,9 @@ export function AppShell() {
       <main
         ref={viewportRef}
         data-app-viewport
-        className={`flex-1 min-w-0 min-h-0 bg-background relative z-10 overflow-x-hidden no-scrollbar ${
+        className={`flex-1 min-w-0 min-h-0 relative z-10 overflow-x-hidden no-scrollbar ${
+          isAnonymousRoute ? "bg-[#090a08]" : "bg-background"
+        } ${
           fullBleed ? "overflow-y-hidden h-full flex flex-col" : "overflow-y-auto"
         }`}
       >
@@ -491,6 +561,30 @@ export function AppShell() {
               </button>
             </div>
             <div className="flex items-center gap-2">
+              <Link
+                to="/anonymous"
+                className={`relative w-9 h-9 rounded-full grid place-items-center transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
+                  isAnonymousRoute ? "bg-snap/20 text-snap" : "bg-secondary text-snap"
+                }`}
+                aria-label="Anonymous"
+                title="Anonymous"
+              >
+                <VenetianMask className="w-4 h-4" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setNewsDrawerOpen(true)}
+                className="relative w-9 h-9 rounded-full bg-secondary grid place-items-center focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
+                aria-label="Institutional News Wire"
+                title="Institutional News Wire"
+              >
+                <Building2 className="w-4 h-4 text-snap" />
+                {formatNavBadge(unreadNews) && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-snap text-snap-foreground text-[10px] font-bold grid place-items-center tabular-nums">
+                    {formatNavBadge(unreadNews)}
+                  </span>
+                )}
+              </button>
               <button
                 onClick={() => setInboxOpen(true)}
                 className="relative w-9 h-9 rounded-full bg-secondary grid place-items-center focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
@@ -498,7 +592,7 @@ export function AppShell() {
               >
                 <Bell className="w-4 h-4" />
                 {formatNavBadge(unread) && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-snap text-snap-foreground text-[10px] font-bold grid place-items-center">
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-snap text-snap-foreground text-[10px] font-bold grid place-items-center tabular-nums">
                     {formatNavBadge(unread)}
                   </span>
                 )}
@@ -656,6 +750,7 @@ export function AppShell() {
                 type="button"
                 onClick={() => {
                   setMoreOpen(false);
+                  setPostModalMode("flick");
                   setPostModalOpen(true);
                 }}
                 className="w-full flex items-center gap-3 p-3 rounded-2xl bg-snap/10 border border-snap/30 text-left hover:bg-snap/20 transition group"
@@ -669,6 +764,7 @@ export function AppShell() {
                 </div>
               </button>
               {[
+                { to: "/anonymous", icon: VenetianMask, label: "Anonymous Vault" },
                 { to: "/world", icon: Globe, label: "Flick World" },
                 { to: "/space", icon: Radio, label: "Go Live & Flick Space" },
                 { to: "/games", icon: Gamepad2, label: "Flick Games (Level Devil)" },
@@ -728,16 +824,30 @@ export function AppShell() {
       <CoachMark />
       {!fullBleed && <ScrollHint />}
       <NotificationsInbox open={inboxOpen} onClose={() => setInboxOpen(false)} />
+      <InstitutionalNewsDrawer
+        open={newsDrawerOpen}
+        onOpen={() => setNewsDrawerOpen(true)}
+        onClose={() => setNewsDrawerOpen(false)}
+        onUnreadCountChange={setUnreadNews}
+      />
       <WorkspaceSwitcherModal
         isOpen={workspaceModalOpen}
         onClose={() => setWorkspaceModalOpen(false)}
       />
-      <FlickPostModal open={postModalOpen} onClose={() => setPostModalOpen(false)} />
+      <FlickPostModal
+        open={postModalOpen}
+        defaultMode={postModalMode}
+        onClose={() => setPostModalOpen(false)}
+      />
       <CreateActionSheet
         open={createSheetOpen}
         onClose={() => setCreateSheetOpen(false)}
-        onOpenPost={() => setPostModalOpen(true)}
+        onOpenPost={() => {
+          setPostModalMode("flick");
+          setPostModalOpen(true);
+        }}
       />
+      <CommandPalette onOpenNotifications={() => setInboxOpen(true)} />
       <GlobalAudioOverlay />
       <PeepingFlickerMascot />
     </div>

@@ -38,6 +38,7 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+const activeNotifications = new Map();
 
 function createTray() {
   if (tray) return;
@@ -158,6 +159,19 @@ function createWindow() {
     }
   });
 
+  mainWindow.on("focus", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.flashFrame(false);
+      mainWindow.webContents.send("window-focus-change", true);
+    }
+  });
+
+  mainWindow.on("blur", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("window-focus-change", false);
+    }
+  });
+
   // Minimize to System Tray when user clicks the Close (X) button
   mainWindow.on("close", (event) => {
     if (!isQuitting) {
@@ -216,8 +230,9 @@ app.whenReady().then(() => {
     const parsed = new URL(request.url);
     let filePath = path.normalize(path.join(distDir, parsed.pathname));
 
-    // Security check: ensure path stays inside dist directory
-    if (!filePath.startsWith(distDir)) {
+    // Security check: ensure path stays strictly inside dist directory
+    const relativePath = path.relative(distDir, filePath);
+    if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
       return new Response("Forbidden", { status: 403 });
     }
 
@@ -284,10 +299,17 @@ app.on("window-all-closed", () => {
   }
 });
 
-// IPC Handler: Native Windows Toast Notifications via Notification API
+// IPC Handler: Smart Native Windows Toast Notifications via Notification API
 ipcMain.on("show-notification", (_event, payload) => {
   try {
-    const { title, body, url: targetUrl } = payload || {};
+    const {
+      title,
+      body,
+      url: targetUrl,
+      tag,
+      silent = false,
+      urgency = "normal",
+    } = payload || {};
     if (!Notification.isSupported()) return;
 
     // Strict rule: Typing must NEVER be delivered through Windows notifications
@@ -298,15 +320,36 @@ ipcMain.on("show-notification", (_event, payload) => {
       return;
     }
 
+    const notifTag = typeof tag === "string" && tag.trim() ? tag.trim() : null;
+    if (notifTag && activeNotifications.has(notifTag)) {
+      try {
+        activeNotifications.get(notifTag).close();
+      } catch {
+        // ignore close error
+      }
+      activeNotifications.delete(notifTag);
+    }
+
     const notif = new Notification({
       title: title || "Flick Notification",
       body: body || "",
       icon: path.join(__dirname, "../public/icon-512.png"),
-      silent: false,
+      silent: Boolean(silent),
+      urgency: urgency === "critical" || urgency === "low" ? urgency : "normal",
     });
 
+    if (notifTag) {
+      activeNotifications.set(notifTag, notif);
+      notif.on("close", () => {
+        if (activeNotifications.get(notifTag) === notif) {
+          activeNotifications.delete(notifTag);
+        }
+      });
+    }
+
     notif.on("click", () => {
-      if (mainWindow) {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (!mainWindow.isVisible()) mainWindow.show();
         if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.focus();
         if (targetUrl) {
@@ -323,9 +366,36 @@ ipcMain.on("show-notification", (_event, payload) => {
 
 // IPC Handler: Flash taskbar icon on Windows
 ipcMain.on("flash-frame", () => {
-  if (mainWindow && !mainWindow.isFocused()) {
+  if (mainWindow && (!mainWindow.isFocused() || !mainWindow.isVisible())) {
     mainWindow.flashFrame(true);
   }
+});
+
+// IPC Handlers: Hide / show desktop window cleanly from renderer
+ipcMain.on("app:hide", () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.hide();
+  }
+});
+
+ipcMain.on("app:show", () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (!mainWindow.isVisible()) mainWindow.show();
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
+
+// IPC Handler: Query current desktop window visibility/focus state
+ipcMain.handle("get-window-state", async () => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return { visible: false, focused: false, minimized: false };
+  }
+  return {
+    visible: mainWindow.isVisible(),
+    focused: mainWindow.isFocused(),
+    minimized: mainWindow.isMinimized(),
+  };
 });
 
 // IPC Handler: Set Application Badge Count & Tray Tooltip

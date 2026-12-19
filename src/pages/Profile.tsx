@@ -99,7 +99,9 @@ export default function ProfilePage() {
         .order("created_at", { ascending: false });
 
       if (!alive) return;
-      const rows = (mine ?? []) as unknown as PostRow[];
+      const rows = ((mine ?? []) as unknown as PostRow[]).filter(
+        (p) => !p.content?.startsWith("[FLICK_ANON|")
+      );
       setPosts(rows);
       const ids = rows.map((r) => r.id);
 
@@ -183,7 +185,13 @@ export default function ProfilePage() {
         )
         .in("id", ids);
 
-      if (alive) setSavedPosts(((data ?? []) as unknown) as PostRow[]);
+      if (alive) {
+        setSavedPosts(
+          (((data ?? []) as unknown) as PostRow[]).filter(
+            (p) => !p.content?.startsWith("[FLICK_ANON|")
+          )
+        );
+      }
     })();
 
     return () => {

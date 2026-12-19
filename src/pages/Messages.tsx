@@ -651,7 +651,7 @@ export default function MessagesPage() {
                     className="relative overflow-hidden group select-none bg-background"
                   >
                     {/* Swipe Delete Action */}
-                    <div className="absolute inset-y-0 right-0 w-24 bg-rose-600 flex items-center justify-center">
+                    <div className="absolute inset-y-0 right-0 z-0 w-24 bg-rose-600 flex items-center justify-center">
                       <button
                         type="button"
                         onClick={() => handleDeleteThread(p.id, p.display_name)}
@@ -663,7 +663,7 @@ export default function MessagesPage() {
                       </button>
                     </div>
 
-                    {/* Chat Item Foreground */}
+                    {/* Chat Item Foreground (always 100% opaque to prevent Delete button bleed-through) */}
                     <motion.div
                       drag="x"
                       dragConstraints={{ left: -96, right: 0 }}
@@ -673,10 +673,13 @@ export default function MessagesPage() {
                           void handleDeleteThread(p.id, p.display_name);
                         }
                       }}
-                      className={`relative z-10 flex items-center gap-3 px-3.5 py-3 bg-background hover:bg-secondary/40 transition cursor-pointer ${
-                        hasUnread ? "bg-snap/5" : ""
-                      }`}
+                      className="relative z-10 bg-background"
                     >
+                      <div
+                        className={`flex items-center gap-3 px-3.5 py-3 hover:bg-secondary/40 transition cursor-pointer ${
+                          hasUnread ? "bg-snap/5" : ""
+                        }`}
+                      >
                       <Link
                         to={`/messages/${p.id}`}
                         className="relative shrink-0"
@@ -772,6 +775,7 @@ export default function MessagesPage() {
                       >
                         <Camera className="w-4 h-4" />
                       </button>
+                      </div>
                     </motion.div>
                   </motion.li>
                 );

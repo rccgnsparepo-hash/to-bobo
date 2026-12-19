@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { triggerNotchNotification, type NotchNotificationItem } from "@/lib/notchNotification";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
+import { sendSmartNativeNotification } from "@/lib/notifications/smartPush";
 
 export type NotifyKind =
   | "post"
@@ -228,86 +229,68 @@ export async function notify(input: NotifyInput) {
     } catch {}
 
     if (shouldShowNotchLocally) {
-      const notchKind: NotchNotificationItem["kind"] =
-        input.kind === "reaction"
-          ? "like"
-          : input.kind === "follow" || input.kind === "verification" || input.kind === "other"
-            ? "system"
-            : input.kind;
+      const newsData = input.data as
+        | { post_id?: string; news_category?: string; urgency?: string; institution?: string }
+        | undefined;
+      const isInstitutionalNews = Boolean(newsData?.news_category);
 
-      triggerNotchNotification({
-        kind: notchKind,
-        title: input.title ?? fallbackTitle,
-        message: input.message,
-        url: input.url,
-        actor: input.actor ?? undefined,
-        data: input.data,
-      });
-      window.dispatchEvent(new Event("flick:notifications-updated"));
+      if (isInstitutionalNews) {
+        const postIdFromUrl = input.url?.match(/[?&]post=([^&]+)/)?.[1];
+        const postId = newsData?.post_id || postIdFromUrl || undefined;
+        window.dispatchEvent(
+          new CustomEvent("flick:institutional-news-alert", {
+            detail: {
+              id: postId || input.dedupe_id || `inst-${Date.now()}`,
+              postId,
+              category: newsData?.news_category,
+              institutionName: newsData?.institution || input.actor?.display_name,
+              urgency: newsData?.urgency === "breaking" ? "breaking" : "standard",
+              headline: input.message || input.title || "Official Bulletin",
+              body: "",
+              url: input.url,
+              author: input.actor ?? null,
+            },
+          })
+        );
+      } else {
+        const notchKind: NotchNotificationItem["kind"] =
+          input.kind === "reaction"
+            ? "like"
+            : input.kind === "follow" || input.kind === "verification" || input.kind === "other"
+              ? "system"
+              : input.kind;
 
-      if (typeof window !== "undefined") {
-        const electronBridge = (window as unknown as {
-          electronAPI?: {
-            showNotification: (p: { title: string; body: string; url?: string; message?: string }) => void;
-            flashFrame: () => void;
-          };
-        }).electronAPI;
-
-        if (electronBridge?.showNotification) {
-          electronBridge.showNotification({
-            title: input.title ?? fallbackTitle,
-            body: input.message ?? "",
-            url: input.url,
-          });
-          electronBridge.flashFrame();
-        } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-          try {
-            const bodyText = input.message ?? "";
-            const notif = new Notification(input.title ?? fallbackTitle, {
-              body: bodyText,
-              icon: "/icon-192.png",
-              tag: input.dedupe_id || `${input.kind}:${input.data ? JSON.stringify(input.data) : ""}`,
-            });
-            if (input.url) {
-              notif.onclick = () => {
-                window.focus();
-                window.dispatchEvent(new CustomEvent("flick:push-navigate", { detail: { url: input.url } }));
-              };
-            }
-          } catch {
-            /* ignore sandbox or iframe security restrictions */
-          }
-        }
-
-        try {
-          const { isNativePlatform } = await import("@/lib/native/platform");
-          if (isNativePlatform()) {
-            const { LocalNotifications } = await import("@capacitor/local-notifications");
-            const channelId =
-              input.kind === "message"
-                ? "messages"
-                : input.kind === "story"
-                  ? "stories"
-                  : input.kind === "like"
-                    ? "likes"
-                    : "posts";
-            await LocalNotifications.schedule({
-              notifications: [
-                {
-                  title: input.title ?? fallbackTitle,
-                  body: input.message ?? "",
-                  id: Math.floor(Math.random() * 1000000),
-                  channelId,
-                  smallIcon: "ic_launcher",
-                  extra: { url: input.url },
-                },
-              ],
-            });
-          }
-        } catch (nativeErr) {
-          console.warn("[notify] Capacitor native notification error:", nativeErr);
-        }
+        triggerNotchNotification({
+          kind: notchKind,
+          title: input.title ?? fallbackTitle,
+          message: input.message,
+          url: input.url,
+          actor: input.actor ?? undefined,
+          data: input.data,
+        });
+        window.dispatchEvent(new Event("flick:notifications-updated"));
       }
+
+      void sendSmartNativeNotification({
+        kind: input.kind,
+        title: input.title ?? fallbackTitle,
+        body: input.message ?? "",
+        url: input.url,
+        icon: input.actor?.avatar_url,
+        tag:
+          input.dedupe_id ||
+          `${input.kind}:${input.data ? JSON.stringify(input.data).slice(0, 60) : ""}`,
+        groupKey:
+          input.kind === "message"
+            ? `dm-${input.actor?.id || ""}`
+            : `${input.kind}-${input.url || ""}`,
+        urgency:
+          (input.data as { urgency?: string } | undefined)?.urgency === "breaking"
+            ? "critical"
+            : input.kind === "message" || input.kind === "mention"
+              ? "normal"
+              : "low",
+      });
     }
 
     if (!navigator.onLine) {

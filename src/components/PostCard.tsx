@@ -18,6 +18,7 @@ import {
   Bookmark,
   BookmarkCheck,
   AlertTriangle,
+  Building2,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -45,6 +46,8 @@ import { getFlickViews, recordFlickView, formatFlickViews } from "@/lib/flickVie
 import { FullEmojiPicker } from "@/components/common/FullEmojiPicker";
 import { isPostBookmarked, toggleBookmark } from "@/lib/bookmarks/bookmarkService";
 import { getMutedKeywords, containsMutedKeyword } from "@/lib/safety/safetyService";
+import { parseInstitutionalNewsPost } from "@/lib/institutionalNews";
+import { useInstitutionalNews } from "@/context/InstitutionalNewsProvider";
 
 export type PostRow = {
   id: string;
@@ -75,6 +78,7 @@ export function PostCard({
 }) {
   const navigate = useNavigate();
   const { user, profile } = useAuth();
+  const { isFollowingCategory, toggleFollowCategory } = useInstitutionalNews();
   const [likeCount, setLikeCount] = useState(0);
   const [liked, setLiked] = useState(false);
   const [reshareCount, setReshareCount] = useState(0);
@@ -498,9 +502,71 @@ export function PostCard({
               </button>
             </div>
           ) : (
-            post.content && (
-              <p className="mt-1 whitespace-pre-wrap break-anywhere">{post.content}</p>
-            )
+            (() => {
+              const bulletin = parseInstitutionalNewsPost(post.content);
+              if (bulletin) {
+                const followingCat = isFollowingCategory(bulletin.category);
+                return (
+                  <div className="mt-1.5 pt-2 border-t border-border/60 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 text-[11px] font-mono flex-wrap min-w-0">
+                        <span
+                          className="inline-flex items-center gap-1 font-bold uppercase tracking-wider"
+                          style={{ color: bulletin.accentHex }}
+                        >
+                          <Building2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>{bulletin.institutionName}</span>
+                        </span>
+                        <span className="text-muted-foreground">·</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate(`/explore?tab=news&cat=${bulletin.category}`);
+                          }}
+                          className="text-foreground/85 hover:text-snap font-semibold transition"
+                        >
+                          {bulletin.categoryLabel}
+                        </button>
+                        {bulletin.urgency === "breaking" && (
+                          <>
+                            <span className="text-muted-foreground">·</span>
+                            <span className="text-rose-400 font-bold uppercase tracking-wider">
+                              Breaking Notice
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void toggleFollowCategory(bulletin.category);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition shrink-0 ${
+                          followingCat
+                            ? "bg-secondary text-foreground border border-border hover:bg-secondary/80"
+                            : "bg-snap/15 text-snap hover:bg-snap/25 border border-snap/30"
+                        }`}
+                      >
+                        {followingCat ? "Following Topic" : "+ Follow Topic"}
+                      </button>
+                    </div>
+                    <h4 className="font-display text-base sm:text-lg font-bold leading-snug text-foreground">
+                      {bulletin.headline}
+                    </h4>
+                    {bulletin.body && (
+                      <p className="text-sm text-foreground/90 whitespace-pre-wrap break-anywhere leading-relaxed">
+                        {bulletin.body}
+                      </p>
+                    )}
+                  </div>
+                );
+              }
+              return post.content ? (
+                <p className="mt-1 whitespace-pre-wrap break-anywhere">{post.content}</p>
+              ) : null;
+            })()
           )}
           {socialEmbed && (
             <div className="mt-2.5">

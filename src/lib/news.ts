@@ -232,23 +232,35 @@ export function startNewsNotificationChannel(): () => void {
 
       const { triggerNotchNotification } = await import("@/lib/notchNotification");
       const { notificationAudio } = await import("@/lib/notificationAudio");
+      const { sendSmartNativeNotification } = await import("@/lib/notifications/smartPush");
       void notificationAudio.playNewsWirePushSound(0.95);
+
+      const wireTitle =
+        fresh.category === "sports"
+          ? "Flick Sports Wire"
+          : fresh.category === "nigeria"
+            ? "Nigeria Local Wire"
+            : "Flick News Wire";
 
       triggerNotchNotification({
         kind: "news",
-        title: fresh.category === "sports" ? "🏆 Flick Sports Wire" : fresh.category === "nigeria" ? "🇳🇬 Nigeria Local Wire" : "📰 Flick News Wire",
+        title: wireTitle,
         message: fresh.title,
         url: readerPath(fresh),
         actor: { id: "news", handle: "news", display_name: fresh.source },
       });
 
-      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-        try {
-          new Notification(fresh.title, {
-            body: fresh.summary || `Breaking on ${fresh.source}`,
-            icon: fresh.image || "/icon-192.png",
-          });
-        } catch {}
+      if (readAppPrefs().newsExternal) {
+        void sendSmartNativeNotification({
+          kind: "news",
+          title: wireTitle,
+          body: fresh.title,
+          icon: fresh.image || "/icon-192.png",
+          tag: `news-${fresh.id}`,
+          groupKey: `news-${fresh.category}`,
+          url: readerPath(fresh),
+          urgency: "low",
+        });
       }
     } catch (e) {
       console.warn("[newsChannel] Fetch error:", e);

@@ -192,6 +192,9 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
     return dedupe(items).filter((n) => {
       if (archived.has(n.id)) return false;
 
+      const meta = (n as { data?: Record<string, unknown> | null }).data;
+      if (n.kind === "news" || Boolean(meta?.news_category)) return false;
+
       // Filter out notification categories turned off in user settings
       if (!isNotificationCategoryEnabled(n.kind)) return false;
 

@@ -9,12 +9,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   flashFrame: () => {
     ipcRenderer.send("flash-frame");
   },
-  showOverlay: () => {
-    ipcRenderer.send("overlay:show");
-  },
-  hideOverlay: () => {
-    ipcRenderer.send("overlay:hide");
-  },
   hideMainWindow: () => {
     ipcRenderer.send("app:hide");
   },
@@ -25,10 +19,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.send("set-badge-count", count);
   },
   onNavigate: (callback) => {
-    ipcRenderer.on("navigate-to", (_event, url) => {
-      callback(url);
-    });
+    const handler = (_event, targetUrl) => {
+      callback(targetUrl);
+    };
+    ipcRenderer.on("navigate-to", handler);
+    return () => ipcRenderer.removeListener("navigate-to", handler);
   },
+  getWindowState: () => ipcRenderer.invoke("get-window-state"),
   checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
   applyHotUpdate: () => ipcRenderer.invoke("apply-hot-update"),
   getAppVersion: () => ipcRenderer.invoke("get-app-version"),
@@ -39,6 +36,15 @@ ipcRenderer.on("navigate-to", (_event, targetUrl) => {
   window.dispatchEvent(
     new CustomEvent("flick:push-navigate", {
       detail: { url: targetUrl },
+    })
+  );
+});
+
+// Forward window focus/blur events from Electron native shell
+ipcRenderer.on("window-focus-change", (_event, focused) => {
+  window.dispatchEvent(
+    new CustomEvent("flick:electron-focus", {
+      detail: { focused: Boolean(focused) },
     })
   );
 });

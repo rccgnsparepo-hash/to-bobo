@@ -20,6 +20,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { FlickVerifiedBadge } from "@/components/FlickVerifiedBadge";
 import { isUserVerified } from "@/lib/verification";
 import { ActivityHeatmap } from "@/components/insights/ActivityHeatmap";
+import { TrendDashboard } from "@/components/insights/TrendDashboard";
 import { Avatar } from "@/components/Avatar";
 import { toast } from "sonner";
 
@@ -242,6 +243,9 @@ export default function CreatorInsightsPage() {
             <div className="text-[11px] text-muted-foreground">Active audience</div>
           </motion.div>
         </div>
+
+        {/* Real-time Hashtag & Topic Trend Dashboard */}
+        <TrendDashboard />
 
         {/* Activity Heatmap */}
         <section className="bg-card border border-border rounded-3xl p-5 shadow-sm space-y-3">

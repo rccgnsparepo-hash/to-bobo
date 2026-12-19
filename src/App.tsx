@@ -12,6 +12,7 @@ const ExplorePage = lazy(() => import("@/pages/Explore"));
 const PrivacyCenterPage = lazy(() => import("@/pages/PrivacyCenter"));
 const BookmarksPage = lazy(() => import("@/pages/Bookmarks"));
 const AdminModerationPage = lazy(() => import("@/pages/AdminModerationPage"));
+const AnonymousPage = lazy(() => import("@/pages/Anonymous"));
 import HomePage from "@/pages/Home";
 import CameraPage from "@/pages/Camera";
 import MessagesPage from "@/pages/Messages";
@@ -37,6 +38,7 @@ import { SystemLifeCycle } from "@/components/SystemLifeCycle";
 
 import { Auth3DToastProvider } from "@/components/ui/Auth3DToast";
 import { TenantProvider } from "@/lib/tenantContext";
+import { InstitutionalNewsProvider } from "@/context/InstitutionalNewsProvider";
 import { NotchNotification } from "@/components/notifications/NotchNotification";
 import { InteractiveMorphToast } from "@/components/ui/InteractiveMorphToast";
 import { DuelChallengeReceiver } from "@/components/duel/DuelChallengeReceiver";
@@ -255,6 +257,17 @@ function AnimatedRoutes() {
               </PageTransition>
             }
           />
+          <Route
+            path="/anonymous"
+            element={
+              <Suspense fallback={<div className="min-h-screen bg-[#070709]" />}>
+                <PageTransition>
+                  <AnonymousPage />
+                </PageTransition>
+              </Suspense>
+            }
+          />
+          <Route path="/anon" element={<Navigate to="/anonymous" replace />} />
           <Route path="/comics" element={<Navigate to="/wallpapers" replace />} />
           <Route path="/comics/:id" element={<Navigate to="/wallpapers" replace />} />
           <Route
@@ -294,16 +307,18 @@ export default function App() {
         <AuthProvider>
           <Auth3DToastProvider>
             <TenantProvider>
-              <IntroGate />
-              <ScrollToTop />
-              <SystemLifeCycle />
-              <NotchNotification />
-              <InteractiveMorphToast />
-              <DuelChallengeReceiver />
-              <NotificationSoundPrompt />
-              <GlobalIncomingCallOverlay />
-              <AnimatedRoutes />
-              <Toaster theme="dark" />
+              <InstitutionalNewsProvider>
+                <IntroGate />
+                <ScrollToTop />
+                <SystemLifeCycle />
+                <NotchNotification />
+                <InteractiveMorphToast />
+                <DuelChallengeReceiver />
+                <NotificationSoundPrompt />
+                <GlobalIncomingCallOverlay />
+                <AnimatedRoutes />
+                <Toaster theme="dark" />
+              </InstitutionalNewsProvider>
             </TenantProvider>
           </Auth3DToastProvider>
         </AuthProvider>

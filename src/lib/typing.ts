@@ -564,9 +564,8 @@ export class TypingPresenceEngine {
   private startTtlSweep() {
     const timer = setInterval(() => {
       const now = Date.now();
-      let changed = false;
-
       this.activeTypers.forEach((typersMap, convId) => {
+        let changed = false;
         typersMap.forEach((typer, senderId) => {
           if (now - typer.lastSeenAt > RECEIVER_TTL_MS) {
             typersMap.delete(senderId);

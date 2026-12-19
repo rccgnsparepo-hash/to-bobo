@@ -91,7 +91,7 @@ export async function setupNativeAndroidPush(userId?: string) {
       const targetUrl = data?.url || (data?.route as string);
       if (targetUrl) {
         window.dispatchEvent(
-          new CustomEvent("flick:push-navigate", { detail: { path: targetUrl } })
+          new CustomEvent("flick:push-navigate", { detail: { url: targetUrl, data } })
         );
       }
     });

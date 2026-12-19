@@ -25,6 +25,9 @@ import {
   MessageCircle,
   Camera,
   Compass,
+  Building2,
+  SlidersHorizontal,
+  BellPlus,
 } from "lucide-react";
 import { formatDistanceToNowStrict } from "date-fns";
 import { Link, useSearchParams } from "react-router-dom";
@@ -33,8 +36,10 @@ import { getFollowedUserIds, followUser, unfollowUser, FOLLOWING_EVENT } from "@
 import { toast } from "sonner";
 import { LiveWatchView } from "@/components/space/LiveWatchView";
 import type { LiveBroadcastSession } from "@/lib/space/types";
+import { useInstitutionalNews } from "@/context/InstitutionalNewsProvider";
+import type { InstitutionNewsCategoryId } from "@/lib/institutionalNews";
 
-const CHIPS = ["Following", "For You", "Trending", "Recent"] as const;
+const CHIPS = ["Following", "For You", "Trending", "Recent", "News"] as const;
 
 type NewsItem = { id: string; title: string; url: string; source: string; image: string | null; ts: number };
 
@@ -43,6 +48,17 @@ export default function HomePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const targetPostId = searchParams.get("post");
   const tabParam = searchParams.get("tab");
+  const catParam = searchParams.get("cat");
+  const {
+    categories: newsCategories,
+    followedCategories,
+    isFollowingCategory,
+    toggleFollowCategory,
+    homeCategoryFilter,
+    setHomeCategoryFilter,
+    parseNewsPost,
+    isDesignatedInstitution,
+  } = useInstitutionalNews();
 
   const [posts, setPosts] = useState<PostRow[]>(() => {
     const cached = getOfflineFeed();
@@ -51,16 +67,26 @@ export default function HomePage() {
   const [likeCounts, setLikeCounts] = useState<Record<string, number>>({});
   const [viewer, setViewer] = useState<{ groups: StoryGroup[]; index: number } | null>(null);
   const [watchingLiveSession, setWatchingLiveSession] = useState<LiveBroadcastSession | null>(null);
+  const [showNewsTopicPicker, setShowNewsTopicPicker] = useState(false);
   const [chip, setChip] = useState<typeof CHIPS[number]>(() => {
     if (tabParam?.toLowerCase() === "following") return "Following";
+    if (tabParam?.toLowerCase() === "news") return "News";
     return "For You";
   });
 
   useEffect(() => {
     if (tabParam?.toLowerCase() === "following") {
       setChip("Following");
+      setHomeCategoryFilter("none");
+    } else if (tabParam?.toLowerCase() === "news") {
+      setChip("News");
+      if (catParam && newsCategories.some((c) => c.id === catParam)) {
+        setHomeCategoryFilter(catParam as InstitutionNewsCategoryId);
+      } else {
+        setHomeCategoryFilter("all_news");
+      }
     }
-  }, [tabParam]);
+  }, [tabParam, catParam, newsCategories, setHomeCategoryFilter]);
   const [query, setQuery] = useState("");
   const [people, setPeople] = useState<{ id: string; handle: string; display_name: string; avatar_url: string | null }[]>([]);
   const [suggested, setSuggested] = useState<{ id: string; handle: string; display_name: string; avatar_url: string | null; bio: string | null }[]>([]);
@@ -101,12 +127,18 @@ export default function HomePage() {
         .limit(60);
 
       if (!error && data && data.length > 0) {
-        const postRows = data as unknown as PostRow[];
+        const postRows = (data as unknown as PostRow[]).filter(
+          (p) => !p.content?.startsWith("[FLICK_ANON|")
+        );
         setPosts(postRows);
         saveFeedOffline(postRows);
       } else {
         const cached = getOfflineFeed();
-        if (cached?.posts?.length) setPosts(cached.posts as PostRow[]);
+        if (cached?.posts?.length) {
+          setPosts(
+            (cached.posts as PostRow[]).filter((p) => !p.content?.startsWith("[FLICK_ANON|"))
+          );
+        }
       }
 
       const { data: likes } = await supabase.from("likes").select("post_id");
@@ -163,6 +195,7 @@ export default function HomePage() {
         .then(({ data }) => {
           if (data) {
             const row = data as unknown as PostRow;
+            if (row.content?.startsWith("[FLICK_ANON|")) return;
             setSpotlightPost(row);
             setPosts((prev) => (prev.some((p) => p.id === row.id) ? prev : [row, ...prev]));
             setTimeout(() => {
@@ -239,26 +272,80 @@ export default function HomePage() {
     );
   }, [posts, query, searching]);
 
-  // Follow-filtered posts
+  // Pre-parse institutional news metadata per post
+  const newsMetaByPostId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof parseNewsPost>>();
+    for (const p of posts) {
+      map.set(p.id, parseNewsPost(p.content));
+    }
+    return map;
+  }, [posts, parseNewsPost]);
+
+  const newsCountsByCategory = useMemo(() => {
+    const counts: Record<string, number> = { all_news: 0, followed: 0 };
+    for (const p of posts) {
+      const meta = newsMetaByPostId.get(p.id);
+      if (!meta) continue;
+      counts.all_news += 1;
+      counts[meta.category] = (counts[meta.category] || 0) + 1;
+      if (followedCategories.includes(meta.category)) {
+        counts.followed += 1;
+      }
+    }
+    return counts;
+  }, [posts, newsMetaByPostId, followedCategories]);
+
+  // Follow & News-category filtered posts
   const followFiltered = useMemo(() => {
     if (searching) return queryFiltered;
+
+    let base = queryFiltered;
     if (chip === "Following") {
-      // Only show posts from creators the user follows, OR user's own posts
-      const filtered = queryFiltered.filter(
-        (p) => (user && p.author?.id === user.id) || (p.author?.id && followingIds.includes(p.author.id))
-      );
-      return filtered;
+      // Include followed accounts, own posts, and institutional news matching followed categories
+      base = queryFiltered.filter((p) => {
+        const isAuthorFollowed =
+          (user && p.author?.id === user.id) ||
+          (p.author?.id && followingIds.includes(p.author.id));
+        const meta = newsMetaByPostId.get(p.id);
+        const isCategoryFollowed = Boolean(meta && followedCategories.includes(meta.category));
+        return isAuthorFollowed || isCategoryFollowed;
+      });
     }
-    return queryFiltered;
-  }, [queryFiltered, chip, followingIds, user, searching]);
+
+    const activeFilter =
+      chip === "News" && homeCategoryFilter === "none" ? "all_news" : homeCategoryFilter;
+
+    if (activeFilter === "all_news") {
+      return base.filter((p) => Boolean(newsMetaByPostId.get(p.id)));
+    }
+    if (activeFilter === "followed") {
+      return base.filter((p) => {
+        const meta = newsMetaByPostId.get(p.id);
+        return Boolean(meta && followedCategories.includes(meta.category));
+      });
+    }
+    if (activeFilter !== "none") {
+      return base.filter((p) => newsMetaByPostId.get(p.id)?.category === activeFilter);
+    }
+
+    return base;
+  }, [
+    queryFiltered,
+    chip,
+    followingIds,
+    user,
+    searching,
+    homeCategoryFilter,
+    newsMetaByPostId,
+    followedCategories,
+  ]);
 
   // Sorting algorithm based on active chip:
-  // - "Following": reverse chronological (newest first from followed accounts)
-  // - "Recent": strictly reverse chronological by creation time
+  // - "Following" / "Recent" / "News": reverse chronological (newest first)
   // - "Trending": engagement velocity weighted by recency decay
   // - "For You": discovery algorithm blending engagement score + freshness
   const ordered = useMemo(() => {
-    if (chip === "Recent" || chip === "Following") {
+    if (chip === "Recent" || chip === "Following" || chip === "News") {
       return [...followFiltered].sort(
         (a, b) => +new Date(b.created_at) - +new Date(a.created_at)
       );
@@ -270,7 +357,6 @@ export default function HomePage() {
         const now = Date.now();
         const ageHoursA = Math.max(0.1, (now - new Date(a.created_at).getTime()) / 3600000);
         const ageHoursB = Math.max(0.1, (now - new Date(b.created_at).getTime()) / 3600000);
-        // Engagement velocity: likes / (age in hours + 1)^1.2
         const scoreA = (likesA + 1) / Math.pow(ageHoursA + 1, 1.2);
         const scoreB = (likesB + 1) / Math.pow(ageHoursB + 1, 1.2);
         return scoreB - scoreA;
@@ -283,7 +369,6 @@ export default function HomePage() {
       const now = Date.now();
       const ageHoursA = Math.max(0.1, (now - new Date(a.created_at).getTime()) / 3600000);
       const ageHoursB = Math.max(0.1, (now - new Date(b.created_at).getTime()) / 3600000);
-      // Smooth decay giving new posts a healthy boost while surfacing engaging posts
       const scoreA = (likesA * 2 + 3) / Math.pow(ageHoursA + 2, 0.9);
       const scoreB = (likesB * 2 + 3) / Math.pow(ageHoursB + 2, 0.9);
       return scoreB - scoreA;
@@ -413,29 +498,233 @@ export default function HomePage() {
         )}
       </div>
 
-      {/* Category Pills Navigation Strip */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar px-4 sm:px-6 py-2.5">
-        {CHIPS.map((c) => {
-          const isActive = chip === c;
-          return (
-            <motion.button
-              key={c}
-              whileTap={{ scale: 0.94 }}
-              onClick={() => setChip(c)}
-              className={`px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 ${
-                isActive
-                  ? "bg-snap text-snap-foreground shadow-md shadow-snap/20"
-                  : "bg-secondary/60 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/60"
-              }`}
-            >
-              {c === "Trending" && <Flame className="w-3.5 h-3.5" />}
-              {c === "For You" && <Sparkles className="w-3.5 h-3.5" />}
-              {c === "Following" && <UserPlus className="w-3.5 h-3.5" />}
-              {c === "Recent" && <Compass className="w-3.5 h-3.5" />}
-              <span>{c}</span>
-            </motion.button>
-          );
-        })}
+      {/* Home Feed Tabs & News Topic Toggle */}
+      <div className="px-4 sm:px-6 pt-2.5 pb-1.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex gap-2 overflow-x-auto no-scrollbar">
+            {CHIPS.map((c) => {
+              const isActive = chip === c;
+              return (
+                <motion.button
+                  key={c}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => {
+                    setChip(c);
+                    if (c === "News") {
+                      if (homeCategoryFilter === "none") {
+                        setHomeCategoryFilter(
+                          followedCategories.length > 0 ? "followed" : "all_news"
+                        );
+                      }
+                    } else if (homeCategoryFilter !== "none") {
+                      setHomeCategoryFilter("none");
+                    }
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition flex items-center gap-1.5 ${
+                    isActive
+                      ? "bg-snap text-snap-foreground"
+                      : "bg-secondary/60 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/70"
+                  }`}
+                >
+                  {c === "Trending" && <Flame className="w-3.5 h-3.5" />}
+                  {c === "For You" && <Sparkles className="w-3.5 h-3.5" />}
+                  {c === "Following" && <UserPlus className="w-3.5 h-3.5" />}
+                  {c === "Recent" && <Compass className="w-3.5 h-3.5" />}
+                  {c === "News" && <Building2 className="w-3.5 h-3.5" />}
+                  <span>{c}</span>
+                </motion.button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowNewsTopicPicker((prev) => !prev)}
+            className={`px-3 py-2 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 flex items-center gap-1.5 transition ${
+              showNewsTopicPicker || homeCategoryFilter !== "none"
+                ? "bg-card border-snap/60 text-snap"
+                : "bg-secondary/50 border-border text-muted-foreground hover:text-foreground"
+            }`}
+            title="Follow & Filter News Categories"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Topics</span>
+            {followedCategories.length > 0 && (
+              <span className="font-mono text-[10px] tabular-nums">
+                ({followedCategories.length})
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Institutional News Category Filter Strip (visible on News tab or when topic filtering/picker is active) */}
+        {(chip === "News" || homeCategoryFilter !== "none" || showNewsTopicPicker) && (
+          <div className="space-y-2.5 pt-1">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {chip !== "News" && (
+                <button
+                  type="button"
+                  onClick={() => setHomeCategoryFilter("none")}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 transition ${
+                    homeCategoryFilter === "none"
+                      ? "bg-foreground text-background border-foreground"
+                      : "bg-secondary/40 text-muted-foreground border-border hover:text-foreground"
+                  }`}
+                >
+                  All Posts
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setHomeCategoryFilter("followed")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 flex items-center gap-1.5 transition ${
+                  homeCategoryFilter === "followed"
+                    ? "bg-snap text-snap-foreground border-snap"
+                    : "bg-secondary/50 text-foreground/85 border-border hover:bg-secondary"
+                }`}
+              >
+                <span>My Followed Topics</span>
+                <span className="font-mono text-[10px] tabular-nums opacity-80">
+                  {newsCountsByCategory.followed || 0}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHomeCategoryFilter("all_news")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 flex items-center gap-1.5 transition ${
+                  homeCategoryFilter === "all_news"
+                    ? "bg-card text-foreground border-snap"
+                    : "bg-secondary/40 text-muted-foreground border-border hover:text-foreground"
+                }`}
+              >
+                <span>All News</span>
+                <span className="font-mono text-[10px] tabular-nums opacity-80">
+                  {newsCountsByCategory.all_news || 0}
+                </span>
+              </button>
+              {newsCategories.map((cat) => {
+                const active = homeCategoryFilter === cat.id;
+                const count = newsCountsByCategory[cat.id] || 0;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setHomeCategoryFilter(active ? "all_news" : cat.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 flex items-center gap-1.5 transition ${
+                      active
+                        ? "bg-card text-foreground border-snap"
+                        : "bg-secondary/40 text-muted-foreground border-border hover:text-foreground"
+                    }`}
+                  >
+                    <span>{cat.label}</span>
+                    {count > 0 && (
+                      <span className="font-mono text-[10px] tabular-nums opacity-75">
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Expandable Follow & Customize Institutional Categories Tray */}
+            {showNewsTopicPicker && (
+              <div className="p-3.5 rounded-2xl bg-card border border-border space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-foreground">
+                      Follow Institutional News Categories
+                    </h3>
+                    <p className="text-[11px] text-muted-foreground">
+                      Followed categories automatically appear in your Following &amp; My Topics feed.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        window.dispatchEvent(
+                          new CustomEvent("flick:open-post-modal", {
+                            detail: { mode: "institution" },
+                          })
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-snap text-snap-foreground text-[11px] font-bold whitespace-nowrap"
+                    >
+                      {isDesignatedInstitution ? "Post News" : "Institution Desk"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewsTopicPicker(false)}
+                      className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary"
+                      aria-label="Close topic picker"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {newsCategories.map((cat) => {
+                    const followed = isFollowingCategory(cat.id);
+                    const count = newsCountsByCategory[cat.id] || 0;
+                    return (
+                      <div
+                        key={cat.id}
+                        className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-secondary/40 border border-border/70"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setChip("News");
+                            setHomeCategoryFilter(cat.id);
+                          }}
+                          className="min-w-0 text-left flex-1 group"
+                        >
+                          <div className="flex items-center gap-2 text-xs font-bold text-foreground group-hover:text-snap transition truncate">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: cat.accentHex }}
+                            />
+                            <span className="truncate">{cat.label}</span>
+                            <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                              · {count}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                            {cat.description}
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void toggleFollowCategory(cat.id)}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition flex items-center gap-1 ${
+                            followed
+                              ? "bg-secondary text-foreground border border-border hover:bg-secondary/80"
+                              : "bg-snap text-snap-foreground hover:opacity-90"
+                          }`}
+                        >
+                          {followed ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              <span>Following</span>
+                            </>
+                          ) : (
+                            <>
+                              <BellPlus className="w-3 h-3" />
+                              <span>Follow</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Today's News */}
@@ -601,20 +890,65 @@ export default function HomePage() {
           <h2 className="font-display text-lg">
             {searching
               ? `Results for "${query}"`
+              : homeCategoryFilter === "followed"
+              ? "Followed News Topics"
+              : homeCategoryFilter === "all_news"
+              ? "Institutional News"
+              : homeCategoryFilter !== "none"
+              ? newsCategories.find((c) => c.id === homeCategoryFilter)?.label || "News"
               : chip === "Following"
               ? "Following feed"
               : chip === "Recent"
               ? "Just posted"
               : chip === "Trending"
               ? "Trending now"
+              : chip === "News"
+              ? "Institutional News"
               : "For You"}
           </h2>
-          <span className="text-xs text-muted-foreground">{ordered.length} flick{ordered.length === 1 ? "" : "s"}</span>
+          <span className="text-xs font-mono tabular-nums text-muted-foreground">
+            {ordered.length} {chip === "News" || homeCategoryFilter !== "none" ? "update" : "flick"}
+            {ordered.length === 1 ? "" : "s"}
+          </span>
         </div>
 
         {ordered.length === 0 && (
-          <div className="text-center py-20 text-muted-foreground">
-            {searching ? "Nothing here yet." : chip === "Following" ? "Follow flickers above to see their posts." : "No flicks yet. Be the first."}
+          <div className="text-center py-16 px-4 space-y-3">
+            <p className="text-sm text-muted-foreground">
+              {searching
+                ? "Nothing here yet."
+                : homeCategoryFilter === "followed" && followedCategories.length === 0
+                  ? "You are not following any institutional news categories yet."
+                  : chip === "News" || homeCategoryFilter !== "none"
+                    ? "No institutional news bulletins match this category filter yet."
+                    : chip === "Following"
+                      ? "Follow flickers or news topics above to see their posts."
+                      : "No flicks yet. Be the first."}
+            </p>
+            {(chip === "News" || homeCategoryFilter !== "none") && (
+              <div className="flex items-center justify-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setShowNewsTopicPicker(true)}
+                  className="px-4 py-2 rounded-xl bg-secondary border border-border text-xs font-bold text-foreground hover:bg-secondary/80 transition"
+                >
+                  Choose Categories to Follow
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new CustomEvent("flick:open-post-modal", {
+                        detail: { mode: "institution" },
+                      })
+                    )
+                  }
+                  className="px-4 py-2 rounded-xl bg-snap text-snap-foreground text-xs font-bold hover:opacity-90 transition"
+                >
+                  Publish Institution Bulletin
+                </button>
+              </div>
+            )}
           </div>
         )}
 

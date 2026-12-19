@@ -4,6 +4,11 @@ import { notificationAudio } from "@/lib/notificationAudio";
 import { soundEngine } from "@/lib/soundEngine";
 import { triggerLightHaptic } from "@/lib/haptics";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
+import {
+  ensureSmartPushServiceWorker,
+  requestSmartNativePermission,
+  sendSmartNativeNotification,
+} from "@/lib/notifications/smartPush";
 
 export interface RealtimeNotificationsOptions {
   userId: string;
@@ -45,54 +50,19 @@ export function playNotificationChime() {
  * Request desktop & mobile push notifications permission.
  */
 export async function requestDesktopNotificationPermission(): Promise<NotificationPermission> {
-  if (typeof window === "undefined" || typeof Notification === "undefined") return "denied";
-  if (Notification.permission === "granted") {
-    ensureServiceWorkerRegistration();
-    return "granted";
-  }
-
-  try {
-    const perm = await Notification.requestPermission();
-    if (perm === "granted") {
-      ensureServiceWorkerRegistration();
-      try {
-        localStorage.setItem("flick:push-enabled", "true");
-      } catch {}
-    }
-    return perm;
-  } catch (err) {
-    console.warn("[realtimeNotifications] requestPermission error:", err);
-    return "denied";
-  }
+  return requestSmartNativePermission();
 }
 
 /**
  * Helper to ensure a Service Worker is registered for background notifications
  */
 function ensureServiceWorkerRegistration() {
-  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-  try {
-    navigator.serviceWorker
-      .getRegistration()
-      .then((reg) => {
-        if (!reg) {
-          navigator.serviceWorker
-            .register("/OneSignalSDKWorker.js", { scope: "/" })
-            .catch(() => {});
-        }
-      })
-      .catch(() => {});
-  } catch {}
+  void ensureSmartPushServiceWorker();
 }
 
 /**
- * Send an OS-level desktop / mobile notification.
- * Works even when user is minimized, tab is hidden, or looking at another window.
- * 4-layer delivery strategy:
- * 1. Native Electron IPC Toast Notification + Taskbar Flash (Instant desktop support)
- * 2. Native Capacitor (Android APK)
- * 3. ServiceWorkerRegistration.showNotification (standard for Chrome, Android PWA, Edge, Firefox)
- * 4. Window Notification constructor (fallback for legacy desktop)
+ * Send a smart OS-level desktop / mobile notification across Electron (.exe), Android (APK),
+ * ServiceWorkerRegistration, and window.Notification.
  */
 export async function sendDesktopNotification({
   title,
@@ -100,6 +70,10 @@ export async function sendDesktopNotification({
   icon,
   tag,
   url,
+  kind = "message",
+  groupKey,
+  urgency = "normal",
+  forceEvenIfFocused = false,
   onClick,
 }: {
   title: string;
@@ -107,121 +81,24 @@ export async function sendDesktopNotification({
   icon?: string | null;
   tag?: string;
   url?: string;
+  kind?: string;
+  groupKey?: string;
+  urgency?: "low" | "normal" | "critical";
+  forceEvenIfFocused?: boolean;
   onClick?: () => void;
 }) {
-  const targetUrl = url || "/messages";
-  const iconUrl = icon || "/icon-192.png";
-  const notifTag = tag || `flick-msg-${Date.now()}`;
-
-  // 1. Native Electron Desktop Toast & Flash Frame
-  if (typeof window !== "undefined") {
-    const electronBridge = (window as unknown as {
-      electronAPI?: {
-        showNotification?: (payload: { title: string; body: string; url?: string }) => void;
-        flashFrame?: () => void;
-      };
-    }).electronAPI;
-
-    if (electronBridge?.showNotification) {
-      electronBridge.showNotification({
-        title,
-        body,
-        url: targetUrl,
-      });
-      electronBridge.flashFrame?.();
-    }
-  }
-
-  // 2. Native Capacitor Android OS Notifications
-  try {
-    const { isNativePlatform } = await import("@/lib/native/platform");
-    if (isNativePlatform()) {
-      const { LocalNotifications } = await import("@capacitor/local-notifications");
-      await LocalNotifications.schedule({
-        notifications: [
-          {
-            title,
-            body,
-            id: Math.floor(Math.random() * 1000000),
-            channelId: "messages",
-            smallIcon: "ic_launcher",
-            extra: { url: targetUrl },
-          },
-        ],
-      });
-      return;
-    }
-  } catch {}
-
-  // Check browser Notification permission
-  if (typeof Notification === "undefined" || Notification.permission !== "granted") {
-    return;
-  }
-
-  // 3. Service Worker Registration showNotification (Primary & most reliable for background / minimized)
-  let swHandled = false;
-  if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-    try {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (reg && reg.showNotification) {
-        await reg.showNotification(title, {
-          body,
-          icon: iconUrl,
-          badge: "/icon-192.png",
-          tag: notifTag,
-          renotify: true,
-          vibrate: [120, 60, 120],
-          data: { url: targetUrl },
-        } as NotificationOptions & { renotify?: boolean; vibrate?: number[] });
-        swHandled = true;
-      } else if (navigator.serviceWorker.controller) {
-        navigator.serviceWorker.controller.postMessage({
-          type: "SHOW_NOTIFICATION",
-          title,
-          options: {
-            body,
-            icon: iconUrl,
-            badge: "/icon-192.png",
-            tag: notifTag,
-            renotify: true,
-            vibrate: [120, 60, 120],
-            data: { url: targetUrl },
-          },
-        });
-        swHandled = true;
-      }
-    } catch (err) {
-      console.warn("[realtimeNotifications] SW notification error:", err);
-    }
-  }
-
-  // 4. Fallback: window.Notification (desktop standard)
-  if (!swHandled) {
-    try {
-      const notif = new Notification(title, {
-        body,
-        icon: iconUrl,
-        badge: "/icon-192.png",
-        tag: notifTag,
-      });
-
-      notif.onclick = () => {
-        try {
-          window.focus();
-        } catch {}
-        notif.close();
-        if (onClick) {
-          onClick();
-        } else {
-          window.dispatchEvent(
-            new CustomEvent("flick:push-navigate", { detail: { url: targetUrl } })
-          );
-        }
-      };
-    } catch (err) {
-      console.warn("[realtimeNotifications] Desktop notification fallback failed:", err);
-    }
-  }
+  await sendSmartNativeNotification({
+    title,
+    body,
+    icon,
+    tag,
+    url,
+    kind,
+    groupKey,
+    urgency,
+    forceEvenIfFocused,
+    onClick,
+  });
 }
 
 /**
@@ -388,25 +265,20 @@ export function initRealtimePushEngine({
       url: threadUrl,
     });
 
-    // 4. OS Desktop / Mobile Push Notification
-    // In Electron, always fire native toast so user receives it even if window is in background or on a second display.
-    // In browser, fire whenever document is minimized, hidden, or user is browsing another page.
-    const isElectron = typeof window !== "undefined" && Boolean((window as unknown as { electronAPI?: unknown }).electronAPI);
-    const isMinimizedOrBackground =
-      typeof document === "undefined" || document.hidden || !document.hasFocus();
-
-    if (isElectron || isMinimizedOrBackground || currentPath !== threadUrl) {
-      void sendDesktopNotification({
-        title: `${senderName} sent you a Flick ⚡️`,
-        body: messagePreview,
-        icon: senderAvatar,
-        tag: `dm-${senderId}`,
-        url: threadUrl,
-        onClick: () => {
-          navigate(threadUrl);
-        },
-      });
-    }
+    // 4. Smart OS Desktop / Mobile Push Notification (focus, cross-tab & coalescing handled in smartPush)
+    void sendSmartNativeNotification({
+      kind: "message",
+      title: `${senderName} sent you a Flick ⚡️`,
+      body: messagePreview,
+      icon: senderAvatar,
+      tag: `dm-${senderId}`,
+      groupKey: `dm-${senderId}`,
+      url: threadUrl,
+      urgency: "normal",
+      onClick: () => {
+        navigate(threadUrl);
+      },
+    });
 
     // 5. Update unread DM counters in real-time
     window.dispatchEvent(new CustomEvent("flick:dm-unread-updated", { detail: { increment: 1 } }));
@@ -541,41 +413,70 @@ export function initRealtimePushEngine({
         const title = n.title || "New notification";
         const message = n.body || "";
         const url = n.url || "/";
+        const newsMeta = n.data as
+          | { post_id?: string; news_category?: string; urgency?: string; institution?: string }
+          | undefined;
+        const isInstitutionalNews = Boolean(newsMeta?.news_category) || kind === "news";
 
         // Check if user turned off this notification category in Settings
         if (!isNotificationCategoryEnabled(kind)) {
           return;
         }
 
-        // In-app notch
-        triggerNotchNotification({
-          kind,
-          title,
-          message,
-          actor: actorInfo,
-          url,
-        });
+        if (isInstitutionalNews) {
+          const postIdFromUrl = url.match(/[?&]post=([^&]+)/)?.[1];
+          const postId = newsMeta?.post_id || postIdFromUrl || undefined;
+          window.dispatchEvent(
+            new CustomEvent("flick:institutional-news-alert", {
+              detail: {
+                id: postId || `notif-${n.id}`,
+                postId,
+                category: newsMeta?.news_category || "campus",
+                institutionName: newsMeta?.institution || title,
+                urgency: newsMeta?.urgency === "breaking" ? "breaking" : "standard",
+                headline: message || title,
+                url,
+                author: actorInfo,
+              },
+            })
+          );
+        } else {
+          // Standard system / activity notch
+          triggerNotchNotification({
+            kind,
+            title,
+            message,
+            actor: actorInfo,
+            url,
+          });
+          window.dispatchEvent(new Event("flick:notifications-updated"));
+        }
 
         // Sound chime
         if (soundEngine.isSoundEnabled() || notificationAudio.isVoiceEnabled()) {
           void notificationAudio.playNotificationAudio(kind, actorInfo);
         }
 
-        // Desktop OS notification if backgrounded
-        if (typeof document !== "undefined" && (document.hidden || !document.hasFocus())) {
-          void sendDesktopNotification({
-            title,
-            body: message,
-            icon: actorInfo?.avatar_url,
-            tag: `notif-${n.id}`,
-            url,
-            onClick: () => {
-              navigate(url);
-            },
-          });
-        }
-
-        window.dispatchEvent(new Event("flick:notifications-updated"));
+        // Smart OS Desktop / Browser notification
+        const urgency =
+          kind === "message" || kind === "mention"
+            ? "normal"
+            : newsMeta?.urgency === "breaking"
+              ? "critical"
+              : "low";
+        void sendSmartNativeNotification({
+          kind,
+          title,
+          body: message,
+          icon: actorInfo?.avatar_url,
+          tag: `notif-${n.id}`,
+          groupKey: `${kind}-${url}`,
+          url,
+          urgency,
+          onClick: () => {
+            navigate(url);
+          },
+        });
       }
     )
     .subscribe();
@@ -633,7 +534,13 @@ export function initRealtimePushEngine({
     } catch {}
   };
 
-  const pollInterval = window.setInterval(pollUnreadInbound, 3500);
+  // Efficient fail-safe poll: skip idle background polls on web (rely on WS + focus/resume); Electron keeps subtle 12s check
+  const isElectronEnv =
+    typeof window !== "undefined" && Boolean((window as unknown as { electronAPI?: unknown }).electronAPI);
+  const pollInterval = window.setInterval(() => {
+    if (typeof document !== "undefined" && document.hidden && !isElectronEnv) return;
+    void pollUnreadInbound();
+  }, isElectronEnv ? 12000 : 10000);
   const onVisibilityChange = () => {
     if (typeof document !== "undefined" && document.visibilityState === "visible") {
       void pollUnreadInbound();

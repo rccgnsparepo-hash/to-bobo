@@ -5,9 +5,10 @@ import { Composer } from "@/components/Composer";
 interface FlickPostModalProps {
   open: boolean;
   onClose: () => void;
+  defaultMode?: "flick" | "institution";
 }
 
-export function FlickPostModal({ open, onClose }: FlickPostModalProps) {
+export function FlickPostModal({ open, onClose, defaultMode = "flick" }: FlickPostModalProps) {
   if (!open) return null;
 
   return (
@@ -31,8 +32,14 @@ export function FlickPostModal({ open, onClose }: FlickPostModalProps) {
                 <Sparkles className="w-4 h-4" />
               </span>
               <div>
-                <h3 className="font-display font-bold text-base text-foreground">What's flickering?</h3>
-                <p className="text-[11px] text-muted-foreground">Share a thought, photo, video, audio or link</p>
+                <h3 className="font-display font-bold text-base text-foreground">
+                  {defaultMode === "institution" ? "Publish Institutional News" : "What's flickering?"}
+                </h3>
+                <p className="text-[11px] text-muted-foreground">
+                  {defaultMode === "institution"
+                    ? "Broadcast categorized bulletins from your institution"
+                    : "Share a thought, photo, video, audio or link"}
+                </p>
               </div>
             </div>
 
@@ -49,6 +56,7 @@ export function FlickPostModal({ open, onClose }: FlickPostModalProps) {
           {/* Composer Body */}
           <div className="p-2 overflow-y-auto max-h-[calc(92vh-60px)]">
             <Composer
+              defaultMode={defaultMode}
               onPosted={() => {
                 onClose();
                 window.dispatchEvent(new CustomEvent("flick:feed-refresh"));

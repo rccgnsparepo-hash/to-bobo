@@ -23,8 +23,12 @@ async function unregisterAppSWs() {
   await Promise.all(
     regs.map(async (r) => {
       const url = r.active?.scriptURL || r.installing?.scriptURL || r.waiting?.scriptURL || "";
-      // Only touch our own app SW — leave OneSignalSDKWorker.js alone.
-      if (/\/sw\.js(\?|$)/.test(url) || /\/sw-push\.js(\?|$)/.test(url) || /\/service-worker\.js(\?|$)/.test(url)) {
+      // Only unregister caching Workbox/app SWs in preview; keep OneSignal & push-only sw-push.js unless ?sw=off.
+      if (
+        /\/sw\.js(\?|$)/.test(url) ||
+        /\/service-worker\.js(\?|$)/.test(url) ||
+        (killSwitch() && /\/sw-push\.js(\?|$)/.test(url))
+      ) {
         try { await r.unregister(); } catch { /* noop */ }
       }
     }),

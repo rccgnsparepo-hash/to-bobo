@@ -14,18 +14,29 @@ import {
   AlertCircle,
   RefreshCw,
   Info,
+  Building2,
+  Megaphone,
+  ChevronRight,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Avatar } from "@/components/Avatar";
 import { PostCard, type PostRow } from "@/components/PostCard";
+import { TrendDashboard } from "@/components/insights/TrendDashboard";
 import { motion, AnimatePresence } from "framer-motion";
 import { followUser, unfollowUser, getFollowedUserIds } from "@/lib/follow";
 import { getBlockedUserIds, getMutedUserIds } from "@/lib/safety/safetyService";
 import { toast } from "sonner";
 import { FlickVerifiedBadge } from "@/components/FlickVerifiedBadge";
 import { isUserVerified } from "@/lib/verification";
+import {
+  INSTITUTION_NEWS_CATEGORIES,
+  parseInstitutionalNewsPost,
+  type InstitutionNewsCategoryId,
+} from "@/lib/institutionalNews";
+import { useInstitutionalNews } from "@/context/InstitutionalNewsProvider";
 
 type SearchTab = "top" | "people" | "posts" | "tags";
+type ExploreViewTab = "discover" | "news";
 
 type SuggestedAccount = {
   id: string;
@@ -48,8 +59,24 @@ const TRENDING_TAGS = [
 
 export default function ExplorePage() {
   const { user } = useAuth();
-  const [query, setQuery] = useState("");
+  const {
+    institutionProfile,
+    isFollowingCategory,
+    toggleFollowCategory,
+  } = useInstitutionalNews();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialQuery = searchParams.get("q") || "";
+  const [query, setQuery] = useState(initialQuery);
   const [activeTab, setActiveTab] = useState<SearchTab>("top");
+  const [viewTab, setViewTab] = useState<ExploreViewTab>(() =>
+    searchParams.get("tab") === "news" ? "news" : "discover"
+  );
+  const [newsCategory, setNewsCategory] = useState<"all" | InstitutionNewsCategoryId>(() => {
+    const raw = searchParams.get("cat");
+    return INSTITUTION_NEWS_CATEGORIES.some((c) => c.id === raw)
+      ? (raw as InstitutionNewsCategoryId)
+      : "all";
+  });
   const [recentSearches, setRecentSearches] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem("flick:recent_searches") || "[]");
@@ -59,12 +86,14 @@ export default function ExplorePage() {
   });
 
   const [loading, setLoading] = useState(false);
+  const [newsLoading, setNewsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Results
   const [peopleResults, setPeopleResults] = useState<SuggestedAccount[]>([]);
   const [postResults, setPostResults] = useState<PostRow[]>([]);
   const [discoverPosts, setDiscoverPosts] = useState<PostRow[]>([]);
+  const [newsPosts, setNewsPosts] = useState<PostRow[]>([]);
   const [suggestedAccounts, setSuggestedAccounts] = useState<SuggestedAccount[]>([]);
 
   // Safety filters
@@ -106,7 +135,9 @@ export default function ExplorePage() {
         .limit(PAGE_SIZE);
 
       if (pErr) throw pErr;
-      const rows = (posts || []) as unknown as PostRow[];
+      const rows = ((posts || []) as unknown as PostRow[]).filter(
+        (p) => !p.content?.startsWith("[FLICK_ANON|")
+      );
       setDiscoverPosts(rows);
 
       // 2. Suggested creators with "Why am I seeing this?"
@@ -136,9 +167,55 @@ export default function ExplorePage() {
     }
   };
 
+  const loadInstitutionalNews = async () => {
+    setNewsLoading(true);
+    try {
+      const { data: posts } = await supabase
+        .from("posts")
+        .select(
+          "id, content, image_url, media_url, media_type, created_at, author:profiles!posts_author_id_fkey (id, handle, display_name, avatar_url)"
+        )
+        .ilike("content", "[FLICK_NEWS|%")
+        .order("created_at", { ascending: false })
+        .limit(60);
+
+      setNewsPosts((posts || []) as unknown as PostRow[]);
+    } catch {
+      /* retain existing list on transient offline */
+    } finally {
+      setNewsLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadDiscover();
+    loadInstitutionalNews();
+    const onRefresh = () => {
+      void loadDiscover();
+      void loadInstitutionalNews();
+    };
+    window.addEventListener("flick:feed-refresh", onRefresh);
+    return () => window.removeEventListener("flick:feed-refresh", onRefresh);
   }, []);
+
+  useEffect(() => {
+    const paramQ = searchParams.get("q");
+    if (paramQ !== null && paramQ !== query) {
+      setQuery(paramQ);
+    }
+    const paramTab = searchParams.get("tab");
+    if (paramTab === "news") {
+      setViewTab("news");
+    } else if (paramTab === "discover") {
+      setViewTab("discover");
+    }
+    const paramCat = searchParams.get("cat");
+    if (paramCat && INSTITUTION_NEWS_CATEGORIES.some((c) => c.id === paramCat)) {
+      setNewsCategory(paramCat as InstitutionNewsCategoryId);
+    } else if (paramCat === "all") {
+      setNewsCategory("all");
+    }
+  }, [searchParams]);
 
   // Debounced search (250ms)
   useEffect(() => {
@@ -213,6 +290,55 @@ export default function ExplorePage() {
     return discoverPosts.filter((p) => p.author && !hidden.has(p.author.id));
   }, [discoverPosts, blockedIds, mutedIds]);
 
+  const parsedInstitutionalNews = useMemo(() => {
+    const hidden = new Set([...blockedIds, ...mutedIds]);
+    return newsPosts
+      .filter((p) => p.author && !hidden.has(p.author.id))
+      .map((post) => ({
+        post,
+        meta: parseInstitutionalNewsPost(post.content),
+      }))
+      .filter((item): item is { post: PostRow; meta: NonNullable<ReturnType<typeof parseInstitutionalNewsPost>> } =>
+        Boolean(item.meta)
+      );
+  }, [newsPosts, blockedIds, mutedIds]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: parsedInstitutionalNews.length };
+    for (const item of parsedInstitutionalNews) {
+      counts[item.meta.category] = (counts[item.meta.category] || 0) + 1;
+    }
+    return counts;
+  }, [parsedInstitutionalNews]);
+
+  const filteredInstitutionalNews = useMemo(() => {
+    if (newsCategory === "all") return parsedInstitutionalNews;
+    return parsedInstitutionalNews.filter((item) => item.meta.category === newsCategory);
+  }, [parsedInstitutionalNews, newsCategory]);
+
+  const selectViewTab = (next: ExploreViewTab) => {
+    setViewTab(next);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set("tab", next);
+    if (next === "discover") nextParams.delete("cat");
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const selectNewsCategory = (cat: "all" | InstitutionNewsCategoryId) => {
+    setNewsCategory(cat);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set("tab", "news");
+    if (cat === "all") nextParams.delete("cat");
+    else nextParams.set("cat", cat);
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const openPublishInstitutionNews = () => {
+    window.dispatchEvent(
+      new CustomEvent("flick:open-post-modal", { detail: { mode: "institution" } })
+    );
+  };
+
   const clearRecentSearches = () => {
     setRecentSearches([]);
     localStorage.removeItem("flick:recent_searches");
@@ -262,8 +388,8 @@ export default function ExplorePage() {
           )}
         </div>
 
-        {/* Search Tabs: Top, People, Posts, Tags */}
-        {isSearching && (
+        {/* Search Tabs: Top, People, Posts, Tags OR Explore View Switcher */}
+        {isSearching ? (
           <div className="flex items-center gap-1 mt-2.5 overflow-x-auto no-scrollbar">
             {(["top", "people", "posts", "tags"] as SearchTab[]).map((tab) => (
               <button
@@ -278,6 +404,50 @@ export default function ExplorePage() {
                 {tab}
               </button>
             ))}
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2 mt-2.5">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-secondary/60 border border-border/70">
+              <button
+                type="button"
+                onClick={() => selectViewTab("discover")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                  viewTab === "discover"
+                    ? "bg-card text-foreground shadow-sm border border-border/60"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5 text-snap" />
+                <span>Discover</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => selectViewTab("news")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                  viewTab === "news"
+                    ? "bg-card text-foreground shadow-sm border border-border/60"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5 text-snap" />
+                <span>Institutional News</span>
+                {parsedInstitutionalNews.length > 0 && (
+                  <span className="text-[10px] font-mono tabular-nums text-snap">
+                    {parsedInstitutionalNews.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={openPublishInstitutionNews}
+              className="px-3 py-1.5 rounded-xl bg-snap text-snap-foreground text-xs font-bold flex items-center gap-1.5 hover:opacity-90 transition shrink-0"
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Publish News</span>
+              <span className="sm:hidden">Post News</span>
+            </button>
           </div>
         )}
       </div>
@@ -425,8 +595,180 @@ export default function ExplorePage() {
         </div>
       )}
 
+      {/* INSTITUTIONAL NEWS CATEGORIES HUB */}
+      {!loading && !isSearching && viewTab === "news" && (
+        <div className="pt-4 space-y-6">
+          {/* Institution Desk Header Card */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-card border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-snap" />
+                <h2 className="font-display text-lg font-bold text-foreground">
+                  Institutional News Wire
+                </h2>
+              </div>
+              <p className="text-xs text-muted-foreground max-w-xl">
+                {institutionProfile?.enabled
+                  ? `Publishing as ${institutionProfile.institutionName} (${institutionProfile.institutionType}). Select any category below or broadcast a new bulletin.`
+                  : "Browse verified bulletins by category, or set up your Institution Desk profile to publish official notices and campus updates."}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openPublishInstitutionNews}
+              className="px-4 py-2.5 rounded-xl bg-snap text-snap-foreground text-xs font-bold flex items-center justify-center gap-2 hover:opacity-90 transition shrink-0"
+            >
+              <Megaphone className="w-4 h-4" />
+              <span>
+                {institutionProfile?.enabled ? "Broadcast Bulletin" : "Post as Institution"}
+              </span>
+            </button>
+          </div>
+
+          {/* 8 Category Filter Strip */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            <button
+              type="button"
+              onClick={() => selectNewsCategory("all")}
+              className={`px-3 py-2 rounded-xl text-xs font-bold border transition shrink-0 flex items-center gap-2 ${
+                newsCategory === "all"
+                  ? "bg-snap text-snap-foreground border-snap"
+                  : "bg-secondary/50 text-foreground/85 border-border hover:bg-secondary"
+              }`}
+            >
+              <span>All Categories</span>
+              <span className="font-mono text-[10px] tabular-nums opacity-80">
+                {categoryCounts.all || 0}
+              </span>
+            </button>
+
+            {INSTITUTION_NEWS_CATEGORIES.map((cat) => {
+              const active = newsCategory === cat.id;
+              const count = categoryCounts[cat.id] || 0;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => selectNewsCategory(cat.id)}
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold border transition shrink-0 flex items-center gap-2 ${
+                    active
+                      ? "bg-card text-foreground border-snap shadow-sm"
+                      : "bg-secondary/40 text-muted-foreground border-border/80 hover:text-foreground hover:bg-secondary/70"
+                  }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: cat.accentHex }}
+                  />
+                  <span>{cat.label}</span>
+                  {count > 0 && (
+                    <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Category Quick Directory (shown when viewing All) */}
+          {newsCategory === "all" && (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {INSTITUTION_NEWS_CATEGORIES.map((cat) => {
+                const followed = isFollowingCategory(cat.id);
+                return (
+                  <div
+                    key={cat.id}
+                    className="p-3.5 rounded-2xl bg-card/70 hover:bg-secondary/60 border border-border/80 transition flex flex-col justify-between gap-2.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => selectNewsCategory(cat.id)}
+                      className="text-left space-y-1.5 group"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: cat.accentHex }}
+                          />
+                          <span className="text-xs font-bold text-foreground truncate group-hover:text-snap transition">
+                            {cat.label}
+                          </span>
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground shrink-0" />
+                      </div>
+                      <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed">
+                        {cat.description}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void toggleFollowCategory(cat.id)}
+                      className={`w-full py-1.5 px-2.5 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 ${
+                        followed
+                          ? "bg-secondary text-foreground border border-border"
+                          : "bg-snap/15 text-snap border border-snap/30 hover:bg-snap/25"
+                      }`}
+                    >
+                      {followed ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>Following Category</span>
+                        </>
+                      ) : (
+                        <span>+ Follow Category</span>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Live Institutional News Feed */}
+          {newsLoading ? (
+            <div className="py-8 text-center text-xs text-muted-foreground">
+              Loading institutional bulletins...
+            </div>
+          ) : filteredInstitutionalNews.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-card border border-border text-center space-y-3">
+              <div className="w-11 h-11 rounded-xl bg-snap/15 text-snap grid place-items-center mx-auto">
+                <Building2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-display font-bold text-sm text-foreground">
+                  No bulletins in{" "}
+                  {newsCategory === "all"
+                    ? "any category"
+                    : INSTITUTION_NEWS_CATEGORIES.find((c) => c.id === newsCategory)?.label}{" "}
+                  yet
+                </h3>
+                <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+                  Switch your composer to Institution News to publish the first categorized notice, schedule, or breaking alert.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openPublishInstitutionNews}
+                className="px-4 py-2 rounded-xl bg-snap text-snap-foreground text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-90 transition"
+              >
+                <Megaphone className="w-3.5 h-3.5" />
+                <span>Publish First Bulletin</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredInstitutionalNews.map(({ post }) => (
+                <PostCard key={post.id} post={post} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* EMPTY STATE (DEFAULT EXPLORE VIEW) */}
-      {!loading && !isSearching && (
+      {!loading && !isSearching && viewTab === "discover" && (
         <div className="pt-4 space-y-8">
           {/* Recent Searches (On-device with Clear) */}
           {recentSearches.length > 0 && (
@@ -456,6 +798,13 @@ export default function ExplorePage() {
               </div>
             </section>
           )}
+
+          {/* Real-Time Hashtag & Topic Trend Dashboard */}
+          <TrendDashboard
+            compact
+            defaultWindow="24h"
+            onSelectTag={(tag) => setQuery(tag)}
+          />
 
           {/* Trending Tags (Last 24h) */}
           <section className="space-y-3">

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { ImagePlus, X, Mic, Video, Music, Link2, Sparkles, Loader2, Smile } from "lucide-react";
+import { ImagePlus, X, Mic, Video, Music, Link2, Sparkles, Loader2, Smile, Building2, Newspaper, Check } from "lucide-react";
 import { FullEmojiPicker } from "@/components/common/FullEmojiPicker";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -27,10 +27,41 @@ import {
   recordPostCreation,
   getCachedTodayCount,
 } from "@/lib/dailyPostLimits";
+import {
+  INSTITUTION_NEWS_CATEGORIES,
+  INSTITUTION_TYPES,
+  type InstitutionNewsCategoryId,
+  type InstitutionType,
+  type NewsUrgency,
+} from "@/lib/institutionalNews";
+import { useInstitutionalNews } from "@/context/InstitutionalNewsProvider";
 
-export function Composer({ onPosted }: { onPosted: () => void }) {
+export function Composer({
+  onPosted,
+  defaultMode = "flick",
+}: {
+  onPosted: () => void;
+  defaultMode?: "flick" | "institution";
+}) {
   const { user, profile } = useAuth();
+  const {
+    institutionProfile,
+    isDesignatedInstitution,
+    activateInstitutionAccount,
+    deactivateInstitutionAccount,
+    encodeNewsPost,
+  } = useInstitutionalNews();
+  const [composeMode, setComposeMode] = useState<"flick" | "institution">(defaultMode);
   const [text, setText] = useState("");
+  const [newsHeadline, setNewsHeadline] = useState("");
+  const [newsCategory, setNewsCategory] = useState<InstitutionNewsCategoryId>(
+    institutionProfile?.defaultCategory || "campus"
+  );
+  const [newsUrgency, setNewsUrgency] = useState<NewsUrgency>("standard");
+  const [editingInstitution, setEditingInstitution] = useState(false);
+  const [instNameDraft, setInstNameDraft] = useState("");
+  const [instTypeDraft, setInstTypeDraft] = useState<InstitutionType>("University / Faculty");
+  const [savingInst, setSavingInst] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,8 +98,41 @@ export function Composer({ onPosted }: { onPosted: () => void }) {
       setTodayPostCount(getCachedTodayCount(user.id));
     };
     window.addEventListener("flick:daily-limit-updated", onLimitUpdate);
+
     return () => window.removeEventListener("flick:daily-limit-updated", onLimitUpdate);
   }, [user, isVerified]);
+
+  useEffect(() => {
+    if (institutionProfile) {
+      setNewsCategory(institutionProfile.defaultCategory || "campus");
+      setInstNameDraft(institutionProfile.institutionName);
+      setInstTypeDraft(institutionProfile.institutionType);
+    } else {
+      setInstNameDraft(profile?.display_name || "");
+    }
+  }, [institutionProfile, profile?.display_name]);
+
+  useEffect(() => {
+    setComposeMode(defaultMode);
+  }, [defaultMode]);
+
+  const handleSaveInstitution = async () => {
+    if (!user) return;
+    setSavingInst(true);
+    try {
+      const saved = await activateInstitutionAccount({
+        institutionName: instNameDraft,
+        institutionType: instTypeDraft,
+        defaultCategory: newsCategory,
+      });
+      if (saved) {
+        setEditingInstitution(false);
+        toast.success(`Designated Institution active: ${saved.institutionName}`);
+      }
+    } finally {
+      setSavingInst(false);
+    }
+  };
 
   const remainingFlicks = Math.max(0, dailyLimit - todayPostCount);
 
@@ -192,7 +256,21 @@ export function Composer({ onPosted }: { onPosted: () => void }) {
   };
 
   const submit = async () => {
-    if (!user || (!text.trim() && !file && !embed)) return;
+    const isInstitutionMode = composeMode === "institution";
+    if (!user) return;
+    if (isInstitutionMode) {
+      if (!isDesignatedInstitution || !institutionProfile?.institutionName.trim()) {
+        setEditingInstitution(true);
+        toast.info("Activate your Designated Institution Account first to post categorized news");
+        return;
+      }
+      if (!newsHeadline.trim() || (!text.trim() && !file && !embed)) {
+        toast.error("Add a headline and news summary to publish");
+        return;
+      }
+    } else if (!text.trim() && !file && !embed) {
+      return;
+    }
 
     if (remainingFlicks <= 0) {
       toast.error(
@@ -209,7 +287,11 @@ export function Composer({ onPosted }: { onPosted: () => void }) {
       progress: 5,
       status: "active",
     };
-    const postStage: UploadStage = { label: "Publishing flick", progress: 0, status: "active" };
+    const postStage: UploadStage = {
+      label: isInstitutionMode ? "Publishing bulletin" : "Publishing flick",
+      progress: 0,
+      status: "active",
+    };
     setStages([upStage, postStage]);
     try {
       let media_url: string | null = null;
@@ -217,7 +299,6 @@ export function Composer({ onPosted }: { onPosted: () => void }) {
       let image_url: string | null = null;
       if (file) {
         const path = `${user.id}/${crypto.randomUUID()}-${file.name}`;
-        // simulated progress ticker (Supabase JS doesn't expose upload progress)
         const ticker = setInterval(() => {
           setStages((s) =>
             s.map((x, i) => (i === 0 && x.progress < 88 ? { ...x, progress: x.progress + 7 } : x)),
@@ -244,45 +325,113 @@ export function Composer({ onPosted }: { onPosted: () => void }) {
         }
       }
       setStages((s) => s.map((x, i) => (i === 1 ? { ...x, progress: 60 } : x)));
-      const { error } = await supabase.from("posts").insert({
-        author_id: user.id,
-        content: text.trim() || (embed ? embed.caption || embed.url : ""),
-        image_url,
-        media_url,
-        media_type,
-      });
+
+      const finalContent = isInstitutionMode && isDesignatedInstitution
+        ? encodeNewsPost({
+            category: newsCategory,
+            urgency: newsUrgency,
+            headline: newsHeadline.trim(),
+            body: text.trim() || (embed ? embed.caption || embed.url : ""),
+          })
+        : text.trim() || (embed ? embed.caption || embed.url : "");
+
+      const { data: insertedPost, error } = await supabase
+        .from("posts")
+        .insert({
+          author_id: user.id,
+          content: finalContent,
+          image_url,
+          media_url,
+          media_type,
+        })
+        .select("id")
+        .single();
       if (error) throw error;
+      const createdPostId = insertedPost?.id as string | undefined;
       setStages((s) => s.map((x, i) => (i === 1 ? { ...x, progress: 100, status: "done" } : x)));
       const { data: recipients } = await supabase
         .from("profiles")
         .select("id")
         .neq("id", user.id)
         .limit(500);
+
+      const categoryLabel =
+        INSTITUTION_NEWS_CATEGORIES.find((c) => c.id === newsCategory)?.label || "News";
+      const bulletinUrl = createdPostId
+        ? `/?post=${createdPostId}`
+        : `/explore?tab=news&cat=${newsCategory}`;
+      const authorMeta = {
+        id: user.id,
+        handle: profile?.handle || "",
+        display_name: profile?.display_name || "",
+        avatar_url: profile?.avatar_url ?? null,
+      };
+
       notify({
         kind: "post",
-        message: text.trim().slice(0, 120) || "Posted a flick",
-        actor: { id: user.id, handle: profile?.handle, display_name: profile?.display_name },
+        title: isInstitutionMode
+          ? `${institutionProfile?.institutionName || "Institution"} · ${categoryLabel}`
+          : undefined,
+        message: isInstitutionMode
+          ? newsHeadline.trim()
+          : text.trim().slice(0, 120) || "Posted a flick",
+        actor: authorMeta,
         recipients: (recipients ?? []).map((r) => r.id),
-        url: profile?.handle ? `/u/${profile.handle}` : "/",
-        dedupe_id: `post:${user.id}:${Date.now()}`,
+        url: isInstitutionMode
+          ? bulletinUrl
+          : profile?.handle
+            ? `/u/${profile.handle}`
+            : "/",
+        data: isInstitutionMode
+          ? {
+              post_id: createdPostId,
+              news_category: newsCategory,
+              urgency: newsUrgency,
+              institution: institutionProfile?.institutionName,
+            }
+          : undefined,
+        dedupe_id: createdPostId ? `post:${createdPostId}` : `post:${user.id}:${Date.now()}`,
       });
-      triggerNotchNotification({
-        kind: "post",
-        title: "Your flick is live! ⚡️",
-        message: text.trim().slice(0, 80) || "Published to Explore feed",
-        actor: {
-          id: user.id,
-          display_name: profile?.display_name || "You",
-          handle: profile?.handle || "user",
-          avatar_url: profile?.avatar_url,
-        },
-        url: profile?.handle ? `/u/${profile.handle}` : "/",
-      });
-      toast.success("Flick posted");
+      if (isInstitutionMode) {
+        window.dispatchEvent(
+          new CustomEvent("flick:institutional-news-alert", {
+            detail: {
+              id: createdPostId || `pub-${Date.now()}`,
+              postId: createdPostId,
+              category: newsCategory,
+              categoryLabel,
+              institutionName: institutionProfile?.institutionName || profile?.display_name || "Institution",
+              institutionType: institutionProfile?.institutionType || "Organization",
+              urgency: newsUrgency,
+              headline: newsHeadline.trim(),
+              body: text.trim().slice(0, 140),
+              url: bulletinUrl,
+              author: authorMeta,
+            },
+          })
+        );
+      } else {
+        triggerNotchNotification({
+          kind: "post",
+          title: "Your flick is live! ⚡️",
+          message: text.trim().slice(0, 80) || "Published to Explore feed",
+          actor: {
+            id: user.id,
+            display_name: profile?.display_name || "You",
+            handle: profile?.handle || "user",
+            avatar_url: profile?.avatar_url,
+          },
+          url: profile?.handle ? `/u/${profile.handle}` : "/",
+        });
+      }
+      toast.success(isInstitutionMode ? "Institutional news bulletin published" : "Flick posted");
       recordPostCreation(user.id);
       setTodayPostCount((prev) => prev + 1);
+      window.dispatchEvent(new CustomEvent("flick:feed-refresh"));
       setTimeout(() => setStages([]), 1800);
       setText("");
+      setNewsHeadline("");
+      setNewsUrgency("standard");
       setFile(null);
       setPreview(null);
       setEmbed(null);
@@ -306,62 +455,203 @@ export function Composer({ onPosted }: { onPosted: () => void }) {
     <div data-coach="coach-composer" className="border-b border-border p-4 flex gap-3">
       <Avatar url={profile?.avatar_url} name={profile?.display_name} size={44} />
       <div className="flex-1">
-        {/* Daily Post Limit & Countdown Animated Progress Bar */}
-        <div className="mb-3 px-3.5 py-2.5 rounded-2xl bg-secondary/50 border border-border/70">
-          <div className="flex items-center justify-between text-xs mb-1.5">
-            <div className="flex items-center gap-1.5 font-semibold text-foreground">
-              <Sparkles className="w-3.5 h-3.5 text-snap shrink-0" />
-              <span>{remainingFlicks} of {dailyLimit} flicks remaining today</span>
-              {isVerified ? (
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-snap/20 text-snap font-extrabold tracking-wide">
-                  VERIFIED 12/DAY ✦
-                </span>
-              ) : (
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-secondary text-muted-foreground font-medium">
-                  Standard 9/day
-                </span>
-              )}
-            </div>
-            <span
-              className={`text-[11px] font-mono font-bold ${
-                remainingFlicks === 0
-                  ? "text-rose-400"
-                  : remainingFlicks <= 2
-                  ? "text-amber-400"
-                  : "text-snap"
+        {/* Post Type Switcher: Standard Flick vs Institutional News Bulletin */}
+        <div className="mb-3 flex items-center justify-between gap-2 flex-wrap">
+          <div
+            role="group"
+            aria-label="Composer mode"
+            className="inline-flex items-center bg-secondary/80 p-0.5 rounded-xl border border-border"
+          >
+            <button
+              type="button"
+              onClick={() => setComposeMode("flick")}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+                composeMode === "flick"
+                  ? "bg-snap text-snap-foreground"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              {remainingFlicks === 0 ? "Limit Reached" : `${remainingFlicks} left`}
-            </span>
-          </div>
-          {/* Animated Progress Bar */}
-          <div className="w-full h-2 bg-background/80 rounded-full overflow-hidden p-0.5 border border-border/50">
-            <motion.div
-              initial={false}
-              animate={{
-                width: `${Math.min(100, Math.max(4, (todayPostCount / dailyLimit) * 100))}%`,
-              }}
-              transition={{ type: "spring", stiffness: 180, damping: 22 }}
-              className={`h-full rounded-full transition-colors ${
-                remainingFlicks === 0
-                  ? "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.6)]"
-                  : remainingFlicks <= 2
-                  ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]"
-                  : "bg-snap shadow-[0_0_8px_rgba(180,255,80,0.6)]"
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Flick</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setComposeMode("institution")}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+                composeMode === "institution"
+                  ? "bg-snap text-snap-foreground"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>Institution News</span>
+            </button>
+          </div>
+
+          <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+            {remainingFlicks}/{dailyLimit} left today
+          </span>
+        </div>
+
+        {/* Institutional News Desk & Category Controls */}
+        {composeMode === "institution" && (
+          <div className="mb-3 p-3.5 rounded-2xl bg-secondary/50 border border-border space-y-3">
+            {!isDesignatedInstitution || editingInstitution ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-snap" />
+                    {isDesignatedInstitution
+                      ? "Update Designated Institution"
+                      : "Designate Institution Account"}
+                  </span>
+                  {isDesignatedInstitution && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingInstitution(false)}
+                      className="text-[11px] text-muted-foreground hover:text-foreground"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Only designated institution accounts can publish categorized news updates.
+                </p>
+                <div className="grid sm:grid-cols-2 gap-2">
+                  <input
+                    value={instNameDraft}
+                    onChange={(e) => setInstNameDraft(e.target.value)}
+                    placeholder="Institution name (e.g. CS Dept, Student Union)"
+                    className="bg-background border border-border rounded-xl px-3 py-2 text-xs text-foreground focus:outline-none focus:border-snap"
+                  />
+                  <select
+                    value={instTypeDraft}
+                    onChange={(e) => setInstTypeDraft(e.target.value as InstitutionType)}
+                    className="bg-background border border-border rounded-xl px-3 py-2 text-xs text-foreground focus:outline-none focus:border-snap"
+                  >
+                    {INSTITUTION_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingInst}
+                    onClick={() => void handleSaveInstitution()}
+                    className="px-3.5 py-1.5 rounded-xl bg-snap text-snap-foreground text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{savingInst ? "Saving…" : "Activate Institution Desk"}</span>
+                  </button>
+                  {isDesignatedInstitution && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingInstitution(false);
+                        void deactivateInstitutionAccount();
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-background border border-border text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      Pause Desk
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Newspaper className="w-4 h-4 text-snap shrink-0" />
+                  <span className="font-bold text-foreground truncate">
+                    {institutionProfile?.institutionName}
+                  </span>
+                  <span className="text-muted-foreground truncate">
+                    · {institutionProfile?.institutionType}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (institutionProfile) {
+                      setInstNameDraft(institutionProfile.institutionName);
+                      setInstTypeDraft(institutionProfile.institutionType);
+                    }
+                    setEditingInstitution(true);
+                  }}
+                  className="text-[11px] font-semibold text-snap hover:underline shrink-0"
+                >
+                  Edit Desk
+                </button>
+              </div>
+            )}
+
+            {/* News Category Selector */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span className="font-semibold uppercase tracking-wider">News Category</span>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setNewsUrgency("standard")}
+                    className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold transition ${
+                      newsUrgency === "standard"
+                        ? "bg-foreground text-background"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Standard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewsUrgency("breaking")}
+                    className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold transition ${
+                      newsUrgency === "breaking"
+                        ? "bg-rose-500 text-white"
+                        : "text-muted-foreground hover:text-rose-400"
+                    }`}
+                  >
+                    Breaking Alert
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {INSTITUTION_NEWS_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setNewsCategory(cat.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap ${
+                      newsCategory === cat.id
+                        ? "bg-snap text-snap-foreground border-transparent"
+                        : "bg-background/70 text-muted-foreground hover:text-foreground border-border"
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <input
+              value={newsHeadline}
+              onChange={(e) => setNewsHeadline(e.target.value.slice(0, 140))}
+              placeholder="Official bulletin headline (required)…"
+              className="w-full bg-background border border-border rounded-xl px-3 py-2 text-sm font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-snap"
             />
           </div>
-          {remainingFlicks === 0 && (
-            <p className="text-[11px] text-rose-400 mt-2 font-medium">
-              You've hit your daily limit of {dailyLimit} flicks. {isVerified ? "Limit resets at midnight." : "Get Flick Verified to unlock 12 daily posts!"}
-            </p>
-          )}
-        </div>
+        )}
 
         <textarea
           value={text}
           onChange={(e) => checkTextForEmbed(e.target.value.slice(0, 500))}
-          placeholder="What's flickering? (Paste Instagram, X, or TikTok links to auto-embed)"
+          placeholder={
+            composeMode === "institution"
+              ? "Write the full institutional announcement or update…"
+              : "What's flickering? (Paste Instagram, X, or TikTok links to auto-embed)"
+          }
           className="w-full bg-transparent text-xl placeholder:text-muted-foreground resize-none focus:outline-none min-h-[60px]"
         />
 
@@ -524,13 +814,19 @@ export function Composer({ onPosted }: { onPosted: () => void }) {
             />
           </div>
           <div className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground">{500 - text.length}</span>
+            <span className="text-xs font-mono tabular-nums text-muted-foreground">{500 - text.length}</span>
             <button
-              disabled={busy || (!text.trim() && !file && !embed) || remainingFlicks <= 0}
+              disabled={
+                busy ||
+                remainingFlicks <= 0 ||
+                (composeMode === "institution"
+                  ? !newsHeadline.trim() || (!text.trim() && !file && !embed)
+                  : !text.trim() && !file && !embed)
+              }
               onClick={submit}
-              className="px-5 py-2 rounded-full bg-primary text-primary-foreground font-bold disabled:opacity-50 transition hover:brightness-110 shadow-sm cursor-pointer"
+              className="px-5 py-2 rounded-full bg-primary text-primary-foreground font-bold disabled:opacity-50 transition hover:brightness-110 shadow-sm cursor-pointer whitespace-nowrap"
             >
-              Flick
+              {composeMode === "institution" ? "Publish News" : "Flick"}
             </button>
           </div>
         </div>

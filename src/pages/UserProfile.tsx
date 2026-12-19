@@ -100,7 +100,9 @@ export default function UserProfilePage() {
           .eq("author_id", pr.id)
           .order("created_at", { ascending: false });
 
-        const rows = (ps ?? []) as unknown as PostRow[];
+        const rows = ((ps ?? []) as unknown as PostRow[]).filter(
+          (p) => !p.content?.startsWith("[FLICK_ANON|")
+        );
         setPosts(rows);
 
         // Fetch real, truthful database social stats (no mock numbers)
