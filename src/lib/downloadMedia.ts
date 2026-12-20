@@ -2,10 +2,27 @@ import { toast } from "sonner";
 
 const inFlightDownloads = new Set<string>();
 
+function sanitizeFilename(raw: string | undefined, ext: string): string {
+  const cleaned = (raw || "")
+    .split(/[\\/]/).pop() // strip any directory or bucket path
+    ?.split("?")[0]
+    ?.replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, 64);
+
+  if (!cleaned) return `flick-${Date.now()}.${ext}`;
+  const lower = cleaned.toLowerCase();
+  if (lower.includes("supabase") || lower.includes("storage")) {
+    return `flick-${Date.now()}.${ext}`;
+  }
+  const hasExt = /\.[a-z0-9]{2,5}$/i.test(cleaned);
+  return hasExt ? cleaned : `${cleaned}.${ext}`;
+}
+
 /**
- * Downloads a media asset directly to the user's device with realistic download
- * progress, without exposing raw storage URLs, opening external tabs, or leaking bucket paths.
- * Automatically checks and prevents duplicate concurrent downloads if tapped twice.
+ * Downloads media directly as a local Blob with a clean Flick filename.
+ * Never opens remote storage URLs in a new tab or exposes backend links.
  */
 export async function downloadMedia(
   url: string,
@@ -17,45 +34,35 @@ export async function downloadMedia(
     return false;
   }
 
-  // Prevent duplicate concurrent downloads of the same media
   if (inFlightDownloads.has(url)) {
-    toast.info("Download already in progress! Please wait a moment.");
+    toast.info("Download already in progress.");
     return false;
   }
 
   inFlightDownloads.add(url);
 
-  // Determine appropriate clean file extension without leaking storage buckets
-  let ext = "webp";
+  let ext = "jpg";
   if (mediaType === "video") ext = "mp4";
   else if (mediaType === "audio") ext = "mp3";
   else {
     try {
-      const pathname = new URL(url).pathname;
+      const pathname = new URL(url, window.location.origin).pathname;
       const match = pathname.match(/\.([a-zA-Z0-9]+)(?:[?#]|$)/);
       if (match && match[1]) {
         const found = match[1].toLowerCase();
         if (["mp4", "webm", "mov", "m4v"].includes(found)) ext = "mp4";
         else if (["mp3", "wav", "ogg", "aac", "m4a"].includes(found)) ext = "mp3";
-        else if (["png", "jpg", "jpeg", "webp", "gif", "svg"].includes(found)) ext = found;
+        else if (["png", "jpg", "jpeg", "webp", "gif"].includes(found)) ext = found;
       }
     } catch {
-      /* fallback */
+      /* keep default ext */
     }
   }
 
-  // Sanitize filename — strictly avoid leaking bucket paths, internal ids or query strings
-  let filename = suggestedFilename?.trim();
-  if (!filename) {
-    filename = `flick-${Date.now()}.${ext}`;
-  } else if (!filename.includes(".")) {
-    filename = `${filename}.${ext}`;
-  }
-
+  const filename = sanitizeFilename(suggestedFilename, ext);
   const toastId = `download-${Date.now()}`;
-  toast.loading(`Downloading media (0%)...`, { id: toastId });
+  toast.loading("Saving media...", { id: toastId });
 
-  // Helper to trigger save dialog from a local Blob object
   const saveBlob = (blob: Blob, name: string) => {
     const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -66,14 +73,11 @@ export async function downloadMedia(
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-
-    setTimeout(() => {
-      URL.revokeObjectURL(objectUrl);
-    }, 10000);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
   };
 
-  // 1. Primary Strategy: XHR with real-time download progress tracking
   try {
+    // 1. Primary: XHR blob download with progress
     const blob = await new Promise<Blob>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("GET", url, true);
@@ -82,55 +86,46 @@ export async function downloadMedia(
       xhr.onprogress = (evt) => {
         if (evt.lengthComputable && evt.total > 0) {
           const percent = Math.min(99, Math.round((evt.loaded / evt.total) * 100));
-          toast.loading(`Downloading media (${percent}%)...`, { id: toastId });
-        } else {
-          const approx = Math.min(90, Math.round((evt.loaded / (1024 * 1024 * 3)) * 100));
-          toast.loading(`Downloading media (${approx}%)...`, { id: toastId });
+          toast.loading(`Downloading (${percent}%)...`, { id: toastId });
         }
       };
 
       xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
-          toast.loading("Saving to your device...", { id: toastId });
+        if (xhr.status >= 200 && xhr.status < 300 && xhr.response && (xhr.response as Blob).size > 0) {
           resolve(xhr.response as Blob);
         } else {
-          reject(new Error(`HTTP status ${xhr.status}`));
+          reject(new Error(`HTTP ${xhr.status}`));
         }
       };
 
-      xhr.onerror = () => reject(new Error("Network error during media download"));
-      xhr.ontimeout = () => reject(new Error("Download timed out"));
+      xhr.onerror = () => reject(new Error("Network error"));
+      xhr.ontimeout = () => reject(new Error("Timeout"));
       xhr.timeout = 30000;
       xhr.send();
     });
 
     saveBlob(blob, filename);
-    toast.success("Media saved successfully!", { id: toastId });
-    inFlightDownloads.delete(url);
+    toast.success("Saved to your device", { id: toastId });
     return true;
-  } catch (xhrErr) {
-    // 2. Secondary Strategy: Server-side download proxy (bypasses browser CORS restrictions completely)
+  } catch {
+    // 2. Secondary: fetch() blob download
     try {
-      toast.loading("Streaming media download...", { id: toastId });
-      const proxyUrl = `/api/download-proxy?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(filename)}`;
-      const proxyRes = await fetch(proxyUrl);
-      if (proxyRes.ok) {
-        const proxyBlob = await proxyRes.blob();
-        if (proxyBlob.size > 0) {
-          saveBlob(proxyBlob, filename);
-          toast.success("Media saved successfully!", { id: toastId });
-          inFlightDownloads.delete(url);
+      const res = await fetch(url, { mode: "cors", credentials: "omit" });
+      if (res.ok) {
+        const fetchedBlob = await res.blob();
+        if (fetchedBlob.size > 0) {
+          saveBlob(fetchedBlob, filename);
+          toast.success("Saved to your device", { id: toastId });
           return true;
         }
       }
     } catch {
-      /* continue to canvas / anchor fallback */
+      /* continue to canvas fallback */
     }
 
-    // 3. Tertiary Strategy for images: Draw through offscreen canvas
+    // 3. Tertiary for images: offscreen canvas export
     if (ext !== "mp4" && ext !== "mp3") {
       try {
-        toast.loading("Processing image download...", { id: toastId });
         const canvasBlob = await new Promise<Blob>((resolve, reject) => {
           const img = new Image();
           img.crossOrigin = "anonymous";
@@ -140,13 +135,10 @@ export async function downloadMedia(
               canvas.width = img.naturalWidth || img.width;
               canvas.height = img.naturalHeight || img.height;
               const ctx = canvas.getContext("2d");
-              if (!ctx) return reject(new Error("Could not initialize 2D canvas context"));
+              if (!ctx) return reject(new Error("Canvas unavailable"));
               ctx.drawImage(img, 0, 0);
               canvas.toBlob(
-                (b) => {
-                  if (b) resolve(b);
-                  else reject(new Error("Canvas toBlob produced empty result"));
-                },
+                (b) => (b ? resolve(b) : reject(new Error("Empty blob"))),
                 ext === "png" ? "image/png" : "image/jpeg",
                 0.95
               );
@@ -154,36 +146,22 @@ export async function downloadMedia(
               reject(err);
             }
           };
-          img.onerror = () => reject(new Error("Image element could not load source"));
+          img.onerror = () => reject(new Error("Image load failed"));
           img.src = url;
         });
 
         saveBlob(canvasBlob, filename);
-        toast.success("Media saved successfully!", { id: toastId });
-        inFlightDownloads.delete(url);
+        toast.success("Saved to your device", { id: toastId });
         return true;
       } catch {
-        /* continue to direct fallback */
+        /* fall through to clean error message */
       }
     }
 
-    // 4. Safe direct download fallback: Anchor with download attribute
-    try {
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      toast.success("Media opened for saving!", { id: toastId });
-      inFlightDownloads.delete(url);
-      return true;
-    } catch {
-      toast.error("Could not complete download.", { id: toastId });
-      inFlightDownloads.delete(url);
-      return false;
-    }
+    // Never open raw storage URLs in a new tab or expose backend addresses.
+    toast.error("Could not save this file right now. Please try again.", { id: toastId });
+    return false;
+  } finally {
+    inFlightDownloads.delete(url);
   }
 }

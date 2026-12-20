@@ -7,6 +7,8 @@
 import { supabase } from "@/integrations/supabase/client";
 import { sendDmBroadcast } from "@/lib/dmBroadcast";
 import { notificationAudio } from "@/lib/notificationAudio";
+import { soundEngine } from "@/lib/soundEngine";
+import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
 
 export type CallType = "audio" | "video";
 export type CallStatus = "ringing" | "accepted" | "declined" | "ended" | "busy";
@@ -23,9 +25,52 @@ export interface CallSignal {
   createdAt: number;
 }
 
+/**
+ * Subscribe to a temporary call channel, send a broadcast event, then remove it.
+ * Supabase Realtime drops broadcasts sent on unsubscribed channels.
+ */
+async function sendCallChannelEvent(
+  callId: string,
+  event: string,
+  payload: Record<string, unknown>
+): Promise<void> {
+  if (!callId) return;
+  const ch = supabase.channel(`space:call:${callId}`, {
+    config: { broadcast: { ack: false, self: false } },
+  });
+  try {
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (!done) {
+          done = true;
+          resolve();
+        }
+      };
+      const timer = window.setTimeout(finish, 800);
+      ch.subscribe((status) => {
+        if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          window.clearTimeout(timer);
+          finish();
+        }
+      });
+    });
+    await ch.send({
+      type: "broadcast",
+      event,
+      payload,
+    });
+  } catch (err) {
+    console.warn(`[callService] Failed to send ${event} on call ${callId}:`, err);
+  } finally {
+    void supabase.removeChannel(ch);
+  }
+}
+
 class CallService {
   private activeCall: CallSignal | null = null;
-  private ringAudio: HTMLAudioElement | null = null;
+  private ringInterval: number | null = null;
+  private ringingActive = false;
 
   public getActiveCall(): CallSignal | null {
     return this.activeCall;
@@ -55,17 +100,10 @@ class CallService {
     this.activeCall = signal;
 
     // 1. Send instant real-time broadcast to recipient's personal dm-events channel
-    await sendDmBroadcast(recipient.id, "incoming-call", {
-      ...signal,
-    });
+    await sendDmBroadcast(recipient.id, "incoming-call", { ...signal });
 
-    // 2. Also send to dedicated call channel
-    const callCh = supabase.channel(`space:call:${callId}`);
-    await callCh.send({
-      type: "broadcast",
-      event: "call:signal",
-      payload: signal,
-    });
+    // 2. Also send to dedicated call channel (subscribed before send)
+    void sendCallChannelEvent(callId, "call:signal", { ...signal });
 
     // Notify local caller UI
     window.dispatchEvent(new CustomEvent("flick:call-started", { detail: signal }));
@@ -78,99 +116,250 @@ class CallService {
    */
   public async answerCall(signal: CallSignal): Promise<void> {
     this.stopRingtone();
-    signal.status = "accepted";
-    this.activeCall = signal;
+    const accepted: CallSignal = { ...signal, status: "accepted" };
+    this.activeCall = accepted;
 
-    // 1. Notify caller on personal channel
-    await sendDmBroadcast(signal.callerId, "call-accepted", {
-      callId: signal.callId,
-      peerId: signal.recipientId,
-    });
+    await Promise.all([
+      sendDmBroadcast(accepted.callerId, "call-accepted", {
+        callId: accepted.callId,
+        peerId: accepted.recipientId,
+      }),
+      sendCallChannelEvent(accepted.callId, "call:accepted", {
+        callId: accepted.callId,
+        peerId: accepted.recipientId,
+      }),
+    ]);
 
-    // 2. Notify on call channel
-    const callCh = supabase.channel(`space:call:${signal.callId}`);
-    await callCh.send({
-      type: "broadcast",
-      event: "call:accepted",
-      payload: { callId: signal.callId },
-    });
-
-    window.dispatchEvent(new CustomEvent("flick:call-accepted", { detail: signal }));
+    window.dispatchEvent(new CustomEvent("flick:call-accepted", { detail: accepted }));
   }
 
   /**
-   * Recipient or caller declines the incoming call
+   * Persist a real call event in Supabase `notifications` for missed-call alerts
+   * and cross-device call history without needing a separate calls table.
    */
-  public async declineCall(signal: CallSignal, reason = "declined"): Promise<void> {
+  private async recordCallNotification(params: {
+    userId: string;
+    actorId: string;
+    callId: string;
+    callType: CallType;
+    status: "missed" | "declined" | "ended";
+    direction: "incoming" | "outgoing";
+    durationSec?: number;
+    peerName?: string;
+    peerHandle?: string;
+    markRead?: boolean;
+  }): Promise<void> {
+    if (!params.userId) return;
+    const kindLabel = params.callType === "video" ? "Video call" : "Voice call";
+    const title =
+      params.status === "missed"
+        ? `Missed ${kindLabel.toLowerCase()}`
+        : params.status === "declined"
+          ? `${kindLabel} declined`
+          : `${kindLabel} ended`;
+
+    const dur = Math.max(0, Math.round(params.durationSec || 0));
+    const mins = Math.floor(dur / 60);
+    const secs = dur % 60;
+    const durText = dur > 0 ? `${mins > 0 ? `${mins}m ` : ""}${secs}s` : "";
+    const body =
+      params.status === "missed"
+        ? `${params.peerName || "Someone"} tried to reach you`
+        : params.status === "declined"
+          ? `${params.direction === "outgoing" ? "No answer" : "Declined"}`
+          : durText
+            ? `Duration · ${durText}`
+            : "Call ended";
+
+    try {
+      await supabase.from("notifications").insert({
+        user_id: params.userId,
+        actor_id: params.actorId || null,
+        kind: "call",
+        title,
+        body,
+        url: params.actorId ? `/messages/${params.actorId}` : "/space?tab=calls",
+        read_at: params.markRead ? new Date().toISOString() : null,
+        data: {
+          call_id: params.callId,
+          call_type: params.callType,
+          status: params.status,
+          direction: params.direction,
+          duration_sec: dur,
+          peer_id: params.actorId,
+          peer_name: params.peerName || null,
+          peer_handle: params.peerHandle || null,
+        },
+      });
+      window.dispatchEvent(new Event("flick:call-history-updated"));
+      window.dispatchEvent(new Event("flick:notifications-updated"));
+    } catch {
+      /* offline or RLS restricted — don't break call teardown */
+    }
+  }
+
+  /**
+   * Recipient declines or caller cancels an incoming/ringing call
+   */
+  public async declineCall(
+    signal: CallSignal,
+    reason = "declined",
+    actorUserId?: string
+  ): Promise<void> {
     this.stopRingtone();
-    signal.status = "declined";
-    if (this.activeCall?.callId === signal.callId) {
+    const declined: CallSignal = { ...signal, status: "declined" };
+    if (this.activeCall?.callId === declined.callId) {
       this.activeCall = null;
     }
 
-    // 1. Notify caller on personal channel
-    await sendDmBroadcast(signal.callerId, "call-declined", {
-      callId: signal.callId,
-      reason,
-    });
+    const isCallerCancel = Boolean(actorUserId && actorUserId === declined.callerId);
+    const targetPeerId = isCallerCancel ? declined.recipientId : declined.callerId;
+    const isMissed = reason === "timeout" || isCallerCancel;
 
-    // 2. Notify on call channel
-    const callCh = supabase.channel(`space:call:${signal.callId}`);
-    await callCh.send({
-      type: "broadcast",
-      event: "call:declined",
-      payload: { callId: signal.callId, reason },
-    });
+    await Promise.all([
+      targetPeerId
+        ? sendDmBroadcast(targetPeerId, "call-declined", {
+            callId: declined.callId,
+            reason,
+          })
+        : Promise.resolve(),
+      sendCallChannelEvent(declined.callId, "call:declined", {
+        callId: declined.callId,
+        reason,
+      }),
+      // Missed-call alert for the recipient (unread in their notification bell)
+      isMissed && declined.recipientId
+        ? this.recordCallNotification({
+            userId: declined.recipientId,
+            actorId: declined.callerId,
+            callId: declined.callId,
+            callType: declined.callType,
+            status: "missed",
+            direction: "incoming",
+            peerName: declined.callerName,
+            peerHandle: declined.callerHandle,
+            markRead: false,
+          })
+        : Promise.resolve(),
+      // History entry for the caller
+      declined.callerId
+        ? this.recordCallNotification({
+            userId: declined.callerId,
+            actorId: declined.recipientId,
+            callId: declined.callId,
+            callType: declined.callType,
+            status: isMissed ? "missed" : "declined",
+            direction: "outgoing",
+            markRead: true,
+          })
+        : Promise.resolve(),
+    ]);
 
-    window.dispatchEvent(new CustomEvent("flick:call-declined", { detail: signal }));
+    window.dispatchEvent(new CustomEvent("flick:call-declined", { detail: declined }));
   }
 
   /**
    * Ends an active call from either party
    */
-  public async endCall(callId: string, peerId: string, durationSec = 0): Promise<void> {
+  public async endCall(
+    callId: string,
+    peerId: string,
+    durationSec = 0,
+    meta?: { callType?: CallType; currentUserId?: string; isInitiator?: boolean }
+  ): Promise<void> {
     this.stopRingtone();
-    this.activeCall = null;
-
-    if (peerId) {
-      await sendDmBroadcast(peerId, "call-ended", { callId, durationSec });
+    const prev = this.activeCall?.callId === callId ? this.activeCall : null;
+    if (prev) {
+      this.activeCall = null;
     }
 
-    const callCh = supabase.channel(`space:call:${callId}`);
-    await callCh.send({
-      type: "broadcast",
-      event: "call:ended",
-      payload: { callId, durationSec },
-    });
+    const callType: CallType = meta?.callType ?? prev?.callType ?? "audio";
+    const wasNeverAnswered = durationSec <= 0 && (meta?.isInitiator || prev?.status === "ringing");
+    const myId = meta?.currentUserId;
 
-    window.dispatchEvent(new CustomEvent("flick:call-ended", { detail: { callId, durationSec } }));
+    await Promise.all([
+      peerId
+        ? sendDmBroadcast(peerId, "call-ended", { callId, durationSec })
+        : Promise.resolve(),
+      sendCallChannelEvent(callId, "call:ended", { callId, durationSec }),
+      myId
+        ? this.recordCallNotification({
+            userId: myId,
+            actorId: peerId,
+            callId,
+            callType,
+            status: wasNeverAnswered ? "missed" : "ended",
+            direction: meta?.isInitiator ? "outgoing" : "incoming",
+            durationSec,
+            markRead: true,
+          })
+        : Promise.resolve(),
+      peerId && wasNeverAnswered
+        ? this.recordCallNotification({
+            userId: peerId,
+            actorId: myId || "",
+            callId,
+            callType,
+            status: "missed",
+            direction: "incoming",
+            durationSec: 0,
+            peerName: prev?.callerName,
+            peerHandle: prev?.callerHandle,
+            markRead: false,
+          })
+        : Promise.resolve(),
+    ]);
+
+    window.dispatchEvent(
+      new CustomEvent("flick:call-ended", { detail: { callId, durationSec } })
+    );
   }
 
   /**
-   * Play Optimus Prime incoming call ringtone
+   * Play looping incoming call ringtone while respecting user mute & quiet hours.
    */
-  public playIncomingRingtone(): void {
+  public playIncomingRingtone(options?: { muted?: boolean }): void {
     if (typeof window === "undefined") return;
-    try {
-      this.stopRingtone();
-      // Play Optimus Prime "You have a new message" / calling voice
-      void notificationAudio.playOptimusVoice("message", 0.95);
+    this.stopRingtone();
 
-      // Play vibrating pulse pattern if device supports it
-      if ("vibrate" in navigator) {
-        navigator.vibrate([400, 200, 400, 200, 400]);
+    if (options?.muted || !isNotificationCategoryEnabled("message")) {
+      return;
+    }
+
+    this.ringingActive = true;
+
+    const triggerPulse = () => {
+      if (!this.ringingActive) return;
+      if (!soundEngine.isSoundEnabled() && !notificationAudio.isVoiceEnabled()) {
+        return;
       }
-    } catch {}
+
+      if (notificationAudio.isVoiceEnabled()) {
+        void notificationAudio.playOptimusVoice("message", 0.9);
+      } else if (soundEngine.isSoundEnabled()) {
+        soundEngine.play("message_received");
+      }
+
+      if ("vibrate" in navigator) {
+        try {
+          navigator.vibrate([400, 200, 400]);
+        } catch {}
+      }
+    };
+
+    triggerPulse();
+    this.ringInterval = window.setInterval(triggerPulse, 3800);
   }
 
   public stopRingtone(): void {
-    if (this.ringAudio) {
-      try {
-        this.ringAudio.pause();
-        this.ringAudio.currentTime = 0;
-      } catch {}
-      this.ringAudio = null;
+    this.ringingActive = false;
+    if (this.ringInterval !== null) {
+      window.clearInterval(this.ringInterval);
+      this.ringInterval = null;
     }
+    try {
+      notificationAudio.stopVoice();
+    } catch {}
     if (typeof window !== "undefined" && "vibrate" in navigator) {
       try {
         navigator.vibrate(0);

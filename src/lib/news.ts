@@ -280,20 +280,3 @@ export function startNewsNotificationChannel(): () => void {
     clearInterval(intervalId);
   };
 }
-
-export async function triggerTestNewsPush(headline?: string): Promise<void> {
-  const title =
-    headline || "🏆 Super Eagles Star Victor Osimhen Nets Brilliant Brace in Thrilling Victory";
-  const { triggerNotchNotification } = await import("@/lib/notchNotification");
-  const { notificationAudio } = await import("@/lib/notificationAudio");
-
-  void notificationAudio.playNewsWirePushSound(1.0);
-
-  triggerNotchNotification({
-    kind: "news",
-    title: "🏆 Flick Sports Wire",
-    message: title,
-    url: "/news",
-    actor: { id: "news", handle: "sports", display_name: "Sports Wire" },
-  });
-}

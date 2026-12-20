@@ -1,14 +1,16 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Sparkles } from "lucide-react";
 import { Composer } from "@/components/Composer";
+import type { QuotedPostData } from "@/components/post/QuotedPostPreview";
 
 interface FlickPostModalProps {
   open: boolean;
   onClose: () => void;
   defaultMode?: "flick" | "institution";
+  quotedPost?: QuotedPostData | null;
 }
 
-export function FlickPostModal({ open, onClose, defaultMode = "flick" }: FlickPostModalProps) {
+export function FlickPostModal({ open, onClose, defaultMode = "flick", quotedPost = null }: FlickPostModalProps) {
   if (!open) return null;
 
   return (
@@ -33,10 +35,16 @@ export function FlickPostModal({ open, onClose, defaultMode = "flick" }: FlickPo
               </span>
               <div>
                 <h3 className="font-display font-bold text-base text-foreground">
-                  {defaultMode === "institution" ? "Publish Institutional News" : "What's flickering?"}
+                  {quotedPost
+                    ? "Quote this flick"
+                    : defaultMode === "institution"
+                    ? "Publish Institutional News"
+                    : "What's flickering?"}
                 </h3>
                 <p className="text-[11px] text-muted-foreground">
-                  {defaultMode === "institution"
+                  {quotedPost
+                    ? "Add your thoughts on top of this post"
+                    : defaultMode === "institution"
                     ? "Broadcast categorized bulletins from your institution"
                     : "Share a thought, photo, video, audio or link"}
                 </p>
@@ -57,6 +65,7 @@ export function FlickPostModal({ open, onClose, defaultMode = "flick" }: FlickPo
           <div className="p-2 overflow-y-auto max-h-[calc(92vh-60px)]">
             <Composer
               defaultMode={defaultMode}
+              quotedPost={quotedPost}
               onPosted={() => {
                 onClose();
                 window.dispatchEvent(new CustomEvent("flick:feed-refresh"));

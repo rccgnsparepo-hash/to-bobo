@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { ImagePlus, X, Mic, Video, Music, Link2, Sparkles, Loader2, Smile, Building2, Newspaper, Check } from "lucide-react";
+import { ImagePlus, X, Mic, Video, Music, Link2, Sparkles, Loader2, Smile, Building2, Newspaper, Check, Globe, Users, Lock, Undo2 } from "lucide-react";
 import { FullEmojiPicker } from "@/components/common/FullEmojiPicker";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -11,7 +11,6 @@ import { triggerNotchNotification } from "@/lib/notchNotification";
 import {
   getSupportedAudioMimeType,
   classifyMicError,
-  generateSyntheticVoiceNoteBlob,
   type MicErrorInfo,
 } from "@/lib/audioRecorder";
 import { MicPermissionModal } from "@/components/chat/MicPermissionModal";
@@ -35,13 +34,17 @@ import {
   type NewsUrgency,
 } from "@/lib/institutionalNews";
 import { useInstitutionalNews } from "@/context/InstitutionalNewsProvider";
+import { encodePostMeta, getReplyPolicyLabel, type ReplyPolicy } from "@/lib/postMeta";
+import { QuotedPostPreview, type QuotedPostData } from "@/components/post/QuotedPostPreview";
 
 export function Composer({
   onPosted,
   defaultMode = "flick",
+  quotedPost = null,
 }: {
   onPosted: () => void;
   defaultMode?: "flick" | "institution";
+  quotedPost?: QuotedPostData | null;
 }) {
   const { user, profile } = useAuth();
   const {
@@ -74,10 +77,24 @@ export function Composer({
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkInput, setLinkInput] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
+  const [replyPolicy, setReplyPolicy] = useState<ReplyPolicy>("everyone");
+  const [showReplyMenu, setShowReplyMenu] = useState(false);
+  const [altText, setAltText] = useState("");
+  const [showAltEditor, setShowAltEditor] = useState(false);
+  const [undoCountdown, setUndoCountdown] = useState<number | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+  const undoIntervalRef = useRef<number | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const imgRef = useRef<HTMLInputElement>(null);
   const vidRef = useRef<HTMLInputElement>(null);
   const audRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+      if (undoIntervalRef.current) window.clearInterval(undoIntervalRef.current);
+    };
+  }, []);
 
   // Daily post limits: 12 for verified, 9 for unverified
   const isVerified = Boolean(
@@ -243,44 +260,22 @@ export function Composer({
     }
   };
 
-  const attachDemoVoiceNote = () => {
-    try {
-      const blob = generateSyntheticVoiceNoteBlob(2.5);
-      const f = new File([blob], `voice-sample-${Date.now()}.wav`, { type: "audio/wav" });
-      setFile(f);
-      setPreview(URL.createObjectURL(f));
-      toast.success("Sample voice note attached!");
-    } catch {
-      toast.error("Could not generate voice note preview");
+  const cancelUndoPost = () => {
+    if (undoTimerRef.current) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
     }
+    if (undoIntervalRef.current) {
+      window.clearInterval(undoIntervalRef.current);
+      undoIntervalRef.current = null;
+    }
+    setUndoCountdown(null);
+    toast.info("Post cancelled — back to editing");
   };
 
-  const submit = async () => {
+  const commitPost = async () => {
     const isInstitutionMode = composeMode === "institution";
     if (!user) return;
-    if (isInstitutionMode) {
-      if (!isDesignatedInstitution || !institutionProfile?.institutionName.trim()) {
-        setEditingInstitution(true);
-        toast.info("Activate your Designated Institution Account first to post categorized news");
-        return;
-      }
-      if (!newsHeadline.trim() || (!text.trim() && !file && !embed)) {
-        toast.error("Add a headline and news summary to publish");
-        return;
-      }
-    } else if (!text.trim() && !file && !embed) {
-      return;
-    }
-
-    if (remainingFlicks <= 0) {
-      toast.error(
-        `Daily flick limit reached (${dailyLimit}/day). ${
-          isVerified ? "Limit resets at midnight." : "Get Verified to unlock 12 flicks daily!"
-        }`
-      );
-      return;
-    }
-
     setBusy(true);
     const upStage: UploadStage = {
       label: file ? `Uploading ${file.name}` : "Preparing",
@@ -326,7 +321,7 @@ export function Composer({
       }
       setStages((s) => s.map((x, i) => (i === 1 ? { ...x, progress: 60 } : x)));
 
-      const finalContent = isInstitutionMode && isDesignatedInstitution
+      const baseContent = isInstitutionMode && isDesignatedInstitution
         ? encodeNewsPost({
             category: newsCategory,
             urgency: newsUrgency,
@@ -334,6 +329,12 @@ export function Composer({
             body: text.trim() || (embed ? embed.caption || embed.url : ""),
           })
         : text.trim() || (embed ? embed.caption || embed.url : "");
+
+      const finalContent = encodePostMeta(baseContent, {
+        replyPolicy,
+        altText: media_type === "image" && altText.trim() ? altText.trim() : undefined,
+        quotedPostId: quotedPost?.id,
+      });
 
       const { data: insertedPost, error } = await supabase
         .from("posts")
@@ -435,6 +436,9 @@ export function Composer({
       setFile(null);
       setPreview(null);
       setEmbed(null);
+      setAltText("");
+      setShowAltEditor(false);
+      setReplyPolicy("everyone");
       onPosted();
     } catch (e) {
       setStages((s) =>
@@ -445,6 +449,49 @@ export function Composer({
     } finally {
       setBusy(false);
     }
+  };
+
+  const submit = () => {
+    const isInstitutionMode = composeMode === "institution";
+    if (!user) return;
+    if (isInstitutionMode) {
+      if (!isDesignatedInstitution || !institutionProfile?.institutionName.trim()) {
+        setEditingInstitution(true);
+        toast.info("Activate your Designated Institution Account first to post categorized news");
+        return;
+      }
+      if (!newsHeadline.trim() || (!text.trim() && !file && !embed)) {
+        toast.error("Add a headline and news summary to publish");
+        return;
+      }
+    } else if (!text.trim() && !file && !embed && !quotedPost) {
+      return;
+    }
+
+    if (remainingFlicks <= 0) {
+      toast.error(
+        `Daily flick limit reached (${dailyLimit}/day). ${
+          isVerified ? "Limit resets at midnight." : "Get Verified to unlock 12 flicks daily!"
+        }`
+      );
+      return;
+    }
+
+    // 5-second Undo Post grace window before committing (like X)
+    if (undoCountdown !== null) return;
+    setUndoCountdown(4);
+    undoIntervalRef.current = window.setInterval(() => {
+      setUndoCountdown((prev) => (prev !== null && prev > 1 ? prev - 1 : prev));
+    }, 1000);
+    undoTimerRef.current = window.setTimeout(() => {
+      if (undoIntervalRef.current) {
+        window.clearInterval(undoIntervalRef.current);
+        undoIntervalRef.current = null;
+      }
+      undoTimerRef.current = null;
+      setUndoCountdown(null);
+      void commitPost();
+    }, 4000);
   };
 
   const isImage = file?.type.startsWith("image/");
@@ -726,25 +773,114 @@ export function Composer({
         )}
 
         {preview && (
-          <div className="relative inline-block max-w-full">
-            {isImage && (
-              <img src={preview} alt="" className="rounded-2xl max-h-72 border border-border" />
+          <div className="space-y-2">
+            <div className="relative inline-block max-w-full">
+              {isImage && (
+                <img src={preview} alt={altText || ""} className="rounded-2xl max-h-72 border border-border" />
+              )}
+              {isVideo && (
+                <video src={preview} controls className="rounded-2xl max-h-72 border border-border" />
+              )}
+              {isAudio && <audio src={preview} controls className="w-full" />}
+              {isImage && (
+                <button
+                  type="button"
+                  onClick={() => setShowAltEditor((v) => !v)}
+                  className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-bold tracking-wider hover:bg-black transition"
+                >
+                  {altText.trim() ? "ALT ✓" : "+ ALT"}
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  setFile(null);
+                  setPreview(null);
+                  setAltText("");
+                  setShowAltEditor(false);
+                }}
+                className="absolute top-2 right-2 bg-black/60 backdrop-blur p-1.5 rounded-full"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {isImage && showAltEditor && (
+              <div className="p-2.5 rounded-xl bg-secondary/50 border border-border space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+                  <span>Image description (ALT)</span>
+                  <span className="font-mono">{480 - altText.length}</span>
+                </div>
+                <input
+                  value={altText}
+                  onChange={(e) => setAltText(e.target.value.slice(0, 480))}
+                  placeholder="Describe this photo for people who can't see it…"
+                  className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-snap"
+                />
+              </div>
             )}
-            {isVideo && (
-              <video src={preview} controls className="rounded-2xl max-h-72 border border-border" />
-            )}
-            {isAudio && <audio src={preview} controls className="w-full" />}
+          </div>
+        )}
+
+        {/* Quoted Post Preview when quoting */}
+        {quotedPost && (
+          <QuotedPostPreview post={quotedPost} compact clickable={false} />
+        )}
+
+        {/* Reply Audience Selector */}
+        <div className="relative mt-2.5 pt-2 border-t border-border/50 flex items-center justify-between gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowReplyMenu((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold text-snap hover:bg-snap/10 transition"
+          >
+            {replyPolicy === "everyone" && <Globe className="w-3.5 h-3.5" />}
+            {replyPolicy === "following" && <Users className="w-3.5 h-3.5" />}
+            {replyPolicy === "none" && <Lock className="w-3.5 h-3.5" />}
+            <span>{getReplyPolicyLabel(replyPolicy)}</span>
+          </button>
+
+          {showReplyMenu && (
+            <div className="absolute left-0 top-10 z-20 w-56 rounded-2xl bg-card border border-border shadow-xl p-1.5 space-y-0.5">
+              {(["everyone", "following", "none"] as ReplyPolicy[]).map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => {
+                    setReplyPolicy(opt);
+                    setShowReplyMenu(false);
+                  }}
+                  className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition ${
+                    replyPolicy === opt
+                      ? "bg-snap/15 text-snap font-bold"
+                      : "text-foreground hover:bg-secondary"
+                  }`}
+                >
+                  {opt === "everyone" && <Globe className="w-3.5 h-3.5" />}
+                  {opt === "following" && <Users className="w-3.5 h-3.5" />}
+                  {opt === "none" && <Lock className="w-3.5 h-3.5" />}
+                  <span>{getReplyPolicyLabel(opt)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Undo Post grace countdown bar */}
+        {undoCountdown !== null && (
+          <div className="mt-2.5 p-2.5 rounded-xl bg-snap/15 border border-snap/40 flex items-center justify-between gap-3 text-xs">
+            <span className="font-semibold text-foreground">
+              Sending in <span className="font-mono text-snap">{undoCountdown}s</span>…
+            </span>
             <button
-              onClick={() => {
-                setFile(null);
-                setPreview(null);
-              }}
-              className="absolute top-2 right-2 bg-black/60 backdrop-blur p-1.5 rounded-full"
+              type="button"
+              onClick={cancelUndoPost}
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-background border border-border text-foreground font-bold hover:bg-secondary transition"
             >
-              <X className="w-4 h-4" />
+              <Undo2 className="w-3.5 h-3.5" />
+              <span>Undo</span>
             </button>
           </div>
         )}
+
         <div className="flex items-center justify-between mt-3">
           <div className="flex gap-1 items-center">
             <button
@@ -818,15 +954,22 @@ export function Composer({
             <button
               disabled={
                 busy ||
+                undoCountdown !== null ||
                 remainingFlicks <= 0 ||
                 (composeMode === "institution"
                   ? !newsHeadline.trim() || (!text.trim() && !file && !embed)
-                  : !text.trim() && !file && !embed)
+                  : !text.trim() && !file && !embed && !quotedPost)
               }
               onClick={submit}
               className="px-5 py-2 rounded-full bg-primary text-primary-foreground font-bold disabled:opacity-50 transition hover:brightness-110 shadow-sm cursor-pointer whitespace-nowrap"
             >
-              {composeMode === "institution" ? "Publish News" : "Flick"}
+              {undoCountdown !== null
+                ? `Posting (${undoCountdown}s)`
+                : composeMode === "institution"
+                ? "Publish News"
+                : quotedPost
+                ? "Quote"
+                : "Flick"}
             </button>
           </div>
         </div>
@@ -851,7 +994,6 @@ export function Composer({
         errorInfo={micErrorInfo}
         onClose={() => setMicModalOpen(false)}
         onRetry={retryMicPermission}
-        onSendDemoVN={attachDemoVoiceNote}
       />
     </div>
   );

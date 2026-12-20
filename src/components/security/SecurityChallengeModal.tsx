@@ -312,15 +312,6 @@ export function SecurityChallengeModal({ isOpen, evaluation, email, onSuccess, o
                   </button>
                 </div>
 
-                {demoCodeHint && (
-                  <div className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-400 flex items-center justify-between">
-                    <span>Demo SMS code auto-filled:</span>
-                    <span className="font-mono font-bold text-amber-400 tracking-wider">
-                      {demoCodeHint}
-                    </span>
-                  </div>
-                )}
-
                 <div>
                   <label className="block text-xs font-medium text-zinc-400 mb-1.5">
                     Enter 6-Digit SMS Code

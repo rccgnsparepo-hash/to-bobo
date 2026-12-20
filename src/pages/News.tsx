@@ -8,7 +8,6 @@ import {
   Heart,
   MessageCircle,
   Share2,
-  BellRing,
   Volume2,
   VolumeX,
   Radio,
@@ -24,7 +23,6 @@ import {
   fetchNews,
   NEWS_TABS,
   readerPath,
-  triggerTestNewsPush,
   type NewsItem,
   type NewsTab,
 } from "@/lib/news";
@@ -164,7 +162,7 @@ export default function NewsPage() {
             </span>
           </h1>
           <p className="text-[11px] text-muted-foreground mt-0.5">
-            Realtime sports coverage, Nigerian local reports & global breakthroughs
+            Sports, local stories &amp; world news
           </p>
         </div>
 
@@ -201,21 +199,6 @@ export default function NewsPage() {
                 <span className="hidden sm:inline">Voice Muted</span>
               </>
             )}
-          </motion.button>
-
-          {/* Test News Push with sound */}
-          <motion.button
-            whileTap={{ scale: 0.92 }}
-            onClick={() => {
-              void triggerTestNewsPush(heroItem?.title);
-              toast.success("News Wire push chime triggered!");
-            }}
-            aria-label="Test Sports push"
-            title="Test News Wire Push Notification & Sound"
-            className="h-10 px-3 rounded-full bg-secondary hover:bg-secondary/80 border border-border/40 text-xs font-medium flex items-center gap-1.5 transition-colors"
-          >
-            <BellRing className="w-4 h-4 text-amber-400" />
-            <span className="hidden sm:inline text-foreground">Push Chime</span>
           </motion.button>
 
           {/* Bookmarks */}

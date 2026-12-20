@@ -147,6 +147,26 @@ export function initRealtimePushEngine({
   // In-memory deduplication cache to ensure notifications fire exactly once
   const processedIds = new Map<string, number>();
 
+  // Real-time muted chats & muted users cache
+  const mutedPeerIds = new Set<string>();
+  const loadMutedPeers = async () => {
+    try {
+      const [{ data: mc }, { data: um }] = await Promise.all([
+        supabase.from("muted_chats").select("peer_id").eq("owner_id", userId),
+        supabase.from("user_mutes").select("muted_user_id").eq("user_id", userId),
+      ]);
+      mutedPeerIds.clear();
+      (mc ?? []).forEach((r: { peer_id: string }) => mutedPeerIds.add(r.peer_id));
+      (um ?? []).forEach((r: { muted_user_id: string }) => mutedPeerIds.add(r.muted_user_id));
+    } catch {}
+  };
+  void loadMutedPeers();
+
+  const onLocalMuteUpdate = () => void loadMutedPeers();
+  window.addEventListener("flick:chat-mute-changed", onLocalMuteUpdate);
+  window.addEventListener("flick:user-muted", onLocalMuteUpdate);
+  window.addEventListener("flick:user-unmuted", onLocalMuteUpdate);
+
   const isDuplicate = (id: string): boolean => {
     const now = Date.now();
     if (processedIds.has(id)) return true;
@@ -192,6 +212,11 @@ export function initRealtimePushEngine({
 
     // If active in foreground thread, skip notch banner since the thread displays it live
     if (isLookingAtThisThread) {
+      return;
+    }
+
+    // Respect realtime muted chats & muted users (message still appears in thread/badge)
+    if (mutedPeerIds.has(senderId)) {
       return;
     }
 
@@ -280,8 +305,7 @@ export function initRealtimePushEngine({
       },
     });
 
-    // 5. Update unread DM counters in real-time
-    window.dispatchEvent(new CustomEvent("flick:dm-unread-updated", { detail: { increment: 1 } }));
+    // 5. Refresh notification inbox state (unread DM counter was already incremented once above)
     window.dispatchEvent(new Event("flick:notifications-updated"));
   };
 
@@ -328,6 +352,60 @@ export function initRealtimePushEngine({
         );
       }
     })
+    .on("broadcast", { event: "incoming-call" }, (evt) => {
+      const payload = evt.payload as Record<string, unknown>;
+      if (payload) {
+        window.dispatchEvent(
+          new CustomEvent("flick:incoming-call-signal", { detail: payload })
+        );
+      }
+    })
+    .on("broadcast", { event: "call-accepted" }, (evt) => {
+      const payload = evt.payload as Record<string, unknown>;
+      if (payload) {
+        window.dispatchEvent(
+          new CustomEvent("flick:call-signal-accepted", { detail: payload })
+        );
+      }
+    })
+    .on("broadcast", { event: "call-declined" }, (evt) => {
+      const payload = evt.payload as Record<string, unknown>;
+      if (payload) {
+        window.dispatchEvent(
+          new CustomEvent("flick:call-signal-declined", { detail: payload })
+        );
+      }
+    })
+    .on("broadcast", { event: "call-ended" }, (evt) => {
+      const payload = evt.payload as Record<string, unknown>;
+      if (payload) {
+        window.dispatchEvent(
+          new CustomEvent("flick:call-signal-ended", { detail: payload })
+        );
+      }
+    })
+    .subscribe();
+
+  /**
+   * Channel 1b: Live mute updates across devices/tabs
+   */
+  const muteSyncChannel = supabase
+    .channel(`realtime-mutes-${userId}`)
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "muted_chats", filter: `owner_id=eq.${userId}` },
+      () => {
+        void loadMutedPeers();
+        window.dispatchEvent(new CustomEvent("flick:chat-mute-changed"));
+      }
+    )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "user_mutes", filter: `user_id=eq.${userId}` },
+      () => {
+        void loadMutedPeers();
+      }
+    )
     .subscribe();
 
   /**
@@ -418,8 +496,11 @@ export function initRealtimePushEngine({
           | undefined;
         const isInstitutionalNews = Boolean(newsMeta?.news_category) || kind === "news";
 
-        // Check if user turned off this notification category in Settings
+        // Check if user turned off this notification category in Settings or muted the actor
         if (!isNotificationCategoryEnabled(kind)) {
+          return;
+        }
+        if (n.actor_id && mutedPeerIds.has(n.actor_id)) {
           return;
         }
 
@@ -558,7 +639,11 @@ export function initRealtimePushEngine({
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("online", pollUnreadInbound);
     window.removeEventListener("flick:system-resume", pollUnreadInbound);
+    window.removeEventListener("flick:chat-mute-changed", onLocalMuteUpdate);
+    window.removeEventListener("flick:user-muted", onLocalMuteUpdate);
+    window.removeEventListener("flick:user-unmuted", onLocalMuteUpdate);
     supabase.removeChannel(broadcastChannel);
+    supabase.removeChannel(muteSyncChannel);
     supabase.removeChannel(dbMessagesChannel);
     supabase.removeChannel(dbNotifsChannel);
     supabase.removeChannel(typingChannel);

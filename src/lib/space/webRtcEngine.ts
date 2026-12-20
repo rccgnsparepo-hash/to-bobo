@@ -1,4 +1,4 @@
-// Real WebRTC & Media Stream Engine for Flick Space (Live Broadcasts, Audio Rooms & Calls)
+// WebRTC & Media Stream Engine for Flick Space (Live Broadcasts, Audio Rooms & Calls)
 import { supabase } from "@/integrations/supabase/client";
 
 export interface MediaDeviceState {
@@ -17,6 +17,7 @@ const ICE_SERVERS: RTCIceServer[] = [
 export class WebRtcEngine {
   private peerConnection: RTCPeerConnection | null = null;
   private localStream: MediaStream | null = null;
+  private screenStream: MediaStream | null = null;
   private remoteStream: MediaStream | null = null;
   private channelName: string | null = null;
   private signalingChannel: ReturnType<typeof supabase.channel> | null = null;
@@ -34,8 +35,17 @@ export class WebRtcEngine {
     this.onConnectionStateChangeCallback = onStateChange;
   }
 
+  public getLocalStream(): MediaStream | null {
+    return this.localStream;
+  }
+
+  public getScreenStream(): MediaStream | null {
+    return this.screenStream;
+  }
+
   /**
-   * Acquire local camera & microphone media stream with fallbacks
+   * Acquire local camera & microphone media stream with widescreen HD defaults
+   * and graceful fallbacks so classes and shows fill the stage cleanly.
    */
   public async startLocalMedia(
     video: boolean = true,
@@ -44,65 +54,162 @@ export class WebRtcEngine {
   ): Promise<MediaStream> {
     this.stopLocalMedia();
 
-    try {
-      const constraints: MediaStreamConstraints = {
-        audio: audio
-          ? {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            }
-          : false,
-        video: video
-          ? {
-              facingMode,
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-              frameRate: { ideal: 30 },
-            }
-          : false,
-      };
+    const audioConstraints: boolean | MediaTrackConstraints = audio
+      ? {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        }
+      : false;
 
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      this.localStream = stream;
-      return stream;
-    } catch (err) {
-      console.warn("Primary media constraint failed, attempting audio-only fallback:", err);
-      if (video && audio) {
-        // Fallback to audio only if camera is blocked or in use
-        const fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        this.localStream = fallbackStream;
-        return fallbackStream;
+    const videoAttempts: Array<boolean | MediaTrackConstraints> = video
+      ? [
+          {
+            facingMode,
+            aspectRatio: { ideal: 16 / 9 },
+            width: { ideal: 1920, min: 640 },
+            height: { ideal: 1080, min: 360 },
+            frameRate: { ideal: 30 },
+          },
+          {
+            facingMode,
+            aspectRatio: { ideal: 16 / 9 },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30 },
+          },
+          { facingMode },
+          true,
+        ]
+      : [false];
+
+    let lastErr: unknown = null;
+    for (const vConstraint of videoAttempts) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraints,
+          video: vConstraint,
+        });
+        this.localStream = stream;
+        return stream;
+      } catch (err) {
+        lastErr = err;
       }
-      throw err;
+    }
+
+    if (video && audio) {
+      const fallbackStream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+        video: false,
+      });
+      this.localStream = fallbackStream;
+      return fallbackStream;
+    }
+
+    throw lastErr || new Error("Could not access camera or microphone.");
+  }
+
+  /**
+   * Replace the outgoing video track without dropping the active session.
+   */
+  public async replaceVideoTrack(track: MediaStreamTrack | null): Promise<void> {
+    if (!this.peerConnection) return;
+    const senders = this.peerConnection.getSenders();
+    const videoSender = senders.find((s) => s.track?.kind === "video");
+    if (videoSender) {
+      await videoSender.replaceTrack(track);
+    } else if (track && this.localStream) {
+      this.peerConnection.addTrack(track, this.localStream);
     }
   }
 
   /**
-   * Acquire Screen Share display media
+   * Switch between front and rear cameras without disconnecting viewers.
    */
-  public async startScreenShare(): Promise<MediaStream> {
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      throw new Error("Screen sharing is not supported on this device/browser.");
+  public async switchCamera(facingMode: "user" | "environment"): Promise<MediaStream> {
+    const existingAudio = this.localStream?.getAudioTracks() ?? [];
+    const oldVideoTracks = this.localStream?.getVideoTracks() ?? [];
+
+    let newVideoStream: MediaStream;
+    try {
+      newVideoStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode,
+          aspectRatio: { ideal: 16 / 9 },
+          width: { ideal: 1920, min: 640 },
+          height: { ideal: 1080, min: 360 },
+          frameRate: { ideal: 30 },
+        },
+      });
+    } catch {
+      newVideoStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode },
+      });
     }
+
+    const newVideoTrack = newVideoStream.getVideoTracks()[0];
+    if (!this.screenStream && newVideoTrack) {
+      await this.replaceVideoTrack(newVideoTrack);
+    }
+
+    oldVideoTracks.forEach((t) => t.stop());
+
+    const combined = new MediaStream();
+    if (newVideoTrack) combined.addTrack(newVideoTrack);
+    existingAudio.forEach((t) => combined.addTrack(t));
+    this.localStream = combined;
+    return combined;
+  }
+
+  /**
+   * Start widescreen screen sharing for classes, slides, and shows.
+   */
+  public async startScreenShare(onEnded?: () => void): Promise<MediaStream> {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      throw new Error("Screen sharing is not supported on this device.");
+    }
+
     const screenStream = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
+      video: {
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+        frameRate: { ideal: 30 },
+      },
       audio: true,
     });
 
-    if (this.peerConnection && this.localStream) {
-      const videoTrack = screenStream.getVideoTracks()[0];
-      const senders = this.peerConnection.getSenders();
-      const videoSender = senders.find((s) => s.track?.kind === "video");
-      if (videoSender) {
-        await videoSender.replaceTrack(videoTrack);
-      }
+    this.screenStream = screenStream;
+    const videoTrack = screenStream.getVideoTracks()[0];
+    if (videoTrack) {
+      videoTrack.onended = () => {
+        if (onEnded) onEnded();
+      };
+      await this.replaceVideoTrack(videoTrack);
     }
     return screenStream;
   }
 
   /**
-   * Initialize signaling channel with Supabase Realtime Broadcast
+   * Stop screen sharing and smoothly return to the camera feed.
+   */
+  public async stopScreenShare(): Promise<MediaStream | null> {
+    if (this.screenStream) {
+      this.screenStream.getTracks().forEach((t) => {
+        t.onended = null;
+        t.stop();
+      });
+      this.screenStream = null;
+    }
+
+    const camTrack = this.localStream?.getVideoTracks()[0] ?? null;
+    await this.replaceVideoTrack(camTrack);
+    return this.localStream;
+  }
+
+  /**
+   * Initialize signaling channel.
    */
   public initSignaling(channelName: string, isInitiator: boolean): void {
     this.channelName = channelName;
@@ -119,19 +226,16 @@ export class WebRtcEngine {
 
     this.signalingChannel
       .on("broadcast", { event: "webrtc:request_offer" }, async ({ payload }) => {
-        // Broadcaster receives request from a viewer who just joined
         if (isInitiator && payload?.viewerId) {
           await this.createAndSendOffer(payload.viewerId);
         }
       })
       .on("broadcast", { event: "webrtc:offer" }, async ({ payload }) => {
-        // Viewer receives offer from broadcaster
-        if (isInitiator) return; // Broadcaster ignores offers
+        if (isInitiator) return;
         if (payload?.targetUserId && payload.targetUserId !== this.currentUserId) return;
         await this.handleOffer(payload.sdp, payload.senderId);
       })
       .on("broadcast", { event: "webrtc:answer" }, async ({ payload }) => {
-        // Broadcaster receives answer from viewer
         if (!isInitiator) return;
         if (payload?.targetUserId && payload.targetUserId !== this.currentUserId) return;
         await this.handleAnswer(payload.sdp);
@@ -145,10 +249,8 @@ export class WebRtcEngine {
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") {
           if (isInitiator) {
-            // Broadcaster announces offer ready
             await this.createAndSendOffer();
           } else {
-            // Viewer immediately requests offer from broadcaster
             await this.signalingChannel?.send({
               type: "broadcast",
               event: "webrtc:request_offer",
@@ -266,6 +368,13 @@ export class WebRtcEngine {
   }
 
   public stopLocalMedia(): void {
+    if (this.screenStream) {
+      this.screenStream.getTracks().forEach((track) => {
+        track.onended = null;
+        track.stop();
+      });
+      this.screenStream = null;
+    }
     if (this.localStream) {
       this.localStream.getTracks().forEach((track) => track.stop());
       this.localStream = null;

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Phone,
   Video,
@@ -6,19 +6,17 @@ import {
   PhoneOutgoing,
   PhoneMissed,
   Search,
-  Plus,
   Users,
   Clock,
-  Check,
 } from "lucide-react";
 import { toast } from "sonner";
-import { triggerLightHaptic, triggerMediumHaptic } from "@/lib/haptics";
+import { triggerMediumHaptic } from "@/lib/haptics";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Avatar } from "@/components/Avatar";
-import { SpaceService } from "@/lib/space/spaceService";
 import { ActiveCallModal, type CallType } from "@/components/chat/ActiveCallModal";
-import type { CallRecord } from "@/lib/space/types";
+import { callService } from "@/lib/callService";
+import { ListRowSkeleton } from "@/components/ui/flick-skeletons";
 
 interface PeerProfile {
   id: string;
@@ -27,14 +25,104 @@ interface PeerProfile {
   avatar_url: string | null;
 }
 
+interface CallHistoryEntry {
+  id: string;
+  peerId: string | null;
+  peer: PeerProfile | null;
+  callType: CallType;
+  status: "missed" | "declined" | "ended";
+  direction: "incoming" | "outgoing";
+  durationSec: number;
+  createdAt: string;
+  unread: boolean;
+}
+
+function formatDurationShort(sec: number): string {
+  if (!sec || sec <= 0) return "";
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
+
 export function CallsView() {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const [contacts, setContacts] = useState<PeerProfile[]>([]);
-  const [callHistory, setCallHistory] = useState<CallRecord[]>(() => SpaceService.getCallHistory());
+  const [callHistory, setCallHistory] = useState<CallHistoryEntry[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(true);
   const [search, setSearch] = useState("");
   const [activeCallPeer, setActiveCallPeer] = useState<PeerProfile | null>(null);
   const [activeCallType, setActiveCallType] = useState<CallType>("video");
+  const [activeCallId, setActiveCallId] = useState<string | undefined>(undefined);
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
+
+  const loadCallHistory = useCallback(async () => {
+    if (!user) return;
+    setLoadingHistory(true);
+    try {
+      const { data } = await supabase
+        .from("notifications")
+        .select("id, actor_id, data, read_at, created_at")
+        .eq("user_id", user.id)
+        .eq("kind", "call")
+        .order("created_at", { ascending: false })
+        .limit(40);
+
+      const rows = (data ?? []) as Array<{
+        id: string;
+        actor_id: string | null;
+        data: Record<string, unknown> | null;
+        read_at: string | null;
+        created_at: string;
+      }>;
+
+      const peerIds = Array.from(
+        new Set(
+          rows
+            .map((r) => (typeof r.data?.peer_id === "string" ? r.data.peer_id : r.actor_id))
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+
+      const profileMap = new Map<string, PeerProfile>();
+      if (peerIds.length > 0) {
+        const { data: profs } = await supabase
+          .from("profiles")
+          .select("id, handle, display_name, avatar_url")
+          .in("id", peerIds);
+        for (const p of (profs ?? []) as PeerProfile[]) {
+          profileMap.set(p.id, p);
+        }
+      }
+
+      const entries: CallHistoryEntry[] = rows.map((r) => {
+        const d = r.data || {};
+        const peerId = typeof d.peer_id === "string" ? d.peer_id : r.actor_id;
+        const callType: CallType = d.call_type === "video" ? "video" : "audio";
+        const rawStatus = d.status;
+        const status: CallHistoryEntry["status"] =
+          rawStatus === "missed" ? "missed" : rawStatus === "declined" ? "declined" : "ended";
+        const direction: CallHistoryEntry["direction"] =
+          d.direction === "outgoing" ? "outgoing" : "incoming";
+        const durationSec = typeof d.duration_sec === "number" ? d.duration_sec : 0;
+
+        return {
+          id: r.id,
+          peerId,
+          peer: peerId ? profileMap.get(peerId) ?? null : null,
+          callType,
+          status,
+          direction,
+          durationSec,
+          createdAt: r.created_at,
+          unread: !r.read_at && status === "missed",
+        };
+      });
+
+      setCallHistory(entries);
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;
@@ -46,27 +134,62 @@ export function CallsView() {
         .limit(30);
       if (data) setContacts(data as PeerProfile[]);
     };
-    loadPeers();
+    void loadPeers();
+    void loadCallHistory();
 
-    const handleCallSync = () => setCallHistory(SpaceService.getCallHistory());
-    window.addEventListener("flick:space-calls-updated", handleCallSync);
-    return () => window.removeEventListener("flick:space-calls-updated", handleCallSync);
-  }, [user]);
+    const ch = supabase
+      .channel(`call-history-${user.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "notifications",
+          filter: `user_id=eq.${user.id}`,
+        },
+        (payload) => {
+          const row = payload.new as { kind?: string };
+          if (row?.kind === "call") {
+            void loadCallHistory();
+          }
+        }
+      )
+      .subscribe();
 
-  const handleStartCall = (peer: PeerProfile, type: CallType) => {
+    const onHistoryUpdated = () => void loadCallHistory();
+    window.addEventListener("flick:call-history-updated", onHistoryUpdated);
+    return () => {
+      window.removeEventListener("flick:call-history-updated", onHistoryUpdated);
+      void supabase.removeChannel(ch);
+    };
+  }, [user, loadCallHistory]);
+
+  const handleStartCall = async (peer: PeerProfile, type: CallType) => {
+    if (!user) return;
     void triggerMediumHaptic();
-    setActiveCallPeer(peer);
-    setActiveCallType(type);
-    setIsCallModalOpen(true);
-
-    SpaceService.logCall({
-      callerId: user?.id || "",
-      callerName: "You",
-      callerHandle: "me",
-      recipientIds: [peer.id],
-      callType: type,
-      status: "connected",
-    });
+    try {
+      const signal = await callService.initiateCall(
+        {
+          id: user.id,
+          name: profile?.display_name || "User",
+          handle: profile?.handle || "user",
+          avatarUrl: profile?.avatar_url,
+        },
+        {
+          id: peer.id,
+          name: peer.display_name,
+          handle: peer.handle,
+          avatarUrl: peer.avatar_url,
+        },
+        type
+      );
+      setActiveCallId(signal.callId);
+      setActiveCallPeer(peer);
+      setActiveCallType(type);
+      setIsCallModalOpen(true);
+    } catch {
+      toast.error("Unable to start call right now.");
+    }
   };
 
   const filteredContacts = contacts.filter(
@@ -78,17 +201,17 @@ export function CallsView() {
   return (
     <div className="flex-1 w-full h-full overflow-y-auto no-scrollbar p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
       {/* Header Banner */}
-      <div className="rounded-3xl bg-gradient-to-r from-blue-950/70 via-zinc-900 to-indigo-950/60 border border-blue-500/30 p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-6 shadow-xl">
+      <div className="rounded-3xl bg-gradient-to-r from-emerald-950/70 via-zinc-950 to-zinc-900 border border-snap/30 p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-6 shadow-xl">
         <div className="space-y-2 text-center sm:text-left max-w-xl">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/20 text-blue-400 font-bold text-xs border border-blue-500/30">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-snap/15 text-snap font-bold text-xs border border-snap/30">
             <Phone className="w-3.5 h-3.5" />
-            <span>DIRECT AUDIO & VIDEO CALLING</span>
+            <span>DIRECT AUDIO &amp; VIDEO CALLING</span>
           </div>
           <h2 className="font-display font-bold text-2xl sm:text-3xl text-white tracking-tight">
-            Crystal-clear real-time calls
+            Voice &amp; video calls
           </h2>
           <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-            Call any contact with hardware-accelerated WebRTC. Switch between HD video and voice, share screens, and chat simultaneously.
+            Voice and video calls with anyone on Flick.
           </p>
         </div>
       </div>
@@ -98,7 +221,7 @@ export function CallsView() {
         <div className="p-5 rounded-3xl bg-card border border-border space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-display font-bold text-base text-foreground flex items-center gap-2">
-              <Users className="w-4 h-4 text-blue-500" />
+              <Users className="w-4 h-4 text-snap" />
               <span>Contacts to Call</span>
             </h3>
             <span className="text-xs text-muted-foreground font-mono">{contacts.length} peers</span>
@@ -111,7 +234,7 @@ export function CallsView() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search friends or @handles…"
-              className="w-full bg-secondary/80 border border-border rounded-xl pl-9 pr-4 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="w-full bg-secondary/80 border border-border rounded-xl pl-9 pr-4 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-snap"
             />
           </div>
 
@@ -136,16 +259,16 @@ export function CallsView() {
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleStartCall(contact, "audio")}
-                    className="p-2 rounded-xl bg-secondary hover:bg-emerald-500/10 hover:text-emerald-500 text-foreground transition active:scale-95"
+                    onClick={() => void handleStartCall(contact, "audio")}
+                    className="p-2 rounded-xl bg-secondary hover:bg-snap/15 hover:text-snap text-foreground transition active:scale-95"
                     title="Audio Call"
                   >
                     <Phone className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleStartCall(contact, "video")}
-                    className="p-2 rounded-xl bg-blue-500 text-white shadow-sm hover:opacity-95 transition active:scale-95"
+                    onClick={() => void handleStartCall(contact, "video")}
+                    className="p-2 rounded-xl bg-snap text-snap-foreground shadow-sm hover:brightness-105 transition active:scale-95"
                     title="Video Call"
                   >
                     <Video className="w-4 h-4" />
@@ -156,47 +279,101 @@ export function CallsView() {
           </div>
         </div>
 
-        {/* Call Logs & History */}
+        {/* Real Supabase Call Logs & History */}
         <div className="p-5 rounded-3xl bg-card border border-border space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-display font-bold text-base text-foreground flex items-center gap-2">
-              <Clock className="w-4 h-4 text-blue-500" />
+              <Clock className="w-4 h-4 text-snap" />
               <span>Call History</span>
             </h3>
-            <span className="text-xs text-muted-foreground font-mono">{callHistory.length} calls</span>
+            <span className="text-xs text-muted-foreground font-mono">
+              {callHistory.length} {callHistory.length === 1 ? "call" : "calls"}
+            </span>
           </div>
 
-          {callHistory.length === 0 ? (
+          {loadingHistory ? (
+            <ListRowSkeleton count={4} />
+          ) : callHistory.length === 0 ? (
             <div className="py-12 text-center text-xs text-muted-foreground space-y-2">
               <PhoneOutgoing className="w-8 h-8 mx-auto text-muted-foreground/40" />
-              <p>No recent call logs. Tap a contact to place your first call.</p>
+              <p>No recent calls yet. Tap a contact to place your first call.</p>
             </div>
           ) : (
             <div className="max-h-80 overflow-y-auto no-scrollbar space-y-2">
-              {callHistory.map((call) => (
-                <div
-                  key={call.id}
-                  className="flex items-center justify-between p-3 rounded-2xl bg-secondary/40 border border-border/60 text-xs"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-full bg-blue-500/10 text-blue-500 grid place-items-center">
-                      {call.callType === "video" ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
-                    </div>
-                    <div>
-                      <div className="font-bold text-foreground capitalize">{call.callType} Call</div>
-                      <div className="text-[10px] text-muted-foreground">
-                        {new Date(call.startedAt).toLocaleString([], {
-                          dateStyle: "short",
-                          timeStyle: "short",
-                        })}
+              {callHistory.map((call) => {
+                const isMissed = call.status === "missed";
+                const DirIcon = isMissed
+                  ? PhoneMissed
+                  : call.direction === "outgoing"
+                    ? PhoneOutgoing
+                    : PhoneIncoming;
+                const dur = formatDurationShort(call.durationSec);
+
+                return (
+                  <div
+                    key={call.id}
+                    className={`flex items-center justify-between gap-2 p-3 rounded-2xl border text-xs transition ${
+                      call.unread
+                        ? "bg-rose-500/10 border-rose-500/30"
+                        : "bg-secondary/40 border-border/60"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Avatar
+                        url={call.peer?.avatar_url}
+                        name={call.peer?.display_name || "Peer"}
+                        size={36}
+                      />
+                      <div className="min-w-0">
+                        <div className="font-bold text-foreground truncate flex items-center gap-1.5">
+                          <DirIcon
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              isMissed ? "text-rose-400" : "text-snap"
+                            }`}
+                          />
+                          <span className="truncate">
+                            {call.peer?.display_name || "Flick User"}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                          <span className="capitalize">{call.callType}</span>
+                          <span>·</span>
+                          <span className={isMissed ? "text-rose-400 font-semibold" : ""}>
+                            {isMissed
+                              ? "Missed"
+                              : call.status === "declined"
+                                ? "Declined"
+                                : dur || "Ended"}
+                          </span>
+                          <span>·</span>
+                          <span>
+                            {new Date(call.createdAt).toLocaleString([], {
+                              dateStyle: "short",
+                              timeStyle: "short",
+                            })}
+                          </span>
+                        </div>
                       </div>
                     </div>
+
+                    {call.peer && (
+                      <button
+                        type="button"
+                        onClick={() => void handleStartCall(call.peer!, call.callType)}
+                        className="p-2 rounded-xl bg-secondary hover:bg-snap hover:text-snap-foreground text-foreground transition shrink-0"
+                        title={`Call ${call.peer.display_name} back`}
+                        aria-label={`Call ${call.peer.display_name} back`}
+                      >
+                        {call.callType === "video" ? (
+                          <Video className="w-3.5 h-3.5" />
+                        ) : (
+                          <Phone className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
                   </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 font-bold">
-                    Connected
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -208,9 +385,13 @@ export function CallsView() {
           open={isCallModalOpen}
           peer={activeCallPeer}
           callType={activeCallType}
+          callId={activeCallId}
+          isInitiator={true}
           onClose={(dur) => {
             setIsCallModalOpen(false);
             setActiveCallPeer(null);
+            setActiveCallId(undefined);
+            void loadCallHistory();
             if (dur && dur > 0) {
               toast(`Call duration: ${dur}s`);
             }

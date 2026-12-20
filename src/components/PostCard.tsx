@@ -19,6 +19,10 @@ import {
   BookmarkCheck,
   AlertTriangle,
   Building2,
+  Quote,
+  FileText,
+  Lock,
+  Users,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -48,6 +52,11 @@ import { isPostBookmarked, toggleBookmark } from "@/lib/bookmarks/bookmarkServic
 import { getMutedKeywords, containsMutedKeyword } from "@/lib/safety/safetyService";
 import { parseInstitutionalNewsPost } from "@/lib/institutionalNews";
 import { useInstitutionalNews } from "@/context/InstitutionalNewsProvider";
+import { videoPlaybackManager } from "@/lib/videoPlaybackManager";
+import { isRegularComment, parsePostMeta } from "@/lib/postMeta";
+import { PostText } from "@/components/post/PostText";
+import { QuotedPostPreview } from "@/components/post/QuotedPostPreview";
+import { CommunityNoteBox } from "@/components/post/CommunityNoteBox";
 
 export type PostRow = {
   id: string;
@@ -95,22 +104,70 @@ export function PostCard({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState(false);
-  const [muted, setMuted] = useState(true);
-  const [playing, setPlaying] = useState(true);
+  const [muted, setMuted] = useState(() => videoPlaybackManager.getGlobalMuted());
+  const [playing, setPlaying] = useState(false);
   const [socialEmbed, setSocialEmbed] = useState<SocialEmbed | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [viewCount, setViewCount] = useState(() => getFlickViews(post.id, post.created_at, likeCount));
+  const [showRepostMenu, setShowRepostMenu] = useState(false);
+  const [showAltPopover, setShowAltPopover] = useState(false);
+  const [showNoteComposer, setShowNoteComposer] = useState(false);
+
+  const parsedContent = parsePostMeta(post.content);
+  const cleanText = parsedContent.text;
+  const postMeta = parsedContent.meta;
 
   // Bookmarking & Muted keyword state
   const [bookmarked, setBookmarked] = useState(false);
   const [hasMutedWord, setHasMutedWord] = useState(false);
   const [revealMuted, setRevealMuted] = useState(false);
 
+  // Sync global mute state cleanly across all feed videos
+  useEffect(() => {
+    return videoPlaybackManager.subscribeMute((nextMuted) => {
+      setMuted(nextMuted);
+    });
+  }, []);
+
+  // X-style visibility-driven video autoplay (single active video & no sound clash)
+  useEffect(() => {
+    if (post.media_type !== "video") return;
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    videoPlaybackManager.register(post.id, videoEl, (state) => {
+      setPlaying(state.playing);
+      setMuted(state.muted);
+    });
+
+    const root = document.querySelector<HTMLElement>("[data-app-viewport]");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          videoPlaybackManager.reportVisibility(
+            post.id,
+            entry.isIntersecting ? entry.intersectionRatio : 0
+          );
+        }
+      },
+      {
+        root: root || null,
+        threshold: [0, 0.25, 0.45, 0.65, 0.85, 1],
+      }
+    );
+
+    observer.observe(videoEl);
+    return () => {
+      observer.disconnect();
+      videoPlaybackManager.unregister(post.id);
+    };
+  }, [post.id, post.media_type]);
+
   useEffect(() => {
     if (!user) return;
     isPostBookmarked(user.id, post.id).then(setBookmarked);
     getMutedKeywords(user.id).then((kws) => {
-      if (kws.length > 0 && containsMutedKeyword(post.content, kws)) {
+      if (kws.length > 0 && containsMutedKeyword(cleanText, kws)) {
         setHasMutedWord(true);
       }
     });
@@ -151,14 +208,14 @@ export function PostCard({
   const authorTopRank = getUserTopRank(post.author?.id);
 
   useEffect(() => {
-    if (!post.content) return;
-    const detected = detectSocialUrl(post.content);
+    if (!cleanText) return;
+    const detected = detectSocialUrl(cleanText);
     if (detected) {
       resolveSocialEmbed(detected.url).then((res) => {
         if (res) setSocialEmbed(res);
       });
     }
-  }, [post.content]);
+  }, [cleanText]);
 
   const isAuthor = !!user && user.id === post.author?.id;
 
@@ -186,26 +243,19 @@ export function PostCard({
   };
 
   const toggleVideo = () => {
-    const v = videoRef.current;
-    if (!v) return;
-    if (v.paused) {
-      v.play();
-      setPlaying(true);
-    } else {
-      v.pause();
-      setPlaying(false);
-    }
+    videoPlaybackManager.togglePlay(post.id);
   };
 
   const refreshCounts = async () => {
     const [likes, reshares, comments] = await Promise.all([
       supabase.from("likes").select("user_id", { count: "exact" }).eq("post_id", post.id),
       supabase.from("reshares").select("user_id", { count: "exact" }).eq("post_id", post.id),
-      supabase.from("comments").select("id", { count: "exact", head: true }).eq("post_id", post.id),
+      supabase.from("comments").select("content").eq("post_id", post.id),
     ]);
     setLikeCount(likes.count ?? 0);
     setReshareCount(reshares.count ?? 0);
-    setCommentCount(comments.count ?? 0);
+    const regularCount = (comments.data ?? []).filter((c) => isRegularComment(c.content)).length;
+    setCommentCount(regularCount);
     setLiked(!!likes.data?.some((d) => d.user_id === user?.id));
     setReshared(!!reshares.data?.some((d) => d.user_id === user?.id));
   };
@@ -322,17 +372,19 @@ export function PostCard({
         });
       }
 
-      return rawComments.map((c) => ({
-        id: c.id,
-        content: c.content,
-        created_at: c.created_at,
-        author_id: c.author_id,
-        author: profileMap[c.author_id] || {
-          handle: "user",
-          display_name: "User",
-          avatar_url: null,
-        },
-      }));
+      return rawComments
+        .filter((c) => isRegularComment(c.content))
+        .map((c) => ({
+          id: c.id,
+          content: c.content,
+          created_at: c.created_at,
+          author_id: c.author_id,
+          author: profileMap[c.author_id] || {
+            handle: "user",
+            display_name: "User",
+            avatar_url: null,
+          },
+        }));
     } catch (e) {
       console.error("Failed to load comments:", e);
       return [];
@@ -503,7 +555,7 @@ export function PostCard({
             </div>
           ) : (
             (() => {
-              const bulletin = parseInstitutionalNewsPost(post.content);
+              const bulletin = parseInstitutionalNewsPost(cleanText);
               if (bulletin) {
                 const followingCat = isFollowingCategory(bulletin.category);
                 return (
@@ -556,17 +608,36 @@ export function PostCard({
                       {bulletin.headline}
                     </h4>
                     {bulletin.body && (
-                      <p className="text-sm text-foreground/90 whitespace-pre-wrap break-anywhere leading-relaxed">
-                        {bulletin.body}
-                      </p>
+                      <PostText
+                        text={bulletin.body}
+                        className="text-sm text-foreground/90 whitespace-pre-wrap break-anywhere leading-relaxed"
+                      />
                     )}
                   </div>
                 );
               }
-              return post.content ? (
-                <p className="mt-1 whitespace-pre-wrap break-anywhere">{post.content}</p>
+              return cleanText ? (
+                <PostText text={cleanText} className="mt-1 whitespace-pre-wrap break-anywhere" />
               ) : null;
             })()
+          )}
+          {postMeta.quotedPostId && (
+            <QuotedPostPreview postId={postMeta.quotedPostId} />
+          )}
+          {postMeta.replyPolicy !== "everyone" && (
+            <div className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+              {postMeta.replyPolicy === "none" ? (
+                <>
+                  <Lock className="w-3 h-3" />
+                  <span>Replies turned off</span>
+                </>
+              ) : (
+                <>
+                  <Users className="w-3 h-3" />
+                  <span>Only people followed can reply</span>
+                </>
+              )}
+            </div>
           )}
           {socialEmbed && (
             <div className="mt-2.5">
@@ -579,6 +650,7 @@ export function PostCard({
                 <div
                   className="relative"
                   onClick={(e) => {
+                    e.stopPropagation();
                     e.preventDefault();
                     toggleVideo();
                   }}
@@ -586,25 +658,27 @@ export function PostCard({
                   <video
                     ref={videoRef}
                     src={mediaSrc}
-                    autoPlay
                     muted={muted}
                     loop
                     playsInline
+                    preload="metadata"
                     className="rounded-2xl border border-border max-h-[520px] w-full bg-black no-controls"
                     onPlay={() => setPlaying(true)}
                     onPause={() => setPlaying(false)}
                   />
                   {!playing && (
                     <div className="absolute inset-0 grid place-items-center pointer-events-none">
-                      <div className="bg-black/50 rounded-full p-4 backdrop-blur">
-                        <Play className="w-8 h-8 text-white" />
+                      <div className="bg-black/55 rounded-full p-4 backdrop-blur">
+                        <Play className="w-8 h-8 text-white fill-white/90" />
                       </div>
                     </div>
                   )}
                   <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setMuted((m) => !m);
+                      const next = videoPlaybackManager.toggleMute(post.id);
+                      setMuted(next);
                     }}
                     className="absolute bottom-2 right-2 bg-background/80 backdrop-blur rounded-full p-2 border border-border"
                     aria-label={muted ? "Unmute" : "Mute"}
@@ -623,12 +697,49 @@ export function PostCard({
                 </div>
               )}
               {(post.media_type === "image" || (!post.media_type && post.image_url)) && (
-                <img
-                  src={mediaSrc}
-                  alt=""
-                  className="rounded-2xl border border-border max-h-[520px] w-full object-cover"
-                  loading="lazy"
-                />
+                <div className="relative">
+                  <img
+                    src={mediaSrc}
+                    alt={postMeta.altText || ""}
+                    className="rounded-2xl border border-border max-h-[520px] w-full object-cover"
+                    loading="lazy"
+                  />
+                  {postMeta.altText && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowAltPopover((v) => !v);
+                        }}
+                        className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/80 text-white text-[10px] font-bold tracking-wider hover:bg-black transition"
+                        aria-label="Image description"
+                      >
+                        ALT
+                      </button>
+                      {showAltPopover && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute bottom-9 left-2 right-2 sm:right-auto sm:max-w-xs p-3 rounded-xl bg-black/95 border border-white/15 text-white text-xs leading-relaxed shadow-xl z-20"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-snap">
+                              Image description
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowAltPopover(false)}
+                              className="text-white/70 hover:text-white"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <p>{postMeta.altText}</p>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
               )}
               <button
                 type="button"
@@ -644,7 +755,14 @@ export function PostCard({
               </button>
             </div>
           )}
-          <div className="flex items-center gap-6 mt-3 text-muted-foreground text-sm flex-wrap">
+          {/* Community Context Notes (shown when present or adding) */}
+          <CommunityNoteBox
+            postId={post.id}
+            showComposer={showNoteComposer}
+            onCloseComposer={() => setShowNoteComposer(false)}
+          />
+
+          <div className="flex items-center gap-5 mt-3 text-muted-foreground text-sm flex-wrap">
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -655,15 +773,57 @@ export function PostCard({
             >
               <MessageCircle className="w-4 h-4" /> {commentCount > 0 && commentCount}
             </button>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleReshare();
-              }}
-              className={`flex items-center gap-1.5 transition ${reshared ? "text-emerald-400" : "hover:text-emerald-400"}`}
-            >
-              <Repeat2 className="w-4 h-4" /> {reshareCount > 0 && reshareCount}
-            </button>
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setShowRepostMenu((v) => !v)}
+                className={`flex items-center gap-1.5 transition ${reshared ? "text-emerald-400" : "hover:text-emerald-400"}`}
+                title="Repost or quote"
+              >
+                <Repeat2 className="w-4 h-4" /> {reshareCount > 0 && reshareCount}
+              </button>
+              {showRepostMenu && (
+                <div className="absolute left-0 bottom-7 z-30 w-36 rounded-xl bg-card border border-border shadow-xl p-1 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRepostMenu(false);
+                      void toggleReshare();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-secondary transition"
+                  >
+                    <Repeat2 className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>{reshared ? "Undo repost" : "Repost"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRepostMenu(false);
+                      window.dispatchEvent(
+                        new CustomEvent("flick:open-post-modal", {
+                          detail: {
+                            mode: "flick",
+                            quotedPost: {
+                              id: post.id,
+                              content: post.content,
+                              image_url: post.image_url,
+                              media_url: post.media_url,
+                              media_type: post.media_type,
+                              created_at: post.created_at,
+                              author: post.author,
+                            },
+                          },
+                        })
+                      );
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-secondary transition"
+                  >
+                    <Quote className="w-3.5 h-3.5 text-snap" />
+                    <span>Quote</span>
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -675,7 +835,7 @@ export function PostCard({
               {likeCount > 0 && likeCount}
             </button>
             <div onClick={(e) => e.stopPropagation()}>
-              <Reactions postId={post.id} authorId={post.author?.id} postContent={post.content} />
+              <Reactions postId={post.id} authorId={post.author?.id} postContent={cleanText} />
             </div>
 
             {/* Flick Genuine Views Counter */}
@@ -685,16 +845,29 @@ export function PostCard({
                 navigate(`/post/${post.id}`);
               }}
               className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition cursor-pointer select-none ml-1"
-              title={`${viewCount} views on this flick (tap to view full analytics)`}
+              title={`${viewCount} views on this flick`}
             >
               <Eye className="w-4 h-4 text-muted-foreground/80" />
               <span className="text-xs font-semibold">{formatFlickViews(viewCount)}</span>
             </div>
 
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowNoteComposer((v) => !v);
+              }}
+              className="flex items-center gap-1 hover:text-snap transition ml-auto"
+              title="Add context note"
+              aria-label="Add context note"
+            >
+              <FileText className="w-4 h-4" />
+            </button>
+
             {/* Bookmark button (private to user) */}
             <button
               onClick={handleToggleBookmark}
-              className={`flex items-center gap-1.5 transition ml-auto ${
+              className={`flex items-center gap-1.5 transition ${
                 bookmarked ? "text-snap" : "hover:text-snap"
               }`}
               title={bookmarked ? "Saved to bookmarks" : "Save to bookmarks"}
@@ -719,7 +892,7 @@ export function PostCard({
           open={shareOpen}
           onClose={() => setShareOpen(false)}
           postId={post.id}
-          postPreview={post.content || "Check this flick"}
+          postPreview={cleanText || "Check this flick"}
         />
         <PostActions
           postId={post.id}
@@ -732,7 +905,7 @@ export function PostCard({
           onDelete={() => setConfirmDeleteOpen(true)}
           authorId={post.author?.id}
           authorHandle={post.author?.handle}
-          postContent={post.content}
+          postContent={cleanText}
         />
       </motion.article>
 
@@ -790,7 +963,7 @@ export function PostCard({
           <CommentSheet
             postId={post.id}
             postAuthor={post.author}
-            postSnippet={post.content}
+            postSnippet={cleanText}
             comments={comments}
             loading={loadingComments}
             sending={sendingComment}

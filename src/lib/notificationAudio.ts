@@ -53,6 +53,15 @@ class NotificationAudioEngine {
         if (stored !== null) {
           this.voiceEnabled = stored === "true";
         }
+        window.addEventListener("storage", (e) => {
+          if (e.key === VOICE_PREF_KEY && e.newValue !== null) {
+            this.voiceEnabled = e.newValue === "true";
+            if (!this.voiceEnabled) this.stopVoice();
+            window.dispatchEvent(
+              new CustomEvent("flick:voice-pref-updated", { detail: { enabled: this.voiceEnabled } })
+            );
+          }
+        });
       } catch {}
     }
   }
@@ -63,8 +72,12 @@ class NotificationAudioEngine {
 
   public setVoiceEnabled(enabled: boolean): void {
     this.voiceEnabled = enabled;
+    if (!enabled) {
+      this.stopVoice();
+    }
     try {
       localStorage.setItem(VOICE_PREF_KEY, enabled.toString());
+      window.dispatchEvent(new CustomEvent("flick:voice-pref-updated", { detail: { enabled } }));
     } catch {}
   }
 
@@ -233,13 +246,12 @@ class NotificationAudioEngine {
     customSoundUrl?: string,
     _contentSummary?: string
   ): Promise<void> {
-    if (!this.voiceEnabled && !soundEngine.isSoundEnabled()) return;
+    const voiceOn = this.isVoiceEnabled();
+    const soundOn = soundEngine.isSoundEnabled();
+    if (!voiceOn && !soundOn) return;
 
-    const soundKey = kind === "message" ? "chat" : kind;
-    const targetFile = customSoundUrl || SOUND_FILE_MAP[soundKey] || OPTIMUS_SOUNDS.sentFlick;
-
-    const played = await this.playCustomAudioFile(targetFile, 0.95);
-    if (!played) {
+    const fallbackChime = () => {
+      if (!soundOn) return;
       if (kind === "message") {
         playSound("message_received");
       } else if (kind === "like") {
@@ -247,6 +259,19 @@ class NotificationAudioEngine {
       } else {
         playSound("notification_chime");
       }
+    };
+
+    if (!voiceOn) {
+      fallbackChime();
+      return;
+    }
+
+    const soundKey = kind === "message" ? "chat" : kind;
+    const targetFile = customSoundUrl || SOUND_FILE_MAP[soundKey] || OPTIMUS_SOUNDS.sentFlick;
+
+    const played = await this.playCustomAudioFile(targetFile, 0.95);
+    if (!played) {
+      fallbackChime();
     }
   }
 

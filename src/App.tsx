@@ -13,6 +13,7 @@ const PrivacyCenterPage = lazy(() => import("@/pages/PrivacyCenter"));
 const BookmarksPage = lazy(() => import("@/pages/Bookmarks"));
 const AdminModerationPage = lazy(() => import("@/pages/AdminModerationPage"));
 const AnonymousPage = lazy(() => import("@/pages/Anonymous"));
+const AboutCreatorPage = lazy(() => import("@/pages/AboutCreator"));
 import HomePage from "@/pages/Home";
 import CameraPage from "@/pages/Camera";
 import MessagesPage from "@/pages/Messages";
@@ -268,6 +269,17 @@ function AnimatedRoutes() {
             }
           />
           <Route path="/anon" element={<Navigate to="/anonymous" replace />} />
+          <Route
+            path="/creator"
+            element={
+              <Suspense fallback={<div className="min-h-screen bg-[#050505]" />}>
+                <PageTransition>
+                  <AboutCreatorPage />
+                </PageTransition>
+              </Suspense>
+            }
+          />
+          <Route path="/about" element={<Navigate to="/creator" replace />} />
           <Route path="/comics" element={<Navigate to="/wallpapers" replace />} />
           <Route path="/comics/:id" element={<Navigate to="/wallpapers" replace />} />
           <Route

@@ -307,7 +307,7 @@ export function ClassroomView() {
                 Flick Class Live Space
               </h2>
               <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                Invite-only lecture rooms with warp-transition entrance, synced 16:9 PDF slides, live lecturer typing diffs, and low-latency WebRTC voice.
+                Private lecture rooms with slides, live notes, and voice chat.
               </p>
             </div>
 

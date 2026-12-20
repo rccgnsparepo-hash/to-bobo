@@ -109,7 +109,7 @@ export function PushStatusCard() {
           result.channel === "electron"
             ? "Windows .exe Toast"
             : result.channel === "sw"
-              ? "Web Service Worker"
+              ? "Browser notifications"
               : result.channel === "android"
                 ? "Android Notification"
                 : "Browser Notification"
@@ -130,8 +130,8 @@ export function PushStatusCard() {
       sub: caps?.platform === "electron"
         ? "Windows Action Center & System Tray notifications active"
         : caps?.swActive
-          ? "Service Worker OS notifications ready even when tab is minimized"
-          : "Native browser notifications enabled",
+          ? "Notifications stay on even when this tab is minimized"
+          : "Browser notifications enabled",
     },
     denied: {
       label: "Blocked",

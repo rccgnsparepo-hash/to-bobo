@@ -624,9 +624,9 @@ export default function PrivacyCenterPage() {
 
           <div className="p-4 rounded-3xl bg-secondary/40 border border-border/80 flex items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-bold text-foreground">Complete JSON Archive</div>
+              <div className="text-xs font-bold text-foreground">Download My Data</div>
               <div className="text-[11px] text-muted-foreground">
-                Generated securely on-demand with all your authored content
+                Save a copy of everything you&apos;ve posted and saved on Flick
               </div>
             </div>
             {downloadLink ? (

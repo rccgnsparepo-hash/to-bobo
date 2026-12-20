@@ -1,5 +1,7 @@
-// App-wide, instantly-applied local preferences (settings screen).
+// App-wide, instantly-applied local preferences synced with Supabase user_settings.
 import { useEffect, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
 
 export type AppPrefs = {
   /** iOS-style in-app news banners */
@@ -70,6 +72,88 @@ export const DEFAULT_APP_PREFS: AppPrefs = {
 
 const KEY = "flick:app-prefs";
 const EVT = "flick:app-prefs-changed";
+let cloudUserId: string | null = null;
+let cloudSaveTimer: number | null = null;
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+/**
+ * Safely merges appPrefs under `user_settings.theme.appPrefs` so theme settings
+ * and `is_premium` are never overwritten.
+ */
+function scheduleCloudSave(p: AppPrefs) {
+  if (!cloudUserId || typeof window === "undefined") return;
+  const uid = cloudUserId;
+  if (cloudSaveTimer) window.clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = window.setTimeout(async () => {
+    try {
+      const { data: existing } = await supabase
+        .from("user_settings")
+        .select("theme")
+        .eq("user_id", uid)
+        .maybeSingle();
+
+      const currentTheme = isPlainObject(existing?.theme) ? existing.theme : {};
+      const nextTheme = { ...currentTheme, appPrefs: p } as unknown as Json;
+
+      if (existing) {
+        await supabase
+          .from("user_settings")
+          .update({ theme: nextTheme, updated_at: new Date().toISOString() })
+          .eq("user_id", uid);
+      } else {
+        await supabase.from("user_settings").insert({
+          user_id: uid,
+          theme: nextTheme,
+          updated_at: new Date().toISOString(),
+        });
+      }
+    } catch {
+      /* offline or RLS unavailable — local cache stays authoritative */
+    }
+  }, 450);
+}
+
+export async function syncAppPrefsFromCloud(userId: string): Promise<AppPrefs> {
+  cloudUserId = userId;
+  const local = readAppPrefs();
+  try {
+    const { data } = await supabase
+      .from("user_settings")
+      .select("theme")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    const themeObj = isPlainObject(data?.theme) ? data.theme : null;
+    const remote = themeObj && isPlainObject(themeObj.appPrefs)
+      ? (themeObj.appPrefs as Partial<AppPrefs>)
+      : null;
+
+    if (remote) {
+      const merged: AppPrefs = { ...DEFAULT_APP_PREFS, ...local, ...remote };
+      try {
+        localStorage.setItem(KEY, JSON.stringify(merged));
+      } catch {
+        /* noop */
+      }
+      window.dispatchEvent(new Event(EVT));
+      return merged;
+    }
+  } catch {
+    /* ignore transient network error */
+  }
+  return local;
+}
+
+export function clearAppPrefsCloudUser() {
+  cloudUserId = null;
+  if (cloudSaveTimer) {
+    window.clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = null;
+  }
+}
 
 export function readAppPrefs(): AppPrefs {
   try {
@@ -80,21 +164,34 @@ export function readAppPrefs(): AppPrefs {
   }
 }
 
-export function writeAppPrefs(p: AppPrefs) {
+export function writeAppPrefs(p: AppPrefs, opts?: { skipCloud?: boolean }) {
   try {
     localStorage.setItem(KEY, JSON.stringify(p));
   } catch {
     /* noop */
   }
   window.dispatchEvent(new Event(EVT));
+  if (!opts?.skipCloud) {
+    scheduleCloudSave(p);
+  }
 }
 
 export function useAppPrefs() {
   const [prefs, setPrefs] = useState<AppPrefs>(readAppPrefs);
   useEffect(() => {
     const sync = () => setPrefs(readAppPrefs());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === KEY || e.key === "flick:notif-prefs") {
+        sync();
+        window.dispatchEvent(new Event(EVT));
+      }
+    };
     window.addEventListener(EVT, sync);
-    return () => window.removeEventListener(EVT, sync);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(EVT, sync);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
   const update = (patch: Partial<AppPrefs>) => {
     const next = { ...readAppPrefs(), ...patch };

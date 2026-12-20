@@ -14,20 +14,31 @@ import {
   RotateCcw,
   Crown,
   Users,
-  ShieldAlert,
+  BarChart3,
+  Check,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { Avatar } from "@/components/Avatar";
+import { ListRowSkeleton } from "@/components/ui/flick-skeletons";
 import { DuelModal } from "@/components/duel/DuelModal";
 import { type TopFlicker } from "@/lib/topFlickers";
+import {
+  DEFAULT_ARENA_STATS,
+  fetchArenaLeaderboard,
+  getCachedArenaStats,
+  loadMyArenaStats,
+  recordMindArenaResult,
+  type ArenaLeaderboardEntry,
+  type ArenaStats,
+} from "@/lib/arenaStats";
 import { soundEngine } from "@/lib/soundEngine";
 import { triggerLightHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { fireAuthConfetti, fireSparkleConfetti } from "@/lib/confetti";
 import { toast } from "sonner";
 import { useSearchParams } from "react-router-dom";
 
-type ArenaTab = "mind-duel" | "blitz-1v1" | "daily-quests";
+type ArenaTab = "mind-duel" | "blitz-1v1" | "leaderboard" | "daily-quests";
 
 type MindQuestion = {
   id: number;
@@ -176,13 +187,13 @@ export default function ChallengesPage() {
   const [timerSeconds, setTimerSeconds] = useState(12);
   const [gameActive, setGameActive] = useState(false);
   const [gameOver, setGameOver] = useState(false);
-  const [bestMindScore, setBestMindScore] = useState(() => {
-    try {
-      return parseInt(localStorage.getItem("flick:mind_arena_best") || "0", 10);
-    } catch {
-      return 0;
-    }
-  });
+  const [bestMindScore, setBestMindScore] = useState(() => getCachedArenaStats(user?.id).bestMindScore);
+  const [correctCount, setCorrectCount] = useState(0);
+  const [answeredCount, setAnsweredCount] = useState(0);
+  const [myStats, setMyStats] = useState<ArenaStats>(() => getCachedArenaStats(user?.id));
+  const [leaderboard, setLeaderboard] = useState<ArenaLeaderboardEntry[]>([]);
+  const [lastEarnedPoints, setLastEarnedPoints] = useState(0);
+  const [savingResult, setSavingResult] = useState(false);
 
   // Real flickers from database for 1v1 blitz
   const [realFlickers, setRealFlickers] = useState<TopFlicker[]>([]);
@@ -194,6 +205,48 @@ export default function ChallengesPage() {
   const [challenges, setChallenges] = useState<DailyChallenge[]>([]);
 
   const questionTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const myRankEntry = leaderboard.find((e) => e.isCurrentUser);
+  const myRank = myRankEntry?.rank ?? null;
+
+  const refreshArenaBoard = async () => {
+    setLoadingFlickers(true);
+    try {
+      if (user) {
+        const stats = await loadMyArenaStats(user.id);
+        setMyStats(stats);
+        setBestMindScore(stats.bestMindScore);
+      }
+      const board = await fetchArenaLeaderboard(user?.id);
+      setLeaderboard(board);
+
+      const mapped: TopFlicker[] = board
+        .filter((e) => !user || e.id !== user.id)
+        .map((e) => ({
+          id: e.id,
+          handle: e.handle,
+          display_name: e.display_name,
+          avatar_url: e.avatar_url,
+          bio: e.bio,
+          rank: e.rank,
+          flicksCount: e.gamesPlayed,
+          recentFlicksCount: e.wins,
+          likesReceived: e.totalPoints,
+          commentsReceived: e.bestMindScore,
+          resharesReceived: e.bestDuelTaps,
+          engagementScore: e.totalPoints,
+          badgeTitle: e.rank === 1 ? "Arena Leader" : e.rank <= 3 ? "Top 3" : "Player",
+          badgeIcon: e.rank === 1 ? "👑" : e.rank <= 3 ? "🏆" : "⚡",
+          badgeColor: e.rank === 1 ? "from-amber-400 to-yellow-500" : "from-cyan-400 to-blue-500",
+          haloColor: e.rank === 1 ? "rgba(245, 158, 11, 0.45)" : "rgba(6, 182, 212, 0.4)",
+        }));
+      setRealFlickers(mapped);
+    } catch {
+      // ignore transient errors
+    } finally {
+      setLoadingFlickers(false);
+    }
+  };
 
   // Handle URL duel challenge query (e.g. from push notifications: /challenges?duel=...&challenger=...)
   useEffect(() => {
@@ -218,10 +271,10 @@ export default function ChallengesPage() {
               rank: 1,
               flicksCount: 1,
               recentFlicksCount: 1,
-              likesReceived: 10,
-              commentsReceived: 5,
-              resharesReceived: 2,
-              engagementScore: 100,
+              likesReceived: 0,
+              commentsReceived: 0,
+              resharesReceived: 0,
+              engagementScore: 0,
               badgeTitle: "Challenger",
               badgeIcon: "⚔️",
               badgeColor: "from-red-500 to-amber-500",
@@ -232,49 +285,15 @@ export default function ChallengesPage() {
     }
   }, [searchParams, user]);
 
-  // Load real profiles from database
+  // Load real profiles & leaderboard
   useEffect(() => {
     let alive = true;
-    const loadRealUsers = async () => {
-      setLoadingFlickers(true);
-      try {
-        const { data: profiles } = await supabase
-          .from("profiles")
-          .select("id, handle, display_name, avatar_url, bio")
-          .limit(30);
+    void refreshArenaBoard();
 
-        if (alive && profiles) {
-          const mapped: TopFlicker[] = profiles
-            .filter((p) => !user || p.id !== user.id)
-            .map((p, idx) => ({
-              id: p.id,
-              handle: p.handle || `flicker_${idx + 1}`,
-              display_name: p.display_name || `Flicker ${idx + 1}`,
-              avatar_url: p.avatar_url,
-              bio: p.bio,
-              rank: idx + 1,
-              flicksCount: 5 + idx * 2,
-              recentFlicksCount: 3,
-              likesReceived: 25 + idx * 10,
-              commentsReceived: 10 + idx * 3,
-              resharesReceived: 4 + idx,
-              engagementScore: 350 + (30 - idx) * 45,
-              badgeTitle: idx === 0 ? "👑 Arena Titan" : idx < 3 ? "💎 Diamond Striker" : "⚡ Apex Flicker",
-              badgeIcon: idx === 0 ? "👑" : idx < 3 ? "💎" : "⚡",
-              badgeColor: idx === 0 ? "from-amber-400 to-yellow-500" : "from-cyan-400 to-blue-500",
-              haloColor: idx === 0 ? "rgba(245, 158, 11, 0.45)" : "rgba(6, 182, 212, 0.4)",
-            }));
-
-          setRealFlickers(mapped);
-        }
-      } catch (e) {
-        console.warn("Failed to load profiles for arena:", e);
-      } finally {
-        if (alive) setLoadingFlickers(false);
-      }
+    const onStatsUpdated = () => {
+      if (alive) void refreshArenaBoard();
     };
-
-    void loadRealUsers();
+    window.addEventListener("flick:arena-stats-updated", onStatsUpdated);
 
     // Load daily challenges
     supabase
@@ -288,11 +307,13 @@ export default function ChallengesPage() {
 
     return () => {
       alive = false;
+      window.removeEventListener("flick:arena-stats-updated", onStatsUpdated);
     };
   }, [user]);
 
   const handleTimeUp = () => {
     setIsAnswered(true);
+    setAnsweredCount((c) => c + 1);
     setStreak(0);
     setMultiplier(1);
     soundEngine.play("auth_error");
@@ -325,6 +346,9 @@ export default function ChallengesPage() {
     setScore(0);
     setStreak(0);
     setMultiplier(1);
+    setCorrectCount(0);
+    setAnsweredCount(0);
+    setLastEarnedPoints(0);
     setSelectedOptionId(null);
     setIsAnswered(false);
     setTimerSeconds(12);
@@ -340,9 +364,9 @@ export default function ChallengesPage() {
 
     setSelectedOptionId(optionId);
     setIsAnswered(true);
+    setAnsweredCount((c) => c + 1);
 
     if (isTarget) {
-      // Correct! Target absurd / clever answer matched!
       triggerSuccessHaptic();
       soundEngine.play("auth_success");
       const speedBonus = Math.max(1, timerSeconds) * 15;
@@ -352,21 +376,18 @@ export default function ChallengesPage() {
       const nextMult = newStreak >= 4 ? 3 : newStreak >= 2 ? 2 : 1.5;
 
       setScore(newScore);
+      setCorrectCount((c) => c + 1);
       setStreak(newStreak);
       setMultiplier(nextMult);
 
       if (newScore > bestMindScore) {
         setBestMindScore(newScore);
-        try {
-          localStorage.setItem("flick:mind_arena_best", String(newScore));
-        } catch {}
       }
 
       if (newStreak >= 3) {
         fireSparkleConfetti();
       }
     } else {
-      // Missed
       triggerLightHaptic();
       soundEngine.play("auth_error");
       setStreak(0);
@@ -374,7 +395,7 @@ export default function ChallengesPage() {
     }
   };
 
-  const nextQuestion = () => {
+  const nextQuestion = async () => {
     if (qIndex + 1 < MIND_QUESTIONS.length) {
       setQIndex((prev) => prev + 1);
       setSelectedOptionId(null);
@@ -384,8 +405,24 @@ export default function ChallengesPage() {
     } else {
       setGameOver(true);
       setGameActive(false);
+      setLastEarnedPoints(score);
       fireAuthConfetti();
       soundEngine.play("verification_badge");
+
+      setSavingResult(true);
+      try {
+        const updated = await recordMindArenaResult(
+          user?.id,
+          score,
+          correctCount,
+          MIND_QUESTIONS.length
+        );
+        setMyStats(updated);
+        setBestMindScore(updated.bestMindScore);
+        await refreshArenaBoard();
+      } finally {
+        setSavingResult(false);
+      }
     }
   };
 
@@ -404,7 +441,7 @@ export default function ChallengesPage() {
               Flick Arena ⚡️
             </h1>
             <p className="text-[11px] text-muted-foreground font-medium">
-              Realtime mind competitions, blitz duels & quests
+              Quick challenges &amp; duels
             </p>
           </div>
         </div>
@@ -443,6 +480,21 @@ export default function ChallengesPage() {
 
           <button
             onClick={() => {
+              setActiveTab("leaderboard");
+              triggerLightHaptic();
+            }}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+              activeTab === "leaderboard"
+                ? "bg-primary text-primary-foreground shadow-md shadow-primary/25"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Rankings</span>
+          </button>
+
+          <button
+            onClick={() => {
               setActiveTab("daily-quests");
               triggerLightHaptic();
             }}
@@ -459,6 +511,39 @@ export default function ChallengesPage() {
       </header>
 
       <main className="max-w-2xl mx-auto p-4 sm:p-6 space-y-6">
+        {/* Compact My Arena Standing Strip (Always Visible) */}
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="p-3.5 rounded-2xl border border-border/80 bg-card/70 text-center">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Your Rank
+            </div>
+            <div className="text-lg sm:text-xl font-black text-snap font-mono mt-0.5">
+              {myRank ? `#${myRank}` : "—"}
+              {myRank && leaderboard.length > 0 && (
+                <span className="text-[11px] font-semibold text-muted-foreground ml-1">
+                  /{leaderboard.length}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="p-3.5 rounded-2xl border border-border/80 bg-card/70 text-center">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Total Points
+            </div>
+            <div className="text-lg sm:text-xl font-black text-foreground font-mono mt-0.5">
+              {myStats.totalPoints.toLocaleString()}
+            </div>
+          </div>
+          <div className="p-3.5 rounded-2xl border border-border/80 bg-card/70 text-center">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Games Played
+            </div>
+            <div className="text-lg sm:text-xl font-black text-foreground font-mono mt-0.5">
+              {myStats.gamesPlayed}
+            </div>
+          </div>
+        </div>
+
         {/* ============================================================== */}
         {/* TAB 1: THE MIND ARENA (RIDDLE & BRAIN COMPETITION)             */}
         {/* ============================================================== */}
@@ -516,14 +601,13 @@ export default function ChallengesPage() {
                 <div className="space-y-2">
                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/15 border border-primary/30 text-primary text-xs font-black uppercase tracking-wider">
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Lateral Brain Competitions</span>
+                    <span>Brain Challenges</span>
                   </div>
                   <h2 className="text-2xl sm:text-3xl font-black text-foreground tracking-tight">
                     Welcome to the Mind Arena
                   </h2>
                   <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
-                    Test your reflexes and lateral logic against cryptic riddles and brain busters.
-                    Speed and clever thinking earn maximum combo multipliers!
+                    Answer riddles fast to build streaks, earn points, and climb the Arena rankings.
                   </p>
                 </div>
 
@@ -533,7 +617,7 @@ export default function ChallengesPage() {
                     className="w-full sm:w-auto px-8 py-4 rounded-2xl bg-primary text-primary-foreground font-black text-sm tracking-wide shadow-xl shadow-primary/30 hover:opacity-90 active:scale-95 transition flex items-center justify-center gap-2 mx-auto"
                   >
                     <Zap className="w-4 h-4 fill-current" />
-                    <span>Enter Mind Arena (Start)</span>
+                    <span>Start Round</span>
                   </button>
                 </div>
               </div>
@@ -564,7 +648,7 @@ export default function ChallengesPage() {
                 {/* Question Prompt */}
                 <div className="rounded-3xl border border-border bg-card/80 backdrop-blur-xl p-6 sm:p-7 shadow-xl">
                   <h3 className="text-lg sm:text-xl font-black text-foreground leading-snug">
-                    "{currentQ.question}"
+                    &ldquo;{currentQ.question}&rdquo;
                   </h3>
 
                   {/* Options Grid */}
@@ -617,7 +701,7 @@ export default function ChallengesPage() {
                       </p>
 
                       <button
-                        onClick={nextQuestion}
+                        onClick={() => void nextQuestion()}
                         className="w-full py-2.5 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-primary/25 hover:opacity-90 transition active:scale-95"
                       >
                         <span>
@@ -643,26 +727,67 @@ export default function ChallengesPage() {
                 </div>
 
                 <div className="space-y-1">
-                  <h3 className="text-2xl font-black text-foreground">Gauntlet Completed!</h3>
+                  <h3 className="text-2xl font-black text-foreground">Round Complete!</h3>
                   <p className="text-xs text-muted-foreground">
-                    Mind Arena session results
+                    {savingResult ? "Saving your score…" : "Points added to your Arena standing"}
                   </p>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-secondary/50 border border-border inline-block min-w-[200px]">
-                  <div className="text-[11px] font-extrabold uppercase text-muted-foreground">
-                    Final Score
+                <div className="grid grid-cols-2 gap-3 max-w-sm mx-auto">
+                  <div className="p-4 rounded-2xl bg-secondary/60 border border-border">
+                    <div className="text-[10px] font-bold uppercase text-muted-foreground">
+                      Points Earned
+                    </div>
+                    <div className="text-2xl sm:text-3xl font-black text-snap font-mono mt-0.5">
+                      +{lastEarnedPoints}
+                    </div>
                   </div>
-                  <div className="text-3xl font-black text-primary font-mono">{score}</div>
+
+                  <div className="p-4 rounded-2xl bg-secondary/60 border border-border">
+                    <div className="text-[10px] font-bold uppercase text-muted-foreground">
+                      Your Position
+                    </div>
+                    <div className="text-2xl sm:text-3xl font-black text-amber-400 font-mono mt-0.5">
+                      {myRank ? `#${myRank}` : "—"}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-secondary/40 border border-border/80">
+                    <div className="text-[10px] font-bold uppercase text-muted-foreground">
+                      Correct
+                    </div>
+                    <div className="text-lg font-black text-foreground font-mono mt-0.5">
+                      {correctCount}/{answeredCount || MIND_QUESTIONS.length}
+                      <span className="text-[11px] font-semibold text-muted-foreground ml-1">
+                        ({Math.round((correctCount / Math.max(1, answeredCount || MIND_QUESTIONS.length)) * 100)}%)
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-secondary/40 border border-border/80">
+                    <div className="text-[10px] font-bold uppercase text-muted-foreground">
+                      Total Points
+                    </div>
+                    <div className="text-lg font-black text-foreground font-mono mt-0.5">
+                      {myStats.totalPoints.toLocaleString()}
+                    </div>
+                  </div>
                 </div>
 
-                <div className="pt-2 flex items-center justify-center gap-3">
+                <div className="pt-2 flex items-center justify-center gap-3 flex-wrap">
                   <button
                     onClick={startMindGame}
                     className="py-3 px-6 rounded-2xl bg-primary text-primary-foreground font-bold text-xs flex items-center gap-2 shadow-lg shadow-primary/25 hover:opacity-90 active:scale-95 transition"
                   >
                     <RotateCcw className="w-4 h-4" />
                     <span>Play Again</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("leaderboard")}
+                    className="py-3 px-5 rounded-2xl bg-secondary border border-border text-foreground font-bold text-xs flex items-center gap-2 hover:bg-secondary/80 active:scale-95 transition"
+                  >
+                    <BarChart3 className="w-4 h-4 text-snap" />
+                    <span>View Rankings</span>
                   </button>
                 </div>
               </motion.div>
@@ -671,7 +796,7 @@ export default function ChallengesPage() {
         )}
 
         {/* ============================================================== */}
-        {/* TAB 2: 1V1 REALTIME BLITZ DUEL (LIVE OPPONENTS)                */}
+        {/* TAB 2: 1V1 BLITZ DUEL                                          */}
         {/* ============================================================== */}
         {activeTab === "blitz-1v1" && (
           <div className="space-y-5">
@@ -680,35 +805,33 @@ export default function ChallengesPage() {
                 <div className="space-y-1">
                   <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-red-500/20 text-red-400 text-[11px] font-black uppercase tracking-wider">
                     <Flame className="w-3.5 h-3.5 animate-pulse" />
-                    Live 1v1 Blitz
+                    1v1 Blitz
                   </span>
                   <h2 className="text-xl font-black text-foreground tracking-tight">
-                    Realtime Peer-to-Peer Duels
+                    1v1 Duels
                   </h2>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Challenge active flickers to 5-second rapid speed battles. Instant live broadcast
-                    and push notifications guarantee opponent alerts!
+                    Challenge active players to quick 5-second head-to-head battles. Wins earn +250 points.
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* List of Real Active Flickers from Database */}
             <div className="space-y-3">
               <div className="flex items-center justify-between px-1">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
                   <Users className="w-3.5 h-3.5 text-primary" />
-                  Active Community Flickers ({realFlickers.length})
+                  Players ({realFlickers.length})
                 </h3>
               </div>
 
               {loadingFlickers ? (
-                <div className="p-8 text-center text-xs text-muted-foreground">
-                  Loading active flickers…
+                <div className="rounded-3xl border border-border bg-card/40 overflow-hidden">
+                  <ListRowSkeleton count={4} />
                 </div>
               ) : realFlickers.length === 0 ? (
                 <div className="p-8 text-center text-xs text-muted-foreground border border-border rounded-2xl bg-card/40">
-                  No other accounts found in database yet. Sign up another account to duel!
+                  No other players here yet.
                 </div>
               ) : (
                 <div className="rounded-3xl border border-border bg-card/40 divide-y divide-border/60 overflow-hidden shadow-lg">
@@ -729,7 +852,7 @@ export default function ChallengesPage() {
                             <span className="text-[11px] text-amber-400">{flicker.badgeIcon}</span>
                           </div>
                           <div className="text-xs text-muted-foreground truncate">
-                            @{flicker.handle}
+                            @{flicker.handle} · Rank #{flicker.rank} · {flicker.engagementScore.toLocaleString()} pts
                           </div>
                         </div>
                       </div>
@@ -743,7 +866,7 @@ export default function ChallengesPage() {
                         className="py-2 px-3.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-black text-xs transition active:scale-95 shadow-md shadow-red-600/30 flex items-center gap-1.5 shrink-0"
                       >
                         <Swords className="w-3.5 h-3.5" />
-                        <span>Duel ⚔️</span>
+                        <span>Duel</span>
                       </button>
                     </div>
                   ))}
@@ -754,7 +877,93 @@ export default function ChallengesPage() {
         )}
 
         {/* ============================================================== */}
-        {/* TAB 3: DAILY COMMUNITY QUESTS                                  */}
+        {/* TAB 3: ARENA RANKINGS (LEADERBOARD)                            */}
+        {/* ============================================================== */}
+        {activeTab === "leaderboard" && (
+          <div className="space-y-4">
+            <div className="p-5 rounded-3xl border border-snap/30 bg-card/60 backdrop-blur-xl flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-black text-foreground flex items-center gap-2">
+                  <Crown className="w-5 h-5 text-amber-400" />
+                  <span>Arena Rankings</span>
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Standings update after every round and 1v1 duel.
+                </p>
+              </div>
+              {myRank && (
+                <div className="px-3.5 py-2 rounded-2xl bg-snap/15 border border-snap/30 text-center shrink-0">
+                  <div className="text-[10px] font-bold uppercase text-snap">You</div>
+                  <div className="text-lg font-black text-foreground font-mono">#{myRank}</div>
+                </div>
+              )}
+            </div>
+
+            {loadingFlickers && leaderboard.length === 0 ? (
+              <div className="rounded-3xl border border-border bg-card/40 overflow-hidden">
+                <ListRowSkeleton count={5} />
+              </div>
+            ) : leaderboard.length === 0 ? (
+              <div className="p-8 text-center text-xs text-muted-foreground border border-border rounded-2xl bg-card/40">
+                Play a round to claim the #1 spot.
+              </div>
+            ) : (
+              <div className="rounded-3xl border border-border bg-card/40 divide-y divide-border/60 overflow-hidden shadow-lg">
+                {leaderboard.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={`p-3.5 sm:p-4 flex items-center gap-3 transition ${
+                      entry.isCurrentUser
+                        ? "bg-snap/10 border-l-4 border-l-snap"
+                        : "hover:bg-secondary/30"
+                    }`}
+                  >
+                    <div
+                      className={`w-8 text-center font-mono font-black text-sm shrink-0 ${
+                        entry.rank === 1
+                          ? "text-amber-400"
+                          : entry.rank === 2
+                          ? "text-zinc-300"
+                          : entry.rank === 3
+                          ? "text-orange-400"
+                          : "text-muted-foreground"
+                      }`}
+                    >
+                      #{entry.rank}
+                    </div>
+                    <Avatar url={entry.avatar_url} name={entry.display_name} size={40} />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-bold text-foreground truncate flex items-center gap-1.5">
+                        <span className="truncate">{entry.display_name}</span>
+                        {entry.isCurrentUser && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-snap text-snap-foreground shrink-0">
+                            <Check className="w-2.5 h-2.5" />
+                            You
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground truncate">
+                        @{entry.handle} · {entry.gamesPlayed} {entry.gamesPlayed === 1 ? "game" : "games"}
+                        {entry.bestMindScore > 0 ? ` · Best ${entry.bestMindScore}` : ""}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono font-black text-sm text-foreground">
+                        {entry.totalPoints.toLocaleString()}
+                      </div>
+                      <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-bold">
+                        pts
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 4: DAILY COMMUNITY QUESTS                                  */}
         {/* ============================================================== */}
         {activeTab === "daily-quests" && (
           <div className="space-y-4">

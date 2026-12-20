@@ -439,7 +439,7 @@ export default function AuthPage() {
       setShowForgotModal(false);
       setResetEmail("");
     } catch (err) {
-      const msg = (err as Error).message || "Could not send reset email via Supabase.";
+      const msg = (err as Error).message || "Could not send reset email.";
       setFeedback({
         type: "error",
         title: "Password Reset Failed",

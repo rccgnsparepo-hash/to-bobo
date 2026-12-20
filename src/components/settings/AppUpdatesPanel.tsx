@@ -1,201 +1,239 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  DownloadCloud,
   CheckCircle2,
   RefreshCw,
-  Sparkles,
-  ArrowRight,
-  ShieldCheck,
-  Smartphone,
+  Trash2,
+  Wifi,
+  WifiOff,
+  DownloadCloud,
   Layers,
+  HardDrive,
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { playSound } from "@/lib/soundEngine";
-import { fireSparkleConfetti } from "@/lib/confetti";
 
 export function AppUpdatesPanel() {
   const [checking, setChecking] = useState(false);
-  const [updating, setUpdating] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [currentVersion, setCurrentVersion] = useState("2.4.0");
-  const [hasUpdate, setHasUpdate] = useState(false);
-  const [autoUpdate, setAutoUpdate] = useState(() => {
-    try {
-      return localStorage.getItem("flick:auto_update") !== "false";
-    } catch {
-      return true;
-    }
-  });
+  const [clearing, setClearing] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+  const [swStatus, setSwStatus] = useState<"checking" | "active" | "update-ready" | "none">("checking");
+  const [cacheCount, setCacheCount] = useState(0);
+  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
+  const [lastChecked, setLastChecked] = useState<string | null>(null);
 
-  const handleCheck = () => {
+  const inspectCachesAndSW = useCallback(async () => {
+    try {
+      if ("caches" in window) {
+        const keys = await window.caches.keys();
+        setCacheCount(keys.length);
+      } else {
+        setCacheCount(0);
+      }
+    } catch {
+      setCacheCount(0);
+    }
+
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+      setSwStatus("none");
+      setWaitingWorker(null);
+      return;
+    }
+
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      if (regs.length === 0) {
+        setSwStatus("none");
+        setWaitingWorker(null);
+        return;
+      }
+      const waiting = regs.find((r) => Boolean(r.waiting))?.waiting ?? null;
+      if (waiting) {
+        setWaitingWorker(waiting);
+        setSwStatus("update-ready");
+      } else {
+        setWaitingWorker(null);
+        setSwStatus("active");
+      }
+    } catch {
+      setSwStatus("none");
+      setWaitingWorker(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void inspectCachesAndSW();
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [inspectCachesAndSW]);
+
+  const handleCheckUpdates = async () => {
     setChecking(true);
-    setTimeout(() => {
+    try {
+      if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
+        const waiting = regs.find((r) => Boolean(r.waiting))?.waiting ?? null;
+        if (waiting) {
+          setWaitingWorker(waiting);
+          setSwStatus("update-ready");
+          toast.success("A new version of Flick is ready to apply.");
+        } else {
+          setWaitingWorker(null);
+          setSwStatus(regs.length > 0 ? "active" : "none");
+          toast.success("Flick is up to date.");
+        }
+      } else {
+        toast.success("You are running the latest web version of Flick.");
+      }
+      setLastChecked(
+        new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      );
+      await inspectCachesAndSW();
+    } catch {
+      toast.error("Unable to check for updates right now.");
+    } finally {
       setChecking(false);
-      setHasUpdate(true);
-      toast.success("Flick update v2.4.1 is available!");
-    }, 1200);
+    }
   };
 
-  const startUpdate = () => {
-    if (updating) return;
-    setUpdating(true);
-    setProgress(1);
+  const applyWaitingUpdate = () => {
+    if (waitingWorker) {
+      waitingWorker.postMessage({ type: "SKIP_WAITING" });
+      toast.success("Applying update and reloading Flick…");
+      window.setTimeout(() => window.location.reload(), 400);
+      return;
+    }
+    window.location.reload();
+  };
 
-    const interval = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(interval);
-          setUpdating(false);
-          setHasUpdate(false);
-          setCurrentVersion("2.4.1");
-          try {
-            playSound("auth_success");
-          } catch {}
-          fireSparkleConfetti();
-          toast.success("Flick has been successfully updated!");
-          return 100;
-        }
-        return prev + 2;
-      });
-    }, 45);
+  const handleClearCacheAndReload = async () => {
+    setClearing(true);
+    try {
+      if ("caches" in window) {
+        const keys = await window.caches.keys();
+        await Promise.all(keys.map((k) => window.caches.delete(k)));
+      }
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
+      }
+      try {
+        playSound("auth_success");
+      } catch {}
+      toast.success("Cache cleared. Reloading fresh assets…");
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 350);
+    } catch {
+      toast.error("Could not clear browser cache.");
+      setClearing(false);
+    }
   };
 
   return (
     <div className="p-4 sm:p-5 max-w-xl mx-auto space-y-5">
-      {/* App Version Badge Card */}
+      {/* Real Connection & App Cache Status Card */}
       <div className="rounded-3xl border border-border bg-card/80 p-5 text-center relative overflow-hidden shadow-sm">
         <div className="w-16 h-16 rounded-3xl bg-snap/15 border border-snap/30 text-snap flex items-center justify-center mx-auto mb-3 shadow-inner">
-          <Sparkles className="w-8 h-8" />
-        </div>
-
-        <h3 className="font-display font-bold text-xl text-foreground">Flick</h3>
-        <p className="text-xs text-muted-foreground mt-0.5 font-mono">
-          Version {currentVersion} (Build 240)
-        </p>
-
-        <div className="mt-4 flex items-center justify-center gap-2">
-          {!hasUpdate && !updating ? (
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 text-xs font-bold border border-emerald-500/25">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Flick is up to date</span>
-            </span>
+          {swStatus === "update-ready" ? (
+            <DownloadCloud className="w-8 h-8" />
           ) : (
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-snap/20 text-snap text-xs font-bold border border-snap/30">
-              <DownloadCloud className="w-3.5 h-3.5" />
-              <span>Update available (v2.4.1)</span>
-            </span>
+            <RefreshCw className={`w-7 h-7 ${checking ? "animate-spin" : ""}`} />
           )}
         </div>
+
+        <h3 className="font-display font-bold text-xl text-foreground">App Refresh</h3>
+        <p className="text-xs text-muted-foreground mt-0.5">
+          Check for updates and refresh saved files without signing out.
+        </p>
+
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold border ${
+              isOnline
+                ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/25"
+                : "bg-amber-500/15 text-amber-400 border-amber-500/25"
+            }`}
+          >
+            {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+            <span>{isOnline ? "Online" : "Offline"}</span>
+          </span>
+
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-secondary text-foreground text-xs font-semibold border border-border">
+            <HardDrive className="w-3.5 h-3.5 text-snap" />
+            <span>
+              {cacheCount} {cacheCount === 1 ? "saved cache" : "saved caches"}
+            </span>
+          </span>
+        </div>
+
+        {lastChecked && (
+          <p className="text-[11px] text-muted-foreground mt-2.5 font-mono">
+            Last checked at {lastChecked}
+          </p>
+        )}
       </div>
 
-      {/* Updating Progress Counter (1 to 100) */}
-      <AnimatePresence>
-        {updating && (
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className="rounded-2xl border border-border bg-card p-4 space-y-3"
-          >
-            <div className="flex items-center justify-between text-xs font-bold">
-              <span className="text-foreground">Updating Flick…</span>
-              <span className="text-snap font-mono">{progress}%</span>
-            </div>
-
-            <div className="w-full h-2 rounded-full bg-secondary overflow-hidden">
-              <motion.div
-                className="h-full bg-snap rounded-full"
-                style={{ width: `${progress}%` }}
-                transition={{ duration: 0.1 }}
-              />
-            </div>
-            <p className="text-[11px] text-muted-foreground text-center">
-              Applying latest improvements and security updates…
-            </p>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Main Action Button */}
-      <div>
-        {hasUpdate && !updating ? (
+      {/* Primary Action Buttons */}
+      <div className="space-y-2.5">
+        {swStatus === "update-ready" ? (
           <button
             type="button"
-            onClick={startUpdate}
+            onClick={applyWaitingUpdate}
             className="w-full py-3.5 px-4 rounded-2xl bg-snap text-snap-foreground font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 hover:brightness-105 transition shadow-lg shadow-snap/20"
           >
             <DownloadCloud className="w-4 h-4" />
-            <span>Install Update Now</span>
+            <span>Apply Update &amp; Reload</span>
           </button>
         ) : (
           <button
             type="button"
-            disabled={checking || updating}
-            onClick={handleCheck}
-            className="w-full py-3.5 px-4 rounded-2xl bg-secondary hover:bg-secondary/80 border border-border text-foreground font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
+            disabled={checking || clearing}
+            onClick={() => void handleCheckUpdates()}
+            className="w-full py-3.5 px-4 rounded-2xl bg-snap text-snap-foreground font-bold text-xs flex items-center justify-center gap-2 hover:brightness-105 transition disabled:opacity-50 shadow-lg shadow-snap/15"
           >
-            <RefreshCw className={`w-4 h-4 ${checking ? "animate-spin text-snap" : ""}`} />
-            <span>{checking ? "Checking for updates…" : "Check for Updates"}</span>
+            <RefreshCw className={`w-4 h-4 ${checking ? "animate-spin" : ""}`} />
+            <span>{checking ? "Checking for updates…" : "Check for updates"}</span>
           </button>
         )}
+
+        <button
+          type="button"
+          disabled={clearing || checking}
+          onClick={() => void handleClearCacheAndReload()}
+          className="w-full py-3.5 px-4 rounded-2xl bg-secondary hover:bg-secondary/80 border border-border text-foreground font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
+        >
+          <Trash2 className={`w-4 h-4 text-snap ${clearing ? "animate-pulse" : ""}`} />
+          <span>{clearing ? "Clearing cache & reloading…" : "Clear saved cache & reload"}</span>
+        </button>
       </div>
 
-      {/* Clean Preference Switches */}
-      <div className="rounded-2xl border border-border bg-card/60 divide-y divide-border/60">
-        <label className="p-4 flex items-center justify-between cursor-pointer hover:bg-secondary/40 transition">
-          <div>
-            <div className="text-sm font-semibold text-foreground">Automatic Updates</div>
-            <div className="text-xs text-muted-foreground mt-0.5">
-              Keep Flick updated in the background
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={autoUpdate}
-            onChange={(e) => {
-              setAutoUpdate(e.target.checked);
-              try {
-                localStorage.setItem("flick:auto_update", String(e.target.checked));
-              } catch {}
-              toast(e.target.checked ? "Automatic updates turned ON" : "Automatic updates turned OFF");
-            }}
-            className="w-5 h-5 accent-[hsl(var(--snap))] rounded cursor-pointer"
-          />
-        </label>
-      </div>
-
-      {/* What's New Section */}
-      <div className="rounded-2xl border border-border bg-card/60 p-4 space-y-3">
-        <h4 className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
+      {/* Honest Runtime Details */}
+      <div className="rounded-2xl border border-border bg-card/60 p-4 space-y-2.5 text-xs">
+        <h4 className="font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
           <Layers className="w-3.5 h-3.5 text-snap" />
-          <span>What&rsquo;s New in Version {currentVersion}</span>
+          <span>What this refreshes</span>
         </h4>
-
-        <ul className="space-y-2 text-xs text-muted-foreground">
+        <ul className="space-y-2 text-muted-foreground">
           <li className="flex items-start gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-snap mt-1.5 shrink-0" />
-            <span>
-              <strong className="text-foreground">Interactive Fashion Fitting Room:</strong> 3D avatar styling, 360° outfit rotation, and occasion pairings.
-            </span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-snap mt-0.5 shrink-0" />
+            <span>Loads the latest version of Flick if an update is waiting.</span>
           </li>
           <li className="flex items-start gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-snap mt-1.5 shrink-0" />
-            <span>
-              <strong className="text-foreground">Swipe-to-Delete Messages:</strong> Smooth gesture with haptic feedback to clear chat threads.
-            </span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-snap mt-0.5 shrink-0" />
+            <span>Clears saved temporary files if pages or icons look outdated.</span>
           </li>
           <li className="flex items-start gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-snap mt-1.5 shrink-0" />
-            <span>
-              <strong className="text-foreground">Enhanced Sports & Local Wire:</strong> Fast coverage of Premier League, NPFL, and Nigerian news.
-            </span>
-          </li>
-          <li className="flex items-start gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-snap mt-1.5 shrink-0" />
-            <span>
-              <strong className="text-foreground">Daily Post Limits:</strong> Visual countdown keeping track of daily flicks.
-            </span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-snap mt-0.5 shrink-0" />
+            <span>Keeps you signed in with your settings saved.</span>
           </li>
         </ul>
       </div>

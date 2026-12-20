@@ -28,6 +28,7 @@ import { useNotifPrefs, type NotifPrefs } from "@/lib/notifications/prefs";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
 import { toast } from "sonner";
 import { triggerNotchNotification } from "@/lib/notchNotification";
+import { ListRowSkeleton } from "@/components/ui/flick-skeletons";
 
 const readPerm = (): NotificationPermission => {
   if (typeof window !== "undefined" && localStorage.getItem("flick:push-enabled") === "true") {
@@ -106,6 +107,7 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
   const [archived, setArchived] = useState<Set<string>>(readArchive);
   const [showPrefs, setShowPrefs] = useState(false);
   const [pushPerm, setPushPerm] = useState<NotificationPermission>("default");
+  const [loading, setLoading] = useState(false);
   const undoRef = useRef<NotifRow[] | null>(null);
 
   useEffect(() => {
@@ -131,37 +133,42 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
     });
   };
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (showLoader = false) => {
     if (!user) return;
-    const { data } = await supabase
-      .from("notifications")
-      .select("*")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
-      .limit(200);
-    const readCache = getReadCache(user.id);
-    const rows = ((data ?? []) as NotifRow[]).map((r) =>
-      readCache.has(r.id) ? { ...r, read_at: r.read_at || new Date().toISOString() } : r
-    );
-    setItems(rows);
-    const ids = [...new Set(rows.map((r) => r.actor_id).filter(Boolean))] as string[];
-    if (ids.length) {
-      const { data: profs } = await supabase
-        .from("profiles")
-        .select("id,handle,display_name,avatar_url")
-        .in("id", ids);
-      const map: Record<
-        string,
-        { handle: string; display_name: string; avatar_url: string | null }
-      > = {};
-      for (const p of profs ?? []) map[p.id] = p;
-      setActors(map);
+    if (showLoader) setLoading(true);
+    try {
+      const { data } = await supabase
+        .from("notifications")
+        .select("*")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(200);
+      const readCache = getReadCache(user.id);
+      const rows = ((data ?? []) as NotifRow[]).map((r) =>
+        readCache.has(r.id) ? { ...r, read_at: r.read_at || new Date().toISOString() } : r
+      );
+      setItems(rows);
+      const ids = [...new Set(rows.map((r) => r.actor_id).filter(Boolean))] as string[];
+      if (ids.length) {
+        const { data: profs } = await supabase
+          .from("profiles")
+          .select("id,handle,display_name,avatar_url")
+          .in("id", ids);
+        const map: Record<
+          string,
+          { handle: string; display_name: string; avatar_url: string | null }
+        > = {};
+        for (const p of profs ?? []) map[p.id] = p;
+        setActors(map);
+      }
+    } finally {
+      if (showLoader) setLoading(false);
     }
   }, [user]);
 
   useEffect(() => {
     if (!open || !user) return;
-    void load();
+    void load(items.length === 0);
     const ch = supabase
       .channel(`inbox-${user.id}-${Math.random().toString(36).slice(2)}`)
       .on(
@@ -462,7 +469,8 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
 
             {/* List */}
             <div className="flex-1 overflow-y-auto overscroll-contain">
-              {sections.length === 0 && (
+              {loading && items.length === 0 && <ListRowSkeleton count={6} />}
+              {!loading && sections.length === 0 && (
                 <div className="text-center text-muted-foreground text-sm py-20 px-8 space-y-3">
                   <div className="w-12 h-12 rounded-full bg-snap/20 text-snap grid place-items-center mx-auto">
                     <CheckCheck className="w-6 h-6" />
@@ -473,7 +481,7 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
                   <p className="text-xs text-muted-foreground max-w-xs mx-auto">
                     {filter === "Unread"
                       ? "You have no unread notifications. New flicks, mentions and DMs will appear right here."
-                      : "Likes, comments, mentions and DMs land here in real time."}
+                      : "Likes, comments, mentions and DMs show up here."}
                   </p>
                   {filter === "Unread" && (
                     <button

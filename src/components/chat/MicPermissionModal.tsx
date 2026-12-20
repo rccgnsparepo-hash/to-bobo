@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Mic, MicOff, AlertCircle, Sparkles, Check, X, ShieldAlert, ArrowRight } from "lucide-react";
+import { Mic, X, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { type MicErrorInfo } from "@/lib/audioRecorder";
@@ -10,7 +10,6 @@ interface MicPermissionModalProps {
   errorInfo?: MicErrorInfo | null;
   onClose: () => void;
   onRetry: () => Promise<boolean>;
-  onSendDemoVN?: () => void;
 }
 
 export function MicPermissionModal({
@@ -18,7 +17,6 @@ export function MicPermissionModal({
   errorInfo,
   onClose,
   onRetry,
-  onSendDemoVN,
 }: MicPermissionModalProps) {
   const [retrying, setRetrying] = useState(false);
 
@@ -111,19 +109,6 @@ export function MicPermissionModal({
               <Mic className="w-4 h-4" />
               <span>{retrying ? "Requesting access..." : "Grant Microphone Access"}</span>
             </button>
-
-            {onSendDemoVN && (
-              <button
-                onClick={() => {
-                  onSendDemoVN();
-                  onClose();
-                }}
-                className="w-full py-2.5 rounded-full bg-secondary hover:bg-secondary/80 text-foreground font-semibold text-xs flex items-center justify-center gap-2 transition border border-border"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-snap" />
-                <span>Send Demo Voice Note (Preview VN)</span>
-              </button>
-            )}
 
             <button
               onClick={onClose}

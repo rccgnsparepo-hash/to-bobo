@@ -22,9 +22,18 @@ import {
   Smartphone,
   Sliders,
   Volume2,
+  VolumeX,
   Lock,
   BarChart3,
+  Copy,
+  Download,
+  BadgeCheck,
+  LogOut,
+  Loader2,
+  FileCheck,
+  Share2,
 } from "lucide-react";
+import { ListRowSkeleton, ProfilePostsSkeleton } from "@/components/ui/flick-skeletons";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { Avatar } from "@/components/Avatar";
@@ -34,14 +43,22 @@ import {
   readUsage,
   todaySeconds,
   weekAverageSeconds,
-  clearGracePeriod,
 } from "@/lib/usage";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
-import { triggerNotchNotification } from "@/lib/notchNotification";
 import { notificationAudio } from "@/lib/notificationAudio";
-import { soundEngine, playSound } from "@/lib/soundEngine";
+import { soundEngine } from "@/lib/soundEngine";
 import { isOnlinePrivacyEnabled, setOnlinePrivacyEnabled } from "@/lib/presence";
+import { unmuteUser } from "@/lib/safety/safetyService";
+import { copyAppLink, getAppHomeUrl, getProfileShareUrl, shareOrCopyAppLink } from "@/lib/appLinks";
+import {
+  generateUserDataArchive,
+  getCloseFriends,
+  getPrivacySettings,
+  toggleCloseFriend as toggleCloudCloseFriend,
+  updatePrivacySettings,
+  type PrivacySettings,
+} from "@/lib/privacy/privacyService";
 import { MediaStoragePanel } from "./MediaStoragePanel";
 import { AppUpdatesPanel } from "./AppUpdatesPanel";
 
@@ -54,6 +71,7 @@ export type SettingsPanel =
   | "privacy"
   | "closeFriends"
   | "blocked"
+  | "muted"
   | "notifications"
   | "tablet"
   | "hideStory"
@@ -71,12 +89,13 @@ const TITLES: Record<SettingsPanel, string> = {
   privacy: "Account Privacy",
   closeFriends: "Close Friends",
   blocked: "Blocked Accounts",
+  muted: "Muted Chats & Accounts",
   notifications: "Notifications",
   tablet: "Flick for Tablets & PC",
   hideStory: "Hide Story From",
   messages: "Messages & Story Replies",
   mediaStorage: "Media & Storage",
-  updates: "App Updates & Hot Reload",
+  updates: "App Refresh",
   tools: "Account Tools",
 };
 
@@ -110,10 +129,12 @@ export function SettingsDetail({
   onClose: () => void;
 }) {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, profile, signOut } = useAuth();
   const { prefs, update } = useAppPrefs();
   const [posts, setPosts] = useState<RichPost[]>([]);
   const [people, setPeople] = useState<MiniProfile[]>([]);
+  const [mutedChats, setMutedChats] = useState<MiniProfile[]>([]);
+  const [mutedAccounts, setMutedAccounts] = useState<MiniProfile[]>([]);
   const [query, setQuery] = useState("");
   const [counts, setCounts] = useState({
     flicks: 0,
@@ -130,8 +151,65 @@ export function SettingsDetail({
   const [voiceEnabled, setVoiceEnabled] = useState(() => notificationAudio.isVoiceEnabled());
   const [soundEffectEnabled, setSoundEffectEnabled] = useState(() => soundEngine.isSoundEnabled());
   const [onlinePrivacy, setOnlinePrivacy] = useState(() => isOnlinePrivacyEnabled());
+  const [cloudPrivacy, setCloudPrivacy] = useState<PrivacySettings | null>(null);
+  const [closeFriendIds, setCloseFriendIds] = useState<string[]>(prefs.closeFriends || []);
+  const [exportingData, setExportingData] = useState(false);
+  const [exportLink, setExportLink] = useState<{ url: string; filename: string } | null>(null);
 
   const usage = useMemo(() => readUsage(), [panel]);
+
+  // Keep sound, voice, online status, privacy, and close friends synced with Privacy Center
+  useEffect(() => {
+    const syncSound = () => setSoundEffectEnabled(soundEngine.isSoundEnabled());
+    const syncVoice = () => setVoiceEnabled(notificationAudio.isVoiceEnabled());
+    const syncPresence = () => setOnlinePrivacy(isOnlinePrivacyEnabled());
+    const syncPrivacy = (e: Event) => {
+      const detail = (e as CustomEvent<PrivacySettings>).detail;
+      if (detail) {
+        setCloudPrivacy(detail);
+        setOnlinePrivacy(Boolean(detail.show_chat_presence));
+      }
+    };
+    const syncCloseFriends = () => {
+      if (!user) return;
+      void getCloseFriends(user.id).then((list) => {
+        const ids = list.map((f) => f.id);
+        setCloseFriendIds(ids);
+      });
+    };
+
+    window.addEventListener("flick:sound-pref-updated", syncSound);
+    window.addEventListener("flick:voice-pref-updated", syncVoice);
+    window.addEventListener("flick:presence-update", syncPresence);
+    window.addEventListener("flick:app-prefs-changed", syncPresence);
+    window.addEventListener("flick:privacy-updated", syncPrivacy);
+    window.addEventListener("flick:close-friends-updated", syncCloseFriends);
+
+    return () => {
+      window.removeEventListener("flick:sound-pref-updated", syncSound);
+      window.removeEventListener("flick:voice-pref-updated", syncVoice);
+      window.removeEventListener("flick:presence-update", syncPresence);
+      window.removeEventListener("flick:app-prefs-changed", syncPresence);
+      window.removeEventListener("flick:privacy-updated", syncPrivacy);
+      window.removeEventListener("flick:close-friends-updated", syncCloseFriends);
+    };
+  }, [user?.id]);
+
+  // Hydrate unified privacy settings from Supabase when privacy/messages/closeFriends panels open
+  useEffect(() => {
+    if (!user || !panel) return;
+    if (panel === "privacy" || panel === "messages") {
+      void getPrivacySettings(user.id).then((ps) => {
+        setCloudPrivacy(ps);
+        setOnlinePrivacy(Boolean(ps.show_chat_presence));
+      });
+    }
+    if (panel === "closeFriends") {
+      void getCloseFriends(user.id).then((list) => {
+        setCloseFriendIds(list.map((f) => f.id));
+      });
+    }
+  }, [user?.id, panel]);
 
   useEffect(() => {
     if (!panel || !user) return;
@@ -230,12 +308,67 @@ export function SettingsDetail({
         }
       }
 
+      if (panel === "muted") {
+        const [{ data: mc }, { data: um }] = await Promise.all([
+          supabase.from("muted_chats").select("peer_id").eq("owner_id", user.id),
+          supabase.from("user_mutes").select("muted_user_id").eq("user_id", user.id),
+        ]);
+        const chatIds = (mc ?? []).map((r) => r.peer_id);
+        const userIds = (um ?? []).map((r) => r.muted_user_id);
+        const [chatProfs, userProfs] = await Promise.all([
+          chatIds.length
+            ? supabase.from("profiles").select("id, handle, display_name, avatar_url").in("id", chatIds)
+            : Promise.resolve({ data: [] }),
+          userIds.length
+            ? supabase.from("profiles").select("id, handle, display_name, avatar_url").in("id", userIds)
+            : Promise.resolve({ data: [] }),
+        ]);
+        if (!cancelled) {
+          setMutedChats((chatProfs.data ?? []) as MiniProfile[]);
+          setMutedAccounts((userProfs.data ?? []) as MiniProfile[]);
+        }
+      }
+
       if (!cancelled) setLoading(false);
     };
 
     void run();
+
+    // Realtime Postgres updates for live panels
+    let syncCh: ReturnType<typeof supabase.channel> | null = null;
+    if (panel === "saved" || panel === "blocked" || panel === "muted") {
+      syncCh = supabase.channel(`settings-panel-${panel}-${user.id}`);
+      if (panel === "saved") {
+        syncCh.on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "saved_posts", filter: `user_id=eq.${user.id}` },
+          () => void run()
+        );
+      } else if (panel === "blocked") {
+        syncCh.on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "blocks", filter: `blocker_id=eq.${user.id}` },
+          () => void run()
+        );
+      } else if (panel === "muted") {
+        syncCh
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "muted_chats", filter: `owner_id=eq.${user.id}` },
+            () => void run()
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "user_mutes", filter: `user_id=eq.${user.id}` },
+            () => void run()
+          );
+      }
+      syncCh.subscribe();
+    }
+
     return () => {
       cancelled = true;
+      if (syncCh) void supabase.removeChannel(syncCh);
     };
   }, [panel, user?.id]);
 
@@ -268,11 +401,65 @@ export function SettingsDetail({
     toast.success("Unblocked");
   };
 
-  const toggleCloseFriend = (id: string) => {
-    const set = new Set(prefs.closeFriends);
-    set.has(id) ? set.delete(id) : set.add(id);
-    update({ closeFriends: [...set] });
+  const unmuteChat = async (peerId: string) => {
+    if (!user) return;
+    const { error } = await supabase
+      .from("muted_chats")
+      .delete()
+      .eq("owner_id", user.id)
+      .eq("peer_id", peerId);
+    if (error) {
+      toast.error("Failed to unmute chat");
+      return;
+    }
+    setMutedChats((prev) => prev.filter((p) => p.id !== peerId));
+    window.dispatchEvent(
+      new CustomEvent("flick:chat-mute-changed", { detail: { peerId, muted: false } })
+    );
+    toast.success("Chat unmuted");
   };
+
+  const unmuteAccount = async (targetId: string) => {
+    if (!user) return;
+    await unmuteUser(user.id, targetId);
+    setMutedAccounts((prev) => prev.filter((p) => p.id !== targetId));
+    toast.success("Account unmuted");
+  };
+
+  const handleExportAccountData = async () => {
+    if (!user) return;
+    setExportingData(true);
+    try {
+      const res = await generateUserDataArchive(user.id);
+      setExportLink({ url: res.downloadUrl, filename: res.filename });
+      toast.success("Account archive ready to download");
+    } catch {
+      toast.error("Failed to prepare account archive");
+    } finally {
+      setExportingData(false);
+    }
+  };
+
+  const toggleCloseFriend = async (id: string) => {
+    if (!user) return;
+    const prev = new Set(closeFriendIds);
+    const optimistic = prev.has(id)
+      ? [...prev].filter((x) => x !== id)
+      : [...prev, id];
+    setCloseFriendIds(optimistic);
+    update({ closeFriends: optimistic });
+    await toggleCloudCloseFriend(user.id, id);
+  };
+
+  const mapDmPrefToCloud = (v: "everyone" | "closeFriends" | "nobody"): PrivacySettings["dm_permission"] =>
+    v === "closeFriends" ? "following" : v === "nobody" ? "none" : "everyone";
+
+  const mapCloudDmToPref = (v?: PrivacySettings["dm_permission"]): "everyone" | "closeFriends" | "nobody" =>
+    v === "following" ? "closeFriends" : v === "none" ? "nobody" : "everyone";
+
+  const currentDmFrom = cloudPrivacy ? mapCloudDmToPref(cloudPrivacy.dm_permission) : prefs.dmFrom;
+  const currentReadReceipts = cloudPrivacy ? Boolean(cloudPrivacy.read_receipts) : Boolean(prefs.readReceipts);
+  const currentPrivateAccount = cloudPrivacy ? Boolean(cloudPrivacy.is_private) : Boolean(prefs.privateAccount);
 
   const toggleHideStory = (id: string) => {
     const set = new Set(prefs.hiddenStoryUsers || []);
@@ -294,36 +481,6 @@ export function SettingsDetail({
     update({ screenTimePin: pinDraft });
     setEditingPin(false);
     toast.success("Screen time passcode updated");
-  };
-
-  const testLockout = () => {
-    clearGracePeriod();
-    update({ dailyLimitMin: 1 });
-    toast.success("Daily limit set to 1 min for testing. Lockout screen will appear!");
-    onClose();
-  };
-
-  const sendTestNotification = () => {
-    const title = "Ryder flicked you ⚡️";
-    const body = "Hey! Testing your custom audio notification sounds.";
-    if (typeof window !== "undefined" && window.electronAPI?.showNotification) {
-      window.electronAPI.showNotification({ title, body, url: "/messages" });
-      window.electronAPI.flashFrame?.();
-    } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-      new Notification(title, { body, icon: "/icon-512.png" });
-    }
-    triggerNotchNotification({
-      kind: "message",
-      title,
-      message: body,
-      url: "/messages",
-      actor: {
-        id: "demo-user-1",
-        handle: "ryder",
-        display_name: "Ryder",
-      },
-    });
-    toast.success("Test notification & audio played!");
   };
 
   const redirectToFlick = (postId: string) => {
@@ -365,12 +522,14 @@ export function SettingsDetail({
 
           {/* Content Area */}
           <div className="flex-1 overflow-y-auto pb-12">
-            {loading && (
-              <div className="p-10 text-center text-sm text-muted-foreground flex flex-col items-center gap-2">
-                <div className="w-6 h-6 border-2 border-snap border-t-transparent rounded-full animate-spin" />
-                <span>Loading {TITLES[panel]}…</span>
-              </div>
-            )}
+            {loading &&
+              (panel === "saved" || panel === "archive" ? (
+                <div className="p-4">
+                  <ProfilePostsSkeleton count={3} />
+                </div>
+              ) : (
+                <ListRowSkeleton count={5} />
+              ))}
 
             {/* ===== 1. SAVED FLICKS ===== */}
             {panel === "saved" && !loading && (
@@ -491,7 +650,7 @@ export function SettingsDetail({
                       <span>Creator Insights Hub</span>
                     </div>
                     <div className="text-xs text-muted-foreground mt-0.5">
-                      Flicks unique views, engagement trends & D3 activity heatmaps
+                      Flicks views, engagement trends & activity heatmaps
                     </div>
                   </div>
                   <button
@@ -532,7 +691,7 @@ export function SettingsDetail({
                   className="w-full py-3 rounded-2xl bg-secondary hover:bg-secondary/80 border border-border text-xs font-bold text-foreground flex items-center justify-center gap-2 transition"
                 >
                   <BarChart3 className="w-4 h-4 text-snap" />
-                  <span>View Interactive Recharts & D3 Heatmaps</span>
+                  <span>Open Full Insights</span>
                 </button>
               </div>
             )}
@@ -657,13 +816,6 @@ export function SettingsDetail({
                       </span>
                     </div>
                   )}
-
-                  <button
-                    onClick={testLockout}
-                    className="w-full mt-2 py-2.5 rounded-xl border border-dashed border-border text-xs text-muted-foreground hover:text-foreground hover:bg-secondary/40 transition flex items-center justify-center gap-2"
-                  >
-                    <Lock className="w-3.5 h-3.5 text-snap" /> Preview TikTok-Style Lockout
-                  </button>
                 </div>
               </div>
             )}
@@ -671,41 +823,17 @@ export function SettingsDetail({
             {/* ===== 4. NOTIFICATIONS ===== */}
             {panel === "notifications" && (
               <div className="p-4 space-y-3">
-                <div className="rounded-2xl border border-border bg-card/60 p-4 mb-2 flex items-center justify-between">
-                  <div>
-                    <div className="text-sm font-semibold">Windows & Mobile Push Alerts</div>
-                    <div className="text-xs text-muted-foreground">
-                      Receives new flick notifications and background messages
-                    </div>
-                  </div>
-                  <button
-                    onClick={sendTestNotification}
-                    className="bg-snap text-snap-foreground rounded-full px-3.5 py-1.5 text-xs font-bold shrink-0"
-                  >
-                    Test Alert
-                  </button>
-                </div>
                 <div className="rounded-2xl border border-border bg-card/60 p-4 mb-2 flex items-center justify-between gap-3">
                   <div className="flex-1">
                     <div className="text-sm font-semibold flex items-center gap-2">
                       <Volume2 className="w-4 h-4 text-snap" />
-                      <span>Notification Chime (&ldquo;Faaaaah&rdquo; Sound)</span>
+                      <span>Notification Chime</span>
                     </div>
                     <div className="text-xs text-muted-foreground mt-0.5">
-                      The signature &ldquo;faaaaah&rdquo; audio chime played when receiving chats, reactions, or duels. You can turn it on or off anytime.
+                      Play sound when receiving new messages, reactions, or calls.
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playSound("notification_chime");
-                        toast("Playing &lsquo;Faaaaah&rsquo; sound effect");
-                      }}
-                      className="px-2.5 py-1 text-xs font-bold rounded-full bg-secondary text-foreground hover:bg-secondary/70 border border-border"
-                    >
-                      Test Sound
-                    </button>
                     <input
                       type="checkbox"
                       checked={soundEffectEnabled}
@@ -892,14 +1020,19 @@ export function SettingsDetail({
                     {(["everyone", "closeFriends", "nobody"] as const).map((o) => (
                       <button
                         key={o}
-                        onClick={() => update({ dmFrom: o })}
+                        onClick={() => {
+                          update({ dmFrom: o });
+                          if (user) {
+                            void updatePrivacySettings(user.id, { dm_permission: mapDmPrefToCloud(o) });
+                          }
+                        }}
                         className={`px-3.5 py-2 rounded-xl text-xs border font-medium transition ${
-                          prefs.dmFrom === o
+                          currentDmFrom === o
                             ? "bg-snap text-snap-foreground border-transparent shadow-[0_0_12px_rgba(197,232,99,0.4)]"
                             : "border-border hover:bg-secondary"
                         }`}
                       >
-                        {o === "closeFriends" ? "Close Friends Only" : o === "everyone" ? "Everyone" : "Nobody"}
+                        {o === "closeFriends" ? "Following Only" : o === "everyone" ? "Everyone" : "Nobody"}
                       </button>
                     ))}
                   </div>
@@ -930,12 +1063,18 @@ export function SettingsDetail({
                 <label className="flex items-center gap-3 rounded-2xl border border-border bg-card/40 p-4 cursor-pointer">
                   <div className="flex-1">
                     <div className="text-sm font-semibold">Show Read Receipts</div>
-                    <div className="text-xs text-muted-foreground">Let others see when you have read their messages</div>
+                    <div className="text-xs text-muted-foreground">Turning this off also hides read ticks from others</div>
                   </div>
                   <input
                     type="checkbox"
-                    checked={Boolean(prefs.readReceipts)}
-                    onChange={(e) => update({ readReceipts: e.target.checked })}
+                    checked={currentReadReceipts}
+                    onChange={(e) => {
+                      const val = e.target.checked;
+                      update({ readReceipts: val });
+                      if (user) {
+                        void updatePrivacySettings(user.id, { read_receipts: val });
+                      }
+                    }}
                     className="w-5 h-5 accent-[hsl(var(--snap))]"
                   />
                 </label>
@@ -943,12 +1082,23 @@ export function SettingsDetail({
                 <label className="flex items-center gap-3 rounded-2xl border border-border bg-card/40 p-4 cursor-pointer">
                   <div className="flex-1">
                     <div className="text-sm font-semibold">Show Activity Status</div>
-                    <div className="text-xs text-muted-foreground">Allow accounts you follow to see when you are active</div>
+                    <div className="text-xs text-muted-foreground">Let people you follow see when you are active</div>
                   </div>
                   <input
                     type="checkbox"
-                    checked={Boolean(prefs.showActivityStatus)}
-                    onChange={(e) => update({ showActivityStatus: e.target.checked })}
+                    checked={onlinePrivacy}
+                    onChange={(e) => {
+                      const val = e.target.checked;
+                      setOnlinePrivacy(val);
+                      setOnlinePrivacyEnabled(val);
+                      update({ showActivityStatus: val });
+                      if (user) {
+                        void updatePrivacySettings(user.id, { show_chat_presence: val });
+                      }
+                      toast.success(
+                        val ? "Activity status visible" : "Activity status hidden"
+                      );
+                    }}
                     className="w-5 h-5 accent-[hsl(var(--snap))]"
                   />
                 </label>
@@ -958,12 +1108,28 @@ export function SettingsDetail({
             {/* ===== 8. ACCOUNT PRIVACY ===== */}
             {panel === "privacy" && (
               <div className="p-4 space-y-3">
+                <label className="flex items-center gap-3 rounded-2xl border border-border bg-card/40 p-4 cursor-pointer">
+                  <div className="flex-1">
+                    <div className="text-sm font-semibold">Private Account</div>
+                    <div className="text-xs text-muted-foreground mt-0.5">
+                      Only approved people can see your flicks and stories.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={currentPrivateAccount}
+                    onChange={(e) => {
+                      const val = e.target.checked;
+                      update({ privateAccount: val });
+                      if (user) {
+                        void updatePrivacySettings(user.id, { is_private: val });
+                      }
+                    }}
+                    className="w-5 h-5 accent-[hsl(var(--snap))]"
+                  />
+                </label>
+
                 {[
-                  {
-                    key: "privateAccount" as const,
-                    label: "Private Account",
-                    sub: "When your account is private, only flickers you approve can see your flicks and stories.",
-                  },
                   {
                     key: "allowTags" as const,
                     label: "Allow Tags & Mentions",
@@ -989,7 +1155,7 @@ export function SettingsDetail({
                   </label>
                 ))}
 
-                {/* WhatsApp-style Online Presence Indicator Toggle */}
+                {/* WhatsApp-style Online Presence Indicator Toggle (synced with Privacy Center) */}
                 <label className="flex items-center gap-3 rounded-2xl border border-border bg-card/40 p-4 cursor-pointer hover:bg-card/60 transition">
                   <div className="flex-1">
                     <div className="text-sm font-semibold flex items-center gap-2">
@@ -997,7 +1163,7 @@ export function SettingsDetail({
                       <span>Show Online Status</span>
                     </div>
                     <div className="text-xs text-muted-foreground mt-0.5">
-                      Show green &lsquo;Online&rsquo; indicator when you have active internet connection and are in the app (like WhatsApp double ticks and online badge).
+                      Show green &lsquo;Online&rsquo; indicator when you have active internet connection and are in the app.
                     </div>
                   </div>
                   <input
@@ -1007,6 +1173,10 @@ export function SettingsDetail({
                       const val = e.target.checked;
                       setOnlinePrivacy(val);
                       setOnlinePrivacyEnabled(val);
+                      update({ showActivityStatus: val });
+                      if (user) {
+                        void updatePrivacySettings(user.id, { show_chat_presence: val });
+                      }
                       toast.success(
                         val ? "Online status visible to friends" : "Online status hidden (Always offline)"
                       );
@@ -1014,6 +1184,21 @@ export function SettingsDetail({
                     className="w-5 h-5 accent-[hsl(var(--snap))]"
                   />
                 </label>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    navigate("/settings/privacy");
+                  }}
+                  className="w-full p-3.5 rounded-2xl border border-border bg-secondary/50 hover:bg-secondary text-xs font-semibold flex items-center justify-between transition"
+                >
+                  <span className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-snap" />
+                    <span>Open Full Privacy Center (Typing, Filters &amp; Account Deletion)</span>
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5 text-muted-foreground" />
+                </button>
               </div>
             )}
 
@@ -1050,15 +1235,15 @@ export function SettingsDetail({
                         </button>
                       ) : (
                         <button
-                          onClick={() => toggleCloseFriend(p.id)}
+                          onClick={() => void toggleCloseFriend(p.id)}
                           className={`text-xs px-3.5 py-1.5 rounded-full border font-medium transition ${
-                            prefs.closeFriends.includes(p.id)
+                            closeFriendIds.includes(p.id)
                               ? "bg-snap text-snap-foreground border-transparent"
                               : "border-border hover:bg-secondary"
                           }`}
                         >
                           <Star className="w-3.5 h-3.5 inline mr-1" />
-                          {prefs.closeFriends.includes(p.id) ? "Added" : "Add"}
+                          {closeFriendIds.includes(p.id) ? "Added" : "Add"}
                         </button>
                       )}
                     </li>
@@ -1067,11 +1252,233 @@ export function SettingsDetail({
               </div>
             )}
 
+            {/* ===== 9B. MUTED CHATS & ACCOUNTS ===== */}
+            {panel === "muted" && !loading && (
+              <div className="p-4 space-y-5">
+                <p className="text-xs text-muted-foreground">
+                  Muted chats and accounts stay silent — no banners, sounds, or ringing.
+                </p>
+
+                <div className="space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Muted Conversations ({mutedChats.length})
+                  </h3>
+                  {mutedChats.length === 0 ? (
+                    <div className="rounded-2xl border border-border bg-card/40 p-5 text-center text-xs text-muted-foreground">
+                      No muted conversations right now.
+                    </div>
+                  ) : (
+                    <ul className="rounded-2xl border border-border bg-card/40 divide-y divide-border">
+                      {mutedChats.map((p) => (
+                        <li key={p.id} className="p-3.5 flex items-center gap-3">
+                          <Avatar url={p.avatar_url} name={p.display_name} size={40} />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-semibold truncate">{p.display_name}</div>
+                            <div className="text-xs text-muted-foreground truncate">@{p.handle}</div>
+                          </div>
+                          <button
+                            onClick={() => void unmuteChat(p.id)}
+                            className="text-xs px-3 py-1.5 rounded-full border border-border hover:bg-secondary flex items-center gap-1.5"
+                          >
+                            <VolumeX className="w-3.5 h-3.5" /> Unmute
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Muted Accounts ({mutedAccounts.length})
+                  </h3>
+                  {mutedAccounts.length === 0 ? (
+                    <div className="rounded-2xl border border-border bg-card/40 p-5 text-center text-xs text-muted-foreground">
+                      No muted accounts right now.
+                    </div>
+                  ) : (
+                    <ul className="rounded-2xl border border-border bg-card/40 divide-y divide-border">
+                      {mutedAccounts.map((p) => (
+                        <li key={p.id} className="p-3.5 flex items-center gap-3">
+                          <Avatar url={p.avatar_url} name={p.display_name} size={40} />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-semibold truncate">{p.display_name}</div>
+                            <div className="text-xs text-muted-foreground truncate">@{p.handle}</div>
+                          </div>
+                          <button
+                            onClick={() => void unmuteAccount(p.id)}
+                            className="text-xs px-3 py-1.5 rounded-full border border-border hover:bg-secondary flex items-center gap-1.5"
+                          >
+                            <VolumeX className="w-3.5 h-3.5" /> Unmute
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* ===== 10. MEDIA & STORAGE ===== */}
             {panel === "mediaStorage" && <MediaStoragePanel />}
 
             {/* ===== 11. IN-APP UPDATES & HOT RELOAD ===== */}
             {panel === "updates" && <AppUpdatesPanel />}
+
+            {/* ===== 12. ACCOUNT TOOLS ===== */}
+            {panel === "tools" && (
+              <div className="p-4 space-y-4">
+                <div className="rounded-2xl border border-border bg-card/60 p-4 flex items-center gap-3.5">
+                  <Avatar url={profile?.avatar_url} name={profile?.display_name} size={48} />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold truncate">{profile?.display_name || "User"}</div>
+                    <div className="text-xs text-muted-foreground truncate">@{profile?.handle || "user"}</div>
+                    <div className="text-[11px] text-muted-foreground font-mono truncate mt-0.5">
+                      {user?.email || user?.id}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-border bg-card/40 divide-y divide-border">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void copyAppLink(getProfileShareUrl(profile?.handle || "me"), "Profile link copied!");
+                    }}
+                    className="w-full p-4 flex items-center justify-between text-left hover:bg-secondary/40 transition"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Copy className="w-4 h-4 text-snap" />
+                      <div>
+                        <div className="text-sm font-semibold">Copy Profile Link</div>
+                        <div className="text-xs text-muted-foreground">Share @{profile?.handle || "user"} anywhere</div>
+                      </div>
+                    </div>
+                    <ExternalLink className="w-4 h-4 text-muted-foreground" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void shareOrCopyAppLink({
+                        title: "Flick",
+                        text: "Join me on Flick",
+                        url: getAppHomeUrl(),
+                        copiedMessage: "Flick app link copied!",
+                      });
+                    }}
+                    className="w-full p-4 flex items-center justify-between text-left hover:bg-secondary/40 transition"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Share2 className="w-4 h-4 text-snap" />
+                      <div>
+                        <div className="text-sm font-semibold">Share Flick App</div>
+                        <div className="text-xs text-muted-foreground">Invite friends with Flick&apos;s own link</div>
+                      </div>
+                    </div>
+                    <ExternalLink className="w-4 h-4 text-muted-foreground" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      navigate("/settings/privacy");
+                    }}
+                    className="w-full p-4 flex items-center justify-between text-left hover:bg-secondary/40 transition"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Shield className="w-4 h-4 text-snap" />
+                      <div>
+                        <div className="text-sm font-semibold">Privacy Center</div>
+                        <div className="text-xs text-muted-foreground">Typing indicators, keyword filters & account deletion</div>
+                      </div>
+                    </div>
+                    <ExternalLink className="w-4 h-4 text-muted-foreground" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      navigate("/creator-insights");
+                    }}
+                    className="w-full p-4 flex items-center justify-between text-left hover:bg-secondary/40 transition"
+                  >
+                    <div className="flex items-center gap-3">
+                      <BarChart3 className="w-4 h-4 text-snap" />
+                      <div>
+                        <div className="text-sm font-semibold">Creator Insights</div>
+                        <div className="text-xs text-muted-foreground">Views, reach & engagement trends</div>
+                      </div>
+                    </div>
+                    <ExternalLink className="w-4 h-4 text-muted-foreground" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      navigate("/verification");
+                    }}
+                    className="w-full p-4 flex items-center justify-between text-left hover:bg-secondary/40 transition"
+                  >
+                    <div className="flex items-center gap-3">
+                      <BadgeCheck className="w-4 h-4 text-snap" />
+                      <div>
+                        <div className="text-sm font-semibold">Flick Verified</div>
+                        <div className="text-xs text-muted-foreground">Check verification status or apply</div>
+                      </div>
+                    </div>
+                    <ExternalLink className="w-4 h-4 text-muted-foreground" />
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border border-border bg-card/40 p-4 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold">Export Account Data</div>
+                    <div className="text-xs text-muted-foreground">Download a copy of your account data</div>
+                  </div>
+                  {exportLink ? (
+                    <a
+                      href={exportLink.url}
+                      download={exportLink.filename}
+                      className="px-3.5 py-2 rounded-full bg-snap text-snap-foreground text-xs font-bold flex items-center gap-1.5 shrink-0"
+                    >
+                      <FileCheck className="w-3.5 h-3.5" /> Download
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={exportingData}
+                      onClick={() => void handleExportAccountData()}
+                      className="px-3.5 py-2 rounded-full bg-secondary hover:bg-secondary/80 border border-border text-xs font-bold flex items-center gap-1.5 shrink-0"
+                    >
+                      {exportingData ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Preparing…
+                        </>
+                      ) : (
+                        <>
+                          <Download className="w-3.5 h-3.5" /> Export
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    void signOut();
+                  }}
+                  className="w-full py-3 rounded-2xl border border-destructive/40 bg-destructive/10 hover:bg-destructive/20 text-destructive font-bold text-xs flex items-center justify-center gap-2 transition"
+                >
+                  <LogOut className="w-4 h-4" /> Sign Out of Flick
+                </button>
+              </div>
+            )}
           </div>
         </motion.div>
       </motion.div>

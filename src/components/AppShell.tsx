@@ -4,34 +4,21 @@ import {
   MessageCircle,
   User,
   LogOut,
-  ImageIcon,
   Gamepad2,
-  Newspaper,
   Plus,
   Bell,
-  Camera,
-  MoreHorizontal,
-  Trophy,
-  BarChart3,
-  X,
-  Type,
   WifiOff,
   Building2,
-  ChevronDown,
-  Layers,
-  Sparkles,
-  Radio,
-  Globe,
   Compass,
   Search,
   VenetianMask,
 } from "lucide-react";
 import { CommandPalette } from "./CommandPalette";
 import { FlickPostModal } from "./post/FlickPostModal";
+import type { QuotedPostData } from "./post/QuotedPostPreview";
+import { videoPlaybackManager } from "@/lib/videoPlaybackManager";
 import { CreateActionSheet } from "./CreateActionSheet";
 import { useAuth } from "@/lib/auth";
-import { useTenant } from "@/lib/tenantContext";
-import { WorkspaceSwitcherModal } from "./workspace/WorkspaceSwitcherModal";
 import { Avatar } from "./Avatar";
 import { AnimatePresence, motion } from "framer-motion";
 import { CoachMark } from "./CoachMark";
@@ -53,7 +40,11 @@ import { payloadToPath, navigateOnce, type NotifPayload } from "@/lib/native/dee
 import { setGlobalBadge } from "@/lib/notifications/badge";
 import { useLenis } from "@/lib/useLenis";
 import { initRealtimePushEngine, requestDesktopNotificationPermission } from "@/lib/realtimeNotifications";
-import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
+import {
+  clearAppPrefsCloudUser,
+  isNotificationCategoryEnabled,
+  syncAppPrefsFromCloud,
+} from "@/lib/appPrefs";
 import { RightRail } from "./layout/RightRail";
 import { PeepingFlickerMascot } from "./mascot/PeepingFlickerMascot";
 
@@ -76,20 +67,22 @@ export function AppShell() {
   useLenis(viewportRef);
   const navigate = useNavigate();
   const { profile, signOut, user } = useAuth();
-  const { currentTenant } = useTenant();
-  const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [newsDrawerOpen, setNewsDrawerOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [unreadNews, setUnreadNews] = useState(0);
   const [unreadDMs, setUnreadDMs] = useState(0);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [postModalOpen, setPostModalOpen] = useState(false);
   const [postModalMode, setPostModalMode] = useState<"flick" | "institution">("flick");
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
+  const [quotedPost, setQuotedPost] = useState<QuotedPostData | null>(null);
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
 
   useHomeCameraSwipe();
+
+  useEffect(() => {
+    videoPlaybackManager.pauseAll();
+  }, [pathname]);
 
   useEffect(() => {
     return initOfflineEngine(setIsOnline);
@@ -97,8 +90,9 @@ export function AppShell() {
 
   useEffect(() => {
     const handleOpenPost = (e: Event) => {
-      const custom = e as CustomEvent<{ mode?: "flick" | "institution" }>;
+      const custom = e as CustomEvent<{ mode?: "flick" | "institution"; quotedPost?: QuotedPostData | null }>;
       setPostModalMode(custom?.detail?.mode === "institution" ? "institution" : "flick");
+      setQuotedPost(custom?.detail?.quotedPost ?? null);
       setPostModalOpen(true);
     };
     const handleOpenNewsDrawer = () => setNewsDrawerOpen(true);
@@ -119,8 +113,9 @@ export function AppShell() {
   // Pages that manage their own viewport height (no extra main padding/max-width)
   const fullBleed = inThread || isChatRoute;
   const isAnonymousRoute = pathname.startsWith("/anonymous");
+  const isCreatorRoute = pathname.startsWith("/creator");
   // Wide desktops get a secondary contextual column on feed-style routes.
-  const showRail = !fullBleed && !isAnonymousRoute && ["/", "/explore", "/news", "/challenges", "/wallpapers", "/fashion", "/games", "/bookmarks"].includes(pathname);
+  const showRail = !fullBleed && !isAnonymousRoute && !isCreatorRoute && ["/", "/explore", "/news", "/challenges", "/wallpapers", "/fashion", "/games", "/bookmarks"].includes(pathname);
 
   // Top-level tab order for swipe navigation
   const tabOrder = ["/", "/explore", "/messages", "/profile"];
@@ -130,6 +125,7 @@ export function AppShell() {
 
   useEffect(() => {
     if (!user) return;
+    void syncAppPrefsFromCloud(user.id);
     // Proactive standard browser push notification permission prompt
     if (typeof Notification !== "undefined" && Notification.permission === "default") {
       const askKey = `flick:push-prompted:${user.id}`;
@@ -276,6 +272,7 @@ export function AppShell() {
   // Detach OneSignal (web + native) external id when the user signs out.
   useEffect(() => {
     if (user) return;
+    clearAppPrefsCloudUser();
     setGlobalBadge(0);
     void unlinkWebPushUser();
     void logoutPushUser();
@@ -339,37 +336,7 @@ export function AppShell() {
             )}
           </button>
         </div>
-
-        {/* Multitenant Workspace Selector Pill */}
-        <button
-          type="button"
-          onClick={() => setWorkspaceModalOpen(true)}
-          className="mb-6 w-full flex items-center justify-between gap-2 p-2 rounded-2xl bg-secondary/80 hover:bg-secondary border border-border transition text-left group"
-          title="Switch Workspace / Tenant"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className="w-7 h-7 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 border shadow-inner"
-              style={{
-                borderColor: `${currentTenant.accent_color}50`,
-                backgroundColor: `${currentTenant.accent_color}25`,
-                color: currentTenant.accent_color,
-              }}
-            >
-              {currentTenant.name.charAt(0)}
-            </div>
-            <div className="hidden xl:block min-w-0 flex-1">
-              <div className="text-xs font-bold text-foreground truncate leading-tight">
-                {currentTenant.name}
-              </div>
-              <div className="text-[10px] text-muted-foreground truncate font-mono">
-                #{currentTenant.slug}
-              </div>
-            </div>
-          </div>
-          <ChevronDown className="hidden xl:block w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition shrink-0" />
-        </button>
-        <nav className="flex flex-col gap-1.5" aria-label="Main sidebar">
+        <nav className="flex flex-col gap-1.5 mt-2" aria-label="Main sidebar">
           {/* 1. Home */}
           <Link
             to="/"
@@ -504,6 +471,19 @@ export function AppShell() {
             </kbd>
           </button>
 
+          <Link
+            to="/creator"
+            title="About the Creator"
+            className={`w-full flex items-center justify-center xl:justify-start gap-2 px-3 py-1.5 rounded-xl text-xs transition ${
+              isCreatorRoute
+                ? "text-snap font-semibold bg-snap/10"
+                : "text-muted-foreground hover:text-foreground hover:bg-secondary/50"
+            }`}
+          >
+            <User className="w-3.5 h-3.5 shrink-0 text-snap" />
+            <span className="hidden xl:inline truncate">About the Creator</span>
+          </Link>
+
           <div className="flex items-center justify-center xl:justify-start gap-3 p-2 xl:p-3 rounded-2xl xl:border border-border">
           <Avatar url={profile?.avatar_url} name={profile?.display_name} size={40} />
           <div className="hidden xl:block flex-1 min-w-0">
@@ -526,7 +506,7 @@ export function AppShell() {
         ref={viewportRef}
         data-app-viewport
         className={`flex-1 min-w-0 min-h-0 relative z-10 overflow-x-hidden no-scrollbar ${
-          isAnonymousRoute ? "bg-[#090a08]" : "bg-background"
+          isAnonymousRoute ? "bg-[#090a08]" : isCreatorRoute ? "bg-[#050505]" : "bg-background"
         } ${
           fullBleed ? "overflow-y-hidden h-full flex flex-col" : "overflow-y-auto"
         }`}
@@ -546,19 +526,6 @@ export function AppShell() {
               <Link to="/" className="font-display text-xl tracking-tight">
                 flick<span className="text-snap">.</span>
               </Link>
-              <button
-                type="button"
-                onClick={() => setWorkspaceModalOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary/80 border border-border/80 text-xs font-semibold text-foreground/90 max-w-[140px]"
-                title="Switch Workspace"
-              >
-                <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ backgroundColor: currentTenant.accent_color }}
-                />
-                <span className="truncate text-[11px] font-bold">{currentTenant.name}</span>
-                <ChevronDown className="w-3 h-3 text-muted-foreground shrink-0" />
-              </button>
             </div>
             <div className="flex items-center gap-2">
               <Link
@@ -723,104 +690,6 @@ export function AppShell() {
         </nav>
       )}
 
-      {/* More sheet — gives mobile access to Wallpapers, Flick Games, Camera & More */}
-      <AnimatePresence>
-        {moreOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setMoreOpen(false)}
-            className="lg:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur flex items-end"
-          >
-            <motion.div
-              initial={{ y: 60 }}
-              animate={{ y: 0 }}
-              exit={{ y: 60 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full bg-card border-t border-border rounded-t-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-2"
-            >
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="font-display text-xl">More</h3>
-                <button onClick={() => setMoreOpen(false)}>
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreOpen(false);
-                  setPostModalMode("flick");
-                  setPostModalOpen(true);
-                }}
-                className="w-full flex items-center gap-3 p-3 rounded-2xl bg-snap/10 border border-snap/30 text-left hover:bg-snap/20 transition group"
-              >
-                <span className="w-10 h-10 rounded-full bg-snap text-snap-foreground grid place-items-center group-hover:rotate-90 transition-transform">
-                  <Plus className="w-5 h-5" />
-                </span>
-                <div>
-                  <div className="font-bold text-foreground">What's flickering?</div>
-                  <div className="text-xs text-muted-foreground">Post to the algorithm feed</div>
-                </div>
-              </button>
-              {[
-                { to: "/anonymous", icon: VenetianMask, label: "Anonymous Vault" },
-                { to: "/world", icon: Globe, label: "Flick World" },
-                { to: "/space", icon: Radio, label: "Go Live & Flick Space" },
-                { to: "/games", icon: Gamepad2, label: "Flick Games (Level Devil)" },
-                { to: "/creator-insights", icon: BarChart3, label: "Creator Insights" },
-                { to: "/camera", icon: Camera, label: "Camera & Stories" },
-                { to: "/challenges", icon: Trophy, label: "Challenges" },
-              ].map((m) => (
-                <Link
-                  key={m.to}
-                  to={m.to}
-                  onClick={() => setMoreOpen(false)}
-                  className="flex items-center gap-3 p-3 rounded-2xl hover:bg-secondary/60"
-                >
-                  <span className="w-10 h-10 rounded-full bg-secondary grid place-items-center">
-                    <m.icon className="w-5 h-5" />
-                  </span>
-                  <span className="font-semibold">{m.label}</span>
-                </Link>
-              ))}
-              <button
-                onClick={() => {
-                  setMoreOpen(false);
-                  setWorkspaceModalOpen(true);
-                }}
-                className="w-full text-left flex items-center gap-3 p-3 rounded-2xl hover:bg-secondary/60"
-              >
-                <span className="w-10 h-10 rounded-full bg-secondary grid place-items-center relative">
-                  <Building2 className="w-5 h-5 text-snap" />
-                </span>
-                <div>
-                  <div className="font-semibold">Workspaces & Tenants</div>
-                  <div className="text-xs text-muted-foreground">{currentTenant.name}</div>
-                </div>
-              </button>
-              <button
-                onClick={() => {
-                  setMoreOpen(false);
-                  setInboxOpen(true);
-                }}
-                className="w-full text-left flex items-center gap-3 p-3 rounded-2xl hover:bg-secondary/60"
-              >
-                <span className="w-10 h-10 rounded-full bg-secondary grid place-items-center relative">
-                  <Bell className="w-5 h-5" />
-                  {unread > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-snap text-snap-foreground text-[10px] font-bold grid place-items-center">
-                      {unread > 99 ? "99+" : unread}
-                    </span>
-                  )}
-                </span>
-                <span className="font-semibold">Notifications</span>
-              </button>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       <CoachMark />
       {!fullBleed && <ScrollHint />}
       <NotificationsInbox open={inboxOpen} onClose={() => setInboxOpen(false)} />
@@ -830,20 +699,21 @@ export function AppShell() {
         onClose={() => setNewsDrawerOpen(false)}
         onUnreadCountChange={setUnreadNews}
       />
-      <WorkspaceSwitcherModal
-        isOpen={workspaceModalOpen}
-        onClose={() => setWorkspaceModalOpen(false)}
-      />
       <FlickPostModal
         open={postModalOpen}
         defaultMode={postModalMode}
-        onClose={() => setPostModalOpen(false)}
+        quotedPost={quotedPost}
+        onClose={() => {
+          setPostModalOpen(false);
+          setQuotedPost(null);
+        }}
       />
       <CreateActionSheet
         open={createSheetOpen}
         onClose={() => setCreateSheetOpen(false)}
         onOpenPost={() => {
           setPostModalMode("flick");
+          setQuotedPost(null);
           setPostModalOpen(true);
         }}
       />

@@ -99,7 +99,7 @@ export function CreateActionSheet({ open, onClose, onOpenPost }: CreateActionShe
                 <div className="flex-1 min-w-0">
                   <div className="font-bold text-sm text-foreground">Camera & Filters</div>
                   <div className="text-xs text-muted-foreground truncate">
-                    Snap moments, apply real-time styles & post to stories
+                    Snap moments, apply filters & post to stories
                   </div>
                 </div>
               </button>

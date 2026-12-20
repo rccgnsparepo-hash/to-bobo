@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { copyAppLink, getAnonBoxShareUrl, getAnonDropShareUrl } from "@/lib/appLinks";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Flame,
@@ -20,6 +21,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { triggerLightHaptic, triggerMediumHaptic } from "@/lib/haptics";
+import { AnonCardSkeleton } from "@/components/ui/flick-skeletons";
 import {
   ANONYMOUS_CATEGORIES,
   ANONYMOUS_RATINGS,
@@ -116,6 +118,24 @@ export default function AnonymousPage() {
   const [submittingReport, setSubmittingReport] = useState(false);
 
   const myBoxCode = useMemo(() => getOrCreateAnonymousBoxCode(user?.id), [user?.id]);
+  const loadedIdsRef = useRef<Set<string>>(new Set());
+  const reloadTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    loadedIdsRef.current = new Set(drops.map((d) => d.id));
+  }, [drops]);
+
+  useEffect(() => {
+    if (!composerOpen && !reportingDrop) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setComposerOpen(false);
+        setReportingDrop(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [composerOpen, reportingDrop]);
 
   const loadDrops = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -156,19 +176,30 @@ export default function AnonymousPage() {
 
   useEffect(() => {
     void loadDrops();
+    const scheduleReload = () => {
+      if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
+      reloadTimerRef.current = window.setTimeout(() => {
+        void loadDrops({ silent: true });
+      }, 400);
+    };
+
     const ch = supabase
       .channel("flick-anonymous-ngl")
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "posts" }, (payload) => {
         const row = payload.new as { content?: string };
         if (row?.content?.startsWith("[FLICK_ANON|")) {
-          void loadDrops({ silent: true });
+          scheduleReload();
         }
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, () => {
-        void loadDrops({ silent: true });
+      .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, (payload) => {
+        const row = (payload.new || payload.old) as { post_id?: string } | undefined;
+        if (!row?.post_id || loadedIdsRef.current.has(row.post_id)) {
+          scheduleReload();
+        }
       })
       .subscribe();
     return () => {
+      if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
       void supabase.removeChannel(ch);
     };
   }, [loadDrops]);
@@ -319,25 +350,15 @@ export default function AnonymousPage() {
   };
 
   const handleCopyMyLink = async () => {
-    const shareUrl = `${window.location.origin}/anonymous?box=${myBoxCode}`;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
+    const ok = await copyAppLink(getAnonBoxShareUrl(myBoxCode), "Link copied!");
+    if (ok) {
       setCopiedLink(true);
-      toast.success("Link copied!");
       window.setTimeout(() => setCopiedLink(false), 2000);
-    } catch {
-      toast.info(shareUrl);
     }
   };
 
   const handleShareDrop = async (drop: AnonymousDrop) => {
-    const shareUrl = `${window.location.origin}/anonymous?drop=${drop.id}`;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      toast.success("Copied!");
-    } catch {
-      toast.info(shareUrl);
-    }
+    await copyAppLink(getAnonDropShareUrl(drop.id), "Link copied!");
   };
 
   const handleSubmitReport = async () => {
@@ -526,14 +547,7 @@ export default function AnonymousPage() {
             </button>
           </div>
         ) : loading ? (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {[0, 1, 2].map((i) => (
-              <div
-                key={i}
-                className="h-72 rounded-[28px] bg-white/[0.06] animate-pulse"
-              />
-            ))}
-          </div>
+          <AnonCardSkeleton count={3} />
         ) : visibleDrops.length === 0 ? (
           <div className="py-16 text-center space-y-3">
             <p className="font-display text-lg font-bold text-white">Nothing dropped yet</p>

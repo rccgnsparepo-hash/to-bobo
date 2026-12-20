@@ -40,6 +40,22 @@ class SoundManager {
         if (volStored !== null) {
           this.volume = Math.max(0, Math.min(1, parseFloat(volStored)));
         }
+        window.addEventListener("storage", (e) => {
+          if (e.key === SOUND_PREF_KEY && e.newValue !== null) {
+            this.isEnabled = e.newValue === "true";
+            window.dispatchEvent(
+              new CustomEvent("flick:sound-pref-updated", { detail: { enabled: this.isEnabled } })
+            );
+          }
+          if (e.key === VOLUME_PREF_KEY && e.newValue !== null) {
+            this.volume = Math.max(0, Math.min(1, parseFloat(e.newValue)));
+          }
+          if (e.key === "flick:notif-prefs") {
+            window.dispatchEvent(
+              new CustomEvent("flick:sound-pref-updated", { detail: { enabled: this.isSoundEnabled() } })
+            );
+          }
+        });
       } catch {}
     }
   }
@@ -93,7 +109,7 @@ class SoundManager {
    * Play a specified interaction sound effect with debouncing to prevent audio spam.
    */
   public play(type: SoundEffectType): void {
-    if (!this.isEnabled || typeof window === "undefined") return;
+    if (!this.isSoundEnabled() || typeof window === "undefined") return;
 
     // Throttle same sound within 120ms
     const now = Date.now();

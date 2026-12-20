@@ -140,7 +140,7 @@ export default function StoryComposerPage() {
 
       setDraftSavedToast(true);
       setTimeout(() => setDraftSavedToast(false), 3000);
-      toast.success("Story draft saved to localStorage! You can resume recording later.");
+      toast.success("Draft saved! You can pick it back up later.");
     } catch (err) {
       toast.error("Failed to save draft.");
     }
@@ -510,7 +510,7 @@ export default function StoryComposerPage() {
                 ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/50"
                 : "hover:border-snap/80 text-muted-foreground hover:text-foreground hover:bg-secondary/60 disabled:opacity-30"
             }`}
-            title="Save composition as draft in localStorage"
+            title="Save draft"
           >
             {draftSavedToast ? (
               <>
@@ -558,7 +558,7 @@ export default function StoryComposerPage() {
                 <p className="text-xs font-bold text-white flex items-center gap-1.5">
                   <span>Resume Saved Draft</span>
                   <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-snap/20 text-snap font-mono uppercase">
-                    localStorage
+                    Draft
                   </span>
                 </p>
                 <p className="text-[11px] text-zinc-400 truncate mt-0.5">
@@ -726,7 +726,7 @@ export default function StoryComposerPage() {
                   type="button"
                   onClick={saveCurrentDraft}
                   className="px-3.5 py-2 rounded-full bg-black/70 backdrop-blur border border-snap/40 text-snap text-xs font-bold flex items-center gap-1.5 hover:bg-black/90 transition"
-                  title="Save clip as draft in localStorage"
+                  title="Save clip as draft"
                 >
                   <Bookmark className="w-3.5 h-3.5" />
                   <span>Save Draft</span>

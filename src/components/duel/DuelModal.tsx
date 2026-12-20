@@ -31,6 +31,7 @@ import { type RealtimeChannel } from "@supabase/supabase-js";
 import { useOnlinePresence } from "@/lib/presence";
 import { sendDmBroadcast, type DuelResponsePayload } from "@/lib/dmBroadcast";
 import { notify } from "@/lib/notify";
+import { recordDuelResult } from "@/lib/arenaStats";
 import { useNavigate } from "react-router-dom";
 
 interface DuelModalProps {
@@ -339,6 +340,8 @@ export function DuelModal({
     }
   };
 
+  const [lastEarnedPts, setLastEarnedPts] = useState(0);
+
   // Finish Duel
   const finishLiveDuel = () => {
     setGameState("result");
@@ -349,6 +352,11 @@ export function DuelModal({
         localStorage.setItem("flick:duel_pb", finalScore.toString());
       } catch {}
     }
+
+    const outcomeBonus = finalScore > opponentScore ? 250 : finalScore === opponentScore ? 100 : 40;
+    const earned = outcomeBonus + Math.max(0, finalScore) * 5;
+    setLastEarnedPts(earned);
+    void recordDuelResult(user?.id, finalScore, opponentScore);
 
     triggerSuccessHaptic();
     try {
@@ -389,7 +397,7 @@ export function DuelModal({
                   </h2>
                   <p className="text-[10px] text-muted-foreground flex items-center gap-1">
                     <Radio className="w-3 h-3 text-emerald-400" />
-                    <span>Realtime Peer-to-Peer • No Bots</span>
+                    <span>Head-to-head match</span>
                   </p>
                 </div>
               </div>
@@ -501,7 +509,7 @@ export function DuelModal({
                         Waiting for @{opponent?.handle}…
                       </h3>
                       <p className="text-xs text-muted-foreground mt-1">
-                        Checking if user answers YES or NO in realtime. ({inviteSecondsLeft}s remaining)
+                        Waiting for @{opponent?.handle}&apos;s reply. ({inviteSecondsLeft}s remaining)
                       </p>
                     </div>
 
@@ -645,6 +653,13 @@ export function DuelModal({
                         <div className="text-2xl font-black text-red-400">{opponentScore}</div>
                       </div>
                     </div>
+
+                    {lastEarnedPts > 0 && (
+                      <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-snap/15 border border-snap/30 text-snap text-xs font-mono font-bold">
+                        <Trophy className="w-3.5 h-3.5" />
+                        <span>+{lastEarnedPts} Arena points added</span>
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-center gap-2 pt-2">
                       <button

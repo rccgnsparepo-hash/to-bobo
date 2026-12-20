@@ -16,6 +16,11 @@ import {
   VolumeX,
   Play,
   Loader2,
+  Quote,
+  BookOpen,
+  Globe,
+  Users,
+  Lock,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -38,6 +43,17 @@ import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { playSound } from "@/lib/soundEngine";
 import { notify } from "@/lib/notify";
+import {
+  encodePostMeta,
+  getReplyPolicyLabel,
+  isRegularComment,
+  parsePostMeta,
+  type ReplyPolicy,
+} from "@/lib/postMeta";
+import { getFollowedUserIds } from "@/lib/follow";
+import { PostText } from "@/components/post/PostText";
+import { QuotedPostPreview } from "@/components/post/QuotedPostPreview";
+import { CommunityNoteBox } from "@/components/post/CommunityNoteBox";
 
 export type PostDetailData = {
   id: string;
@@ -81,6 +97,10 @@ export default function PostDetailPage() {
   const [playing, setPlaying] = useState(true);
   const [socialEmbed, setSocialEmbed] = useState<SocialEmbed | null>(null);
   const [views, setViews] = useState(0);
+  const [readerMode, setReaderMode] = useState(false);
+  const [authorFollowingIds, setAuthorFollowingIds] = useState<string[]>([]);
+  const [showPolicyMenu, setShowPolicyMenu] = useState(false);
+  const [showAltPopover, setShowAltPopover] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
@@ -192,17 +212,19 @@ export default function PostDetailPage() {
         }
 
         if (isMounted) {
-          const formattedComments: CommentRow[] = rawComments.map((c) => ({
-            id: c.id,
-            content: c.content,
-            created_at: c.created_at,
-            author_id: c.author_id,
-            author: profileMap[c.author_id] || {
-              handle: "user",
-              display_name: "User",
-              avatar_url: null,
-            },
-          }));
+          const formattedComments: CommentRow[] = rawComments
+            .filter((c) => isRegularComment(c.content))
+            .map((c) => ({
+              id: c.id,
+              content: c.content,
+              created_at: c.created_at,
+              author_id: c.author_id,
+              author: profileMap[c.author_id] || {
+                handle: "user",
+                display_name: "User",
+                avatar_url: null,
+              },
+            }));
           setComments(formattedComments);
         }
       } catch (e) {
@@ -259,6 +281,36 @@ export default function PostDetailPage() {
       window.removeEventListener("flick:view-count-updated", onViewsUpdate);
     };
   }, [id, user]);
+
+  // Load author's following list when replyPolicy === "following"
+  useEffect(() => {
+    if (!post?.author?.id) return;
+    const { meta } = parsePostMeta(post.content);
+    if (meta.replyPolicy !== "following") return;
+    void getFollowedUserIds(post.author.id).then((ids) => setAuthorFollowingIds(ids));
+  }, [post?.author?.id, post?.content]);
+
+  const updateReplyPolicy = async (nextPolicy: ReplyPolicy) => {
+    if (!user || !post || user.id !== post.author?.id) return;
+    const parsed = parsePostMeta(post.content);
+    const updatedContent = encodePostMeta(parsed.text, {
+      ...parsed.meta,
+      replyPolicy: nextPolicy,
+    });
+    const { error } = await supabase
+      .from("posts")
+      .update({ content: updatedContent })
+      .eq("id", post.id)
+      .eq("author_id", user.id);
+
+    if (error) {
+      toast.error("Could not update reply settings");
+      return;
+    }
+    setPost((prev) => (prev ? { ...prev, content: updatedContent } : prev));
+    setShowPolicyMenu(false);
+    toast.success(`Replies updated: ${getReplyPolicyLabel(nextPolicy)}`);
+  };
 
   const toggleLike = async () => {
     if (!user || !post) {
@@ -406,6 +458,14 @@ export default function PostDetailPage() {
   const mediaSrc = post.media_url ?? post.image_url;
   const authorTopRank = getUserTopRank(post.author?.id);
   const isAuthor = !!user && user.id === post.author?.id;
+  const parsedPost = parsePostMeta(post.content);
+  const cleanContent = parsedPost.text;
+  const postMeta = parsedPost.meta;
+  const canReply =
+    !user ||
+    isAuthor ||
+    postMeta.replyPolicy === "everyone" ||
+    (postMeta.replyPolicy === "following" && authorFollowingIds.includes(user.id));
 
   const formattedDate = (() => {
     try {
@@ -417,19 +477,34 @@ export default function PostDetailPage() {
   })();
 
   return (
-    <div className="min-h-screen max-w-2xl mx-auto border-x border-border bg-background pb-20">
-      {/* Top Navigation Bar like X/Twitter */}
-      <header className="sticky top-0 z-30 bg-background/90 backdrop-blur-md border-b border-border px-4 py-3 flex items-center gap-6">
-        <button
-          onClick={() => navigate(-1)}
-          className="p-2 -ml-2 rounded-full hover:bg-secondary transition text-foreground"
-          aria-label="Back"
-        >
-          <ArrowLeft className="w-5 h-5" />
-        </button>
-        <div>
-          <h1 className="text-xl font-bold font-display tracking-tight leading-tight">Post</h1>
+    <div className={`min-h-screen max-w-2xl mx-auto border-x border-border bg-background pb-20 ${readerMode ? "px-2 sm:px-6" : ""}`}>
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-30 bg-background/90 backdrop-blur-md border-b border-border px-4 py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-4">
+          <button
+            onClick={() => navigate(-1)}
+            className="p-2 -ml-2 rounded-full hover:bg-secondary transition text-foreground"
+            aria-label="Back"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <h1 className="text-xl font-bold font-display tracking-tight leading-tight">
+            {readerMode ? "Reader View" : "Post"}
+          </h1>
         </div>
+        <button
+          type="button"
+          onClick={() => setReaderMode((v) => !v)}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
+            readerMode
+              ? "bg-snap text-snap-foreground border-transparent"
+              : "bg-secondary text-muted-foreground hover:text-foreground border-border"
+          }`}
+          title="Toggle distraction-free reading view"
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          <span>{readerMode ? "Reading" : "Reader"}</span>
+        </button>
       </header>
 
       {/* Main Full Post Card */}
@@ -460,11 +535,21 @@ export default function PostDetailPage() {
           </button>
         </div>
 
-        {/* Large Main Post Typography */}
-        {post.content && (
-          <div className="text-[19px] sm:text-[21px] leading-relaxed text-foreground whitespace-pre-wrap break-words font-normal my-3">
-            {post.content}
-          </div>
+        {/* Main Post Typography (expanded in Reader Mode) */}
+        {cleanContent && (
+          <PostText
+            text={cleanContent}
+            className={`whitespace-pre-wrap break-words font-normal my-3 text-foreground ${
+              readerMode
+                ? "text-[20px] sm:text-[22px] leading-[1.75] tracking-normal max-w-[60ch]"
+                : "text-[19px] sm:text-[21px] leading-relaxed"
+            }`}
+          />
+        )}
+
+        {/* Quoted Post */}
+        {postMeta.quotedPostId && (
+          <QuotedPostPreview postId={postMeta.quotedPostId} />
         )}
 
         {/* Social Embed */}
@@ -482,7 +567,6 @@ export default function PostDetailPage() {
                 <video
                   ref={videoRef}
                   src={mediaSrc}
-                  autoPlay
                   muted={muted}
                   loop
                   playsInline
@@ -495,10 +579,38 @@ export default function PostDetailPage() {
                 <audio src={mediaSrc} controls className="w-full" />
               </div>
             ) : (
-              <img src={mediaSrc} alt="Post media" className="w-full max-h-[580px] object-contain" />
+              <div className="relative w-full flex items-center justify-center">
+                <img
+                  src={mediaSrc}
+                  alt={postMeta.altText || "Post media"}
+                  className="w-full max-h-[580px] object-contain"
+                />
+                {postMeta.altText && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowAltPopover((v) => !v)}
+                      className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-black/80 text-white text-[11px] font-bold tracking-wider hover:bg-black transition"
+                    >
+                      ALT
+                    </button>
+                    {showAltPopover && (
+                      <div className="absolute bottom-12 left-3 right-3 sm:right-auto sm:max-w-sm p-3 rounded-xl bg-black/95 border border-white/15 text-white text-xs leading-relaxed shadow-xl z-20">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-snap mb-1">
+                          Image description
+                        </div>
+                        <p>{postMeta.altText}</p>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             )}
           </div>
         )}
+
+        {/* Community Context Notes */}
+        <CommunityNoteBox postId={post.id} expanded />
 
         {/* Exact Timestamp & Platform Info */}
         <div className="py-3 text-sm text-muted-foreground border-b border-border/60 flex items-center gap-2 flex-wrap">
@@ -519,7 +631,7 @@ export default function PostDetailPage() {
             <span className="font-bold text-foreground">{likeCount}</span>
             <span className="text-muted-foreground">Likes</span>
           </div>
-          <div className="flex items-center gap-1.5" title="Realtime verified organic views">
+          <div className="flex items-center gap-1.5" title="Post views">
             <span className="font-bold text-foreground">{formatFlickViews(views)}</span>
             <span className="text-muted-foreground flex items-center gap-1">
               <Eye className="w-3.5 h-3.5 text-snap" />
@@ -530,9 +642,45 @@ export default function PostDetailPage() {
             <span className="font-bold text-foreground">{comments.length}</span>
             <span className="text-muted-foreground">Replies</span>
           </div>
+
+          {isAuthor && (
+            <div className="relative ml-auto">
+              <button
+                type="button"
+                onClick={() => setShowPolicyMenu((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary text-xs font-semibold text-muted-foreground hover:text-foreground transition"
+              >
+                {postMeta.replyPolicy === "everyone" && <Globe className="w-3 h-3" />}
+                {postMeta.replyPolicy === "following" && <Users className="w-3 h-3" />}
+                {postMeta.replyPolicy === "none" && <Lock className="w-3 h-3" />}
+                <span>{getReplyPolicyLabel(postMeta.replyPolicy)}</span>
+              </button>
+              {showPolicyMenu && (
+                <div className="absolute right-0 top-9 z-30 w-52 rounded-xl bg-card border border-border shadow-xl p-1 space-y-0.5">
+                  {(["everyone", "following", "none"] as ReplyPolicy[]).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => void updateReplyPolicy(opt)}
+                      className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition ${
+                        postMeta.replyPolicy === opt
+                          ? "bg-snap/15 text-snap font-bold"
+                          : "text-foreground hover:bg-secondary"
+                      }`}
+                    >
+                      {opt === "everyone" && <Globe className="w-3.5 h-3.5" />}
+                      {opt === "following" && <Users className="w-3.5 h-3.5" />}
+                      {opt === "none" && <Lock className="w-3.5 h-3.5" />}
+                      <span>{getReplyPolicyLabel(opt)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Twitter/X Action Icons Row */}
+        {/* Action Icons Row */}
         <div className="py-2.5 px-2 flex items-center justify-around border-b border-border/60 text-muted-foreground">
           {/* Reply */}
           <button
@@ -554,6 +702,33 @@ export default function PostDetailPage() {
             <Repeat2 className="w-5 h-5" />
           </button>
 
+          {/* Quote Post */}
+          <button
+            type="button"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent("flick:open-post-modal", {
+                  detail: {
+                    mode: "flick",
+                    quotedPost: {
+                      id: post.id,
+                      content: post.content,
+                      image_url: post.image_url,
+                      media_url: post.media_url,
+                      media_type: post.media_type,
+                      created_at: post.created_at,
+                      author: post.author,
+                    },
+                  },
+                })
+              )
+            }
+            className="p-2 rounded-full hover:bg-snap/10 hover:text-snap transition flex items-center gap-1.5"
+            title="Quote post"
+          >
+            <Quote className="w-5 h-5" />
+          </button>
+
           {/* Like */}
           <button
             onClick={toggleLike}
@@ -566,7 +741,7 @@ export default function PostDetailPage() {
           </button>
 
           {/* Reactions */}
-          <Reactions postId={post.id} authorId={post.author?.id} postContent={post.content} />
+          <Reactions postId={post.id} authorId={post.author?.id} postContent={cleanContent} />
 
           {/* Bookmark */}
           <button
@@ -592,69 +767,85 @@ export default function PostDetailPage() {
           </button>
         </div>
 
-        {/* Reply Composer with Live Auto-Correct & Suggestions */}
-        <div className="pt-4 flex gap-3 items-start">
-          <Avatar url={profile?.avatar_url} name={profile?.display_name || user?.email} size={40} />
-          <div className="flex-1 min-w-0">
-            <textarea
-              ref={commentInputRef}
-              value={commentText}
-              onChange={(e) => onTypeComment(e.target.value)}
-              placeholder={`Post your reply to @${post.author?.handle ?? "user"}…`}
-              rows={2}
-              className="w-full bg-transparent text-base placeholder:text-muted-foreground resize-none focus:outline-none min-h-[50px]"
-            />
-
-            {/* Live Inline Auto-Correct Suggestion Bar */}
-            <AutocorrectBar
-              currentText={commentText}
-              onApplyCorrection={(updated) => onTypeComment(updated, true)}
-              className="rounded-xl mb-2"
-            />
-
-            <div className="flex items-center justify-between border-t border-border/50 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowEmojiPicker((v) => !v)}
-                className="p-1.5 text-zinc-400 hover:text-snap rounded-full transition"
-                title="Add emoji"
-              >
-                <Smile className="w-5 h-5" />
-              </button>
-
-              <button
-                onClick={submitComment}
-                disabled={!commentText.trim() || submittingComment}
-                className="px-4 py-1.5 rounded-full bg-snap text-black text-sm font-bold disabled:opacity-40 hover:brightness-110 active:scale-95 transition flex items-center gap-1.5 shadow"
-              >
-                {submittingComment ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Posting…</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Reply</span>
-                    <Send className="w-3.5 h-3.5 stroke-[2.5]" />
-                  </>
-                )}
-              </button>
-            </div>
-
-            {showEmojiPicker && (
-              <div className="mt-2 flex justify-center border-t border-border pt-2">
-                <FullEmojiPicker
-                  onSelectEmoji={(e) => {
-                    setCommentText((prev) => prev + e);
-                  }}
-                  onClose={() => setShowEmojiPicker(false)}
-                  height={240}
-                  width="100%"
-                />
-              </div>
+        {/* Reply Composer (respects Reply Controls) */}
+        {!canReply ? (
+          <div className="mt-4 p-3.5 rounded-2xl bg-secondary/50 border border-border flex items-center gap-2.5 text-xs text-muted-foreground">
+            {postMeta.replyPolicy === "none" ? (
+              <>
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>The author turned off replies for this post.</span>
+              </>
+            ) : (
+              <>
+                <Users className="w-4 h-4 shrink-0" />
+                <span>Only accounts @{post.author?.handle} follows can reply to this post.</span>
+              </>
             )}
           </div>
-        </div>
+        ) : (
+          <div className="pt-4 flex gap-3 items-start">
+            <Avatar url={profile?.avatar_url} name={profile?.display_name || user?.email} size={40} />
+            <div className="flex-1 min-w-0">
+              <textarea
+                ref={commentInputRef}
+                value={commentText}
+                onChange={(e) => onTypeComment(e.target.value)}
+                placeholder={`Post your reply to @${post.author?.handle ?? "user"}…`}
+                rows={2}
+                className="w-full bg-transparent text-base placeholder:text-muted-foreground resize-none focus:outline-none min-h-[50px]"
+              />
+
+              {/* Live Inline Auto-Correct Suggestion Bar */}
+              <AutocorrectBar
+                currentText={commentText}
+                onApplyCorrection={(updated) => onTypeComment(updated, true)}
+                className="rounded-xl mb-2"
+              />
+
+              <div className="flex items-center justify-between border-t border-border/50 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowEmojiPicker((v) => !v)}
+                  className="p-1.5 text-zinc-400 hover:text-snap rounded-full transition"
+                  title="Add emoji"
+                >
+                  <Smile className="w-5 h-5" />
+                </button>
+
+                <button
+                  onClick={submitComment}
+                  disabled={!commentText.trim() || submittingComment}
+                  className="px-4 py-1.5 rounded-full bg-snap text-black text-sm font-bold disabled:opacity-40 hover:brightness-110 active:scale-95 transition flex items-center gap-1.5 shadow"
+                >
+                  {submittingComment ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Posting…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Reply</span>
+                      <Send className="w-3.5 h-3.5 stroke-[2.5]" />
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {showEmojiPicker && (
+                <div className="mt-2 flex justify-center border-t border-border pt-2">
+                  <FullEmojiPicker
+                    onSelectEmoji={(e) => {
+                      setCommentText((prev) => prev + e);
+                    }}
+                    onClose={() => setShowEmojiPicker(false)}
+                    height={240}
+                    width="100%"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </article>
 
       {/* Threaded Comments / Replies Tree */}
@@ -755,7 +946,7 @@ export default function PostDetailPage() {
         open={shareOpen}
         onClose={() => setShareOpen(false)}
         postId={post.id}
-        postPreview={post.content || "Check this flick"}
+        postPreview={cleanContent || "Check this flick"}
       />
 
       {/* Post Actions */}

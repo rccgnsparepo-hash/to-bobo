@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { getProfileShareUrl, shareOrCopyAppLink } from "@/lib/appLinks";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { PostCard, type PostRow } from "@/components/PostCard";
@@ -25,6 +26,11 @@ import {
   Slash,
   Radio,
   ShieldCheck,
+  VenetianMask,
+  Globe,
+  Gamepad2,
+  Trophy,
+  User,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ProfileSettings } from "@/components/ProfileSettings";
@@ -36,6 +42,7 @@ import { ProfileCover } from "@/components/profile/ProfileCover";
 import { AnimatePresence, motion } from "framer-motion";
 import { getFlickSocialStats, FOLLOWING_EVENT, FLICKERS_EVENT } from "@/lib/follow";
 import { UserListModal } from "@/components/profile/UserListModal";
+import { ProfilePostsSkeleton } from "@/components/ui/flick-skeletons";
 
 type Counts = {
   flicks: number;
@@ -64,6 +71,8 @@ export default function ProfilePage() {
   const { isPremium } = usePremium();
   const navigate = useNavigate();
   const [posts, setPosts] = useState<PostRow[]>([]);
+  const [loadingPosts, setLoadingPosts] = useState(true);
+  const [loadingSaved, setLoadingSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"grid" | "reels" | "saved">("grid");
   const [counts, setCounts] = useState<Counts>(zeroCounts);
@@ -83,10 +92,11 @@ export default function ProfilePage() {
   const [draftBio, setDraftBio] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Fetch real statistics from DB
+  // Fetch statistics
   useEffect(() => {
     if (!user) return;
     let alive = true;
+    setLoadingPosts(true);
 
     (async () => {
       // 1. My flicks
@@ -133,6 +143,7 @@ export default function ProfilePage() {
         saved: sc.count ?? 0,
         stories: stc.count ?? 0,
       });
+      setLoadingPosts(false);
     })();
 
     return () => {
@@ -165,6 +176,7 @@ export default function ProfilePage() {
   useEffect(() => {
     if (tab !== "saved" || !user) return;
     let alive = true;
+    setLoadingSaved(true);
 
     (async () => {
       const { data: saved } = await supabase
@@ -175,7 +187,10 @@ export default function ProfilePage() {
 
       const ids = (saved ?? []).map((r: { post_id: string }) => r.post_id);
       if (ids.length === 0) {
-        if (alive) setSavedPosts([]);
+        if (alive) {
+          setSavedPosts([]);
+          setLoadingSaved(false);
+        }
         return;
       }
       const { data } = await supabase
@@ -191,6 +206,7 @@ export default function ProfilePage() {
             (p) => !p.content?.startsWith("[FLICK_ANON|")
           )
         );
+        setLoadingSaved(false);
       }
     })();
 
@@ -260,21 +276,13 @@ export default function ProfilePage() {
   };
 
   const shareProfile = async () => {
-    const url = `${window.location.origin}/u/${profile?.handle || "me"}`;
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `${profile?.display_name} on Flick`,
-          text: `Check out @${profile?.handle} on Flick`,
-          url,
-        });
-        return;
-      } catch {
-        /* fallback to clipboard */
-      }
-    }
-    await navigator.clipboard.writeText(url);
-    toast.success("Profile link copied to clipboard!");
+    const url = getProfileShareUrl(profile?.handle || "me");
+    await shareOrCopyAppLink({
+      title: `${profile?.display_name || "Creator"} on Flick`,
+      text: `Check out @${profile?.handle || "me"} on Flick`,
+      url,
+      copiedMessage: "Profile link copied!",
+    });
   };
 
   const gridPosts = posts.filter((p) => p.media_url ?? p.image_url);
@@ -474,6 +482,34 @@ export default function ProfilePage() {
             </button>
           </div>
         </div>
+
+        {/* Compact horizontal quick-access strip (Instagram-highlight style, zero heavy cards) */}
+        <div className="mt-5 flex items-center gap-4 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
+          {[
+            { to: "/anonymous", icon: VenetianMask, label: "Anon" },
+            { to: "/world", icon: Globe, label: "World" },
+            { to: "/space", icon: Radio, label: "Live" },
+            { to: "/games", icon: Gamepad2, label: "Games" },
+            { to: "/creator-insights", icon: BarChart3, label: "Insights" },
+            { to: "/camera", icon: Camera, label: "Camera" },
+            { to: "/challenges", icon: Trophy, label: "Arena" },
+            { to: "/creator", icon: User, label: "Creator" },
+          ].map((item) => (
+            <button
+              key={item.to}
+              type="button"
+              onClick={() => navigate(item.to)}
+              className="flex flex-col items-center gap-1.5 shrink-0 group active:scale-95 transition"
+            >
+              <span className="w-12 h-12 rounded-full bg-secondary/70 border border-border/80 group-hover:border-snap/60 group-hover:bg-snap/10 text-foreground group-hover:text-snap grid place-items-center transition">
+                <item.icon className="w-4 h-4" />
+              </span>
+              <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition">
+                {item.label}
+              </span>
+            </button>
+          ))}
+        </div>
       </section>
 
       {/* Tabs: Flicks / Reels / Saved */}
@@ -506,7 +542,9 @@ export default function ProfilePage() {
       <div className="p-4">
         {tab === "grid" && (
           <div className="space-y-4">
-            {posts.length === 0 ? (
+            {loadingPosts ? (
+              <ProfilePostsSkeleton count={2} />
+            ) : posts.length === 0 ? (
               <div className="p-12 text-center text-muted-foreground border border-dashed border-border rounded-3xl space-y-2">
                 <p className="font-semibold text-sm">No flicks shared yet</p>
                 <p className="text-xs">Your moments, photos, and thoughts will show up here.</p>
@@ -566,7 +604,9 @@ export default function ProfilePage() {
 
         {tab === "saved" && (
           <div className="space-y-4">
-            {savedPosts.length === 0 ? (
+            {loadingSaved ? (
+              <ProfilePostsSkeleton count={2} />
+            ) : savedPosts.length === 0 ? (
               <div className="p-12 text-center text-muted-foreground border border-dashed border-border rounded-3xl">
                 No saved flicks in your collection
               </div>

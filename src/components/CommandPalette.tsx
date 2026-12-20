@@ -18,14 +18,12 @@ import {
   Building2,
   Volume2,
   VolumeX,
-  BellRing,
   CornerDownLeft,
   X,
   VenetianMask,
 } from "lucide-react";
 import { INSTITUTION_NEWS_CATEGORIES } from "@/lib/institutionalNews";
 import { soundEngine } from "@/lib/soundEngine";
-import { sendSmartNativeNotification } from "@/lib/notifications/smartPush";
 import { toast } from "sonner";
 
 interface CommandItem {
@@ -156,29 +154,6 @@ export function CommandPalette({ onOpenNotifications }: CommandPaletteProps) {
         run: closeAnd(() => window.dispatchEvent(new CustomEvent("flick:open-news-drawer"))),
       },
       {
-        id: "action-test-push",
-        label: "Send Test Native Push",
-        subtitle: "Verify Web Service Worker or Electron .exe notification delivery",
-        group: "Actions",
-        keywords: "push native desktop notification test exe alert",
-        icon: BellRing,
-        run: closeAnd(async () => {
-          const res = await sendSmartNativeNotification({
-            title: "Flick Native Push Ready",
-            body: "Smart coalescing & native delivery confirmed.",
-            kind: "system",
-            url: "/settings/privacy",
-            urgency: "normal",
-            forceEvenIfFocused: true,
-          });
-          if (res.delivered) {
-            toast.success(`Delivered via ${res.channel}`);
-          } else {
-            toast.info("Enable push permission in Privacy Center to receive OS banners");
-          }
-        }),
-      },
-      {
         id: "action-toggle-sound",
         label: soundEnabled ? "Mute App Sound Effects" : "Enable App Sound Effects",
         subtitle: "Toggle chime & interaction sound feedback",
@@ -229,9 +204,18 @@ export function CommandPalette({ onOpenNotifications }: CommandPaletteProps) {
         run: closeAnd(() => navigate("/anonymous")),
       },
       {
+        id: "nav-creator",
+        label: "About the Creator",
+        subtitle: "Shadare Emmanuel · Founder & CEO, Faratech.inc",
+        group: "Navigate",
+        keywords: "about creator founder shadare emmanuel faratech contact bio",
+        icon: User,
+        run: closeAnd(() => navigate("/creator")),
+      },
+      {
         id: "nav-insights",
-        label: "Creator Insights & Trend Dashboard",
-        subtitle: "Real-time Recharts analytics & topic momentum",
+        label: "Creator Insights",
+        subtitle: "Your reach, views, and trends",
         group: "Navigate",
         keywords: "analytics creator insights charts dashboard trends",
         icon: BarChart3,

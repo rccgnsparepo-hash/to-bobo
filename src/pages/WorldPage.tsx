@@ -29,7 +29,7 @@ export default function WorldPage() {
     <div className="relative min-h-screen bg-[#0a0a0a]">
       <WorldEntrance
         title="Flick World"
-        subtitle="Step into the live universe — audio spaces, real-time broadcasts, and social moments."
+        subtitle="Step into the live universe — audio spaces, live streams, and social moments."
         badge="Flick Social Space"
         buttonText="Enter the world"
         onEnter={handleEnter}

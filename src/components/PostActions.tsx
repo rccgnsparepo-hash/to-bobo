@@ -18,6 +18,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { downloadMedia } from "@/lib/downloadMedia";
+import { copyAppLink, getPostShareUrl } from "@/lib/appLinks";
 import { isPostBookmarked, toggleBookmark } from "@/lib/bookmarks/bookmarkService";
 import { blockUser, muteUser } from "@/lib/safety/safetyService";
 import { ReportModal } from "@/components/safety/ReportModal";
@@ -67,8 +68,7 @@ export function PostActions({
   };
 
   const copyLink = async () => {
-    await navigator.clipboard.writeText(`${location.origin}/?post=${postId}`);
-    toast.success("Link copied");
+    await copyAppLink(getPostShareUrl(postId), "Flick link copied");
   };
 
   const handleBlock = async () => {

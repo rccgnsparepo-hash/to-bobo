@@ -320,7 +320,7 @@ export default function UserProfilePage() {
           <button
             onClick={() => setDuelOpen(true)}
             className="px-4 bg-red-500/15 hover:bg-red-500/25 text-red-400 font-bold py-2.5 rounded-full text-sm flex items-center justify-center gap-1.5 border border-red-500/30 transition active:scale-95"
-            title="Challenge to Realtime Duel"
+            title="Challenge to a duel"
           >
             <Swords className="w-4 h-4" />
             <span>Duel</span>

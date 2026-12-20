@@ -492,7 +492,7 @@ export default function FlickGamesPage() {
                 👑
               </span>
               <div>
-                <h4 className="font-bold text-xs text-foreground">Algorithm Rankings</h4>
+                <h4 className="font-bold text-xs text-foreground">Rankings</h4>
                 <p className="text-[11px] text-muted-foreground">
                   Clearing levels with minimal deaths vaults you to <strong>Top Gamer of the Day</strong> on the feed.
                 </p>
@@ -509,7 +509,7 @@ export default function FlickGamesPage() {
             <div>
               <h2 className="font-display font-extrabold text-xl text-foreground flex items-center gap-2">
                 <Trophy className="w-5 h-5 text-amber-400" />
-                <span>Level Devil Algorithm Leaderboard</span>
+                <span>Level Devil Leaderboard</span>
               </h2>
               <p className="text-xs text-muted-foreground">
                 Ranked by levels cleared, survival time, and lowest troll deaths
@@ -733,7 +733,7 @@ export default function FlickGamesPage() {
               <div className="p-3.5 rounded-2xl bg-snap/10 border border-snap/30 flex items-center justify-between">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
-                    Calculated Algorithmic Score
+                    Score
                   </span>
                   <strong className="text-xl font-black text-snap font-mono">
                     {calculateGameScore(broadcastLevel, broadcastDeaths, broadcastSeconds).toLocaleString()} pts

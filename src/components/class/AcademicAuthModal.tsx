@@ -100,7 +100,7 @@ export function AcademicAuthModal({
 
     if (result.success) {
       setResetSuccessMsg(result.message);
-      toast.success("Password reset email sent via Supabase Auth!");
+      toast.success("Password reset email sent!");
     } else {
       setErrorMsg(result.message);
       toast.error("Failed to send reset email.");
@@ -247,7 +247,7 @@ export function AcademicAuthModal({
               ? "Sign in with your password and credentials from anywhere."
               : authMode === "register"
               ? "Create your verified student or faculty profile across CBAS, CHMS, and CHAS."
-              : "We'll dispatch a secure Supabase password recovery link to your email."}
+              : "We'll send a password recovery link to your email."}
           </p>
         </div>
 
@@ -332,7 +332,7 @@ export function AcademicAuthModal({
                 autoFocus
               />
               <p className="text-[11px] text-zinc-400">
-                You will receive a secure password reset link via Supabase Auth.
+                You will receive a password reset link by email.
               </p>
             </div>
 
@@ -342,7 +342,7 @@ export function AcademicAuthModal({
               className="w-full py-3.5 rounded-xl bg-[#4a5cff] hover:bg-[#3d4ee0] text-white font-bold text-xs tracking-wide shadow-lg shadow-[#4a5cff]/30 active:scale-95 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <Mail className="w-4 h-4" />
-              <span>{isSubmitting ? "Dispatching Email..." : "Send Supabase Reset Link"}</span>
+              <span>{isSubmitting ? "Sending Email..." : "Send Reset Link"}</span>
             </button>
           </form>
         ) : (

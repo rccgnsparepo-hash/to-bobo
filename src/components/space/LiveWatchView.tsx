@@ -2,25 +2,27 @@ import { useState, useRef, useEffect } from "react";
 import {
   Users,
   Heart,
-  Flame,
   Send,
   X,
   Share2,
-  Sparkles,
   Volume2,
   VolumeX,
-  MessageCircle,
-  Radio,
-  Eye,
+  MessageSquare,
+  Maximize2,
+  Minimize2,
+  Scan,
+  LogOut,
+  Loader2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
-import { triggerLightHaptic, triggerMediumHaptic } from "@/lib/haptics";
+import { triggerLightHaptic } from "@/lib/haptics";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Avatar } from "@/components/Avatar";
 import { WebRtcEngine } from "@/lib/space/webRtcEngine";
 import { SpaceService } from "@/lib/space/spaceService";
+import { getLiveShareUrl, shareOrCopyAppLink } from "@/lib/appLinks";
 import type { LiveBroadcastSession, LiveChatMessage, LiveReaction } from "@/lib/space/types";
 
 interface Props {
@@ -33,66 +35,91 @@ export function LiveWatchView({ session, onClose }: Props) {
   const [viewerCount, setViewerCount] = useState(session.viewerCount || 1);
   const [likesCount, setLikesCount] = useState(session.likesCount || 0);
   const [isMuted, setIsMuted] = useState(false);
+  const [fitMode, setFitMode] = useState<"contain" | "cover">("contain");
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [hasVideoFrame, setHasVideoFrame] = useState(false);
+  const [chatOpen, setChatOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : false
+  );
+  const [unreadChat, setUnreadChat] = useState(0);
   const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [floatingReactions, setFloatingReactions] = useState<LiveReaction[]>([]);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const chatOpenRef = useRef(chatOpen);
   const rtcEngineRef = useRef<WebRtcEngine | null>(null);
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
 
   useEffect(() => {
+    chatOpenRef.current = chatOpen;
+    if (chatOpen) setUnreadChat(0);
+  }, [chatOpen]);
+
+  useEffect(() => {
+    if (chatOpen && chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [chatMessages, chatOpen]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  useEffect(() => {
     if (!user) return;
 
-    // 1. Initialize WebRTC receiver
     const engine = new WebRtcEngine(
       user.id,
       (remoteStream) => {
         if (remoteVideoRef.current) {
           remoteVideoRef.current.srcObject = remoteStream;
-          remoteVideoRef.current.play().catch(() => {});
+          void remoteVideoRef.current.play().catch(() => {});
         }
       },
       (state) => {
         if (state === "disconnected" || state === "failed") {
-          toast("Reconnecting to live broadcast…");
+          toast("Reconnecting to live session…");
         }
       }
     );
     rtcEngineRef.current = engine;
 
     const chName = `space:live:${session.id}`;
-    const rtcChannelName = `space:live:${session.id}:rtc`;
-    engine.initSignaling(rtcChannelName, false);
+    engine.initSignaling(`space:live:${session.id}:rtc`, false);
 
-    // Clean up any existing channel with the same topic to avoid re-subscribing conflicts
     const existing = supabase.getChannels().find((c) => c.topic === `realtime:${chName}`);
-    if (existing) {
-      supabase.removeChannel(existing);
-    }
+    if (existing) supabase.removeChannel(existing);
 
-    // 2. Real-time broadcast channel for comments, reactions & presence
     const ch = supabase.channel(chName, {
       config: { broadcast: { self: true }, presence: { key: user.id } },
     });
 
     ch.on("broadcast", { event: "chat" }, ({ payload }) => {
-      setChatMessages((prev) => [...prev.slice(-30), payload]);
+      if (!payload) return;
+      setChatMessages((prev) => [...prev.slice(-80), payload as LiveChatMessage]);
+      if (!chatOpenRef.current) {
+        setUnreadChat((c) => c + 1);
+      }
     })
       .on("broadcast", { event: "reaction" }, ({ payload }) => {
+        if (!payload) return;
         setLikesCount((prev) => prev + 1);
-        setFloatingReactions((prev) => [...prev.slice(-15), payload]);
+        setFloatingReactions((prev) => [...prev.slice(-15), payload as LiveReaction]);
       })
       .on("broadcast", { event: "live:status_changed" }, ({ payload }) => {
-        if (payload.status === "ended") {
-          toast("This live broadcast has ended.");
+        if (payload?.status === "ended") {
+          toast("This live session has ended.");
           onClose();
         }
       })
       .on("presence", { event: "sync" }, () => {
         const state = ch.presenceState();
-        const count = Math.max(1, Object.keys(state).length);
-        setViewerCount(count);
+        setViewerCount(Math.max(1, Object.keys(state).length));
       })
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") {
@@ -110,12 +137,14 @@ export function LiveWatchView({ session, onClose }: Props) {
     return () => {
       if (rtcEngineRef.current) {
         rtcEngineRef.current.close();
+        rtcEngineRef.current = null;
       }
       if (channelRef.current) {
         supabase.removeChannel(channelRef.current);
+        channelRef.current = null;
       }
     };
-  }, [session.id, user?.id]);
+  }, [session.id, user?.id, onClose, profile?.display_name]);
 
   const handleSendComment = () => {
     if (!chatInput.trim() || !channelRef.current || !user) return;
@@ -155,132 +184,295 @@ export function LiveWatchView({ session, onClose }: Props) {
     SpaceService.incrementLiveLikes(session.id);
   };
 
+  const handleToggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement && stageRef.current) {
+        await stageRef.current.requestFullscreen();
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      /* fullscreen unavailable */
+    }
+  };
+
+  const handleShare = async () => {
+    await shareOrCopyAppLink({
+      title: session.title,
+      text: `Watch ${session.hostName} live on Flick`,
+      url: getLiveShareUrl(session.id),
+      copiedMessage: "Live link copied!",
+    });
+  };
+
+  const handleLeave = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black flex items-center justify-center select-none overflow-hidden">
-      {/* Remote Video Stream Stage */}
-      <video
-        ref={remoteVideoRef}
-        playsInline
-        autoPlay
-        muted={isMuted}
-        className="w-full h-full object-cover"
-      />
-
-      {/* Dark Vignette Overlay */}
-      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/60 pointer-events-none" />
-
-      {/* Top Viewer HUD */}
-      <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between p-4">
-        {/* Host Profile Info */}
-        <div className="flex items-center gap-2.5 bg-black/50 backdrop-blur-md p-1.5 pr-4 rounded-full border border-white/10">
-          <Avatar url={session.hostAvatar} name={session.hostName} size={36} ring />
+    <div
+      ref={stageRef}
+      className="fixed inset-0 z-50 bg-[#070709] text-white flex flex-col select-none overflow-hidden"
+    >
+      {/* Top Bar */}
+      <header className="shrink-0 h-14 px-3 sm:px-5 bg-[#0a0b0e]/95 border-b border-white/10 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Avatar url={session.hostAvatar} name={session.hostName} size={32} ring />
           <div className="min-w-0">
-            <div className="text-xs font-bold text-white truncate leading-tight">
-              {session.hostName}
+            <div className="flex items-center gap-2">
+              <span className="text-xs sm:text-sm font-bold truncate">{session.title}</span>
+              <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white font-bold text-[10px] shrink-0">
+                LIVE
+              </span>
             </div>
-            <div className="text-[10px] text-zinc-300 truncate">@{session.hostHandle}</div>
+            <div className="text-[11px] text-zinc-400 truncate">
+              {session.hostName} · @{session.hostHandle}
+            </div>
           </div>
-          <span className="ml-1 px-2 py-0.5 rounded-full bg-rose-600 text-white font-bold text-[10px] tracking-wider">
-            LIVE
-          </span>
         </div>
 
-        {/* Audience Count, Audio Mute & Close */}
-        <div className="flex items-center gap-2">
-          <div className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-white font-mono text-xs flex items-center gap-1.5 border border-white/10">
-            <Users className="w-3.5 h-3.5 text-zinc-300" />
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white/5 text-xs text-zinc-300 border border-white/10 mr-1">
+            <Users className="w-3.5 h-3.5" />
             <span>{viewerCount}</span>
+            <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 ml-1" />
+            <span>{likesCount}</span>
           </div>
           <button
             type="button"
-            onClick={() => setIsMuted(!isMuted)}
-            className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-white grid place-items-center hover:bg-black/80 transition active:scale-95"
-            title={isMuted ? "Unmute Audio" : "Mute Audio"}
+            onClick={() => setFitMode((m) => (m === "contain" ? "cover" : "contain"))}
+            className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold flex items-center gap-1.5 transition"
+            title={fitMode === "contain" ? "Fill screen" : "Fit full frame"}
           >
-            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            <Scan className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{fitMode === "contain" ? "Fit" : "Fill"}</span>
           </button>
           <button
             type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-white grid place-items-center hover:bg-black/80 transition active:scale-95"
-            title="Leave Broadcast"
+            onClick={handleToggleFullscreen}
+            className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/15 grid place-items-center transition"
+            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={handleLeave}
+            className="w-8 h-8 rounded-lg bg-white/10 hover:bg-rose-600 grid place-items-center transition"
+            title="Leave"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Floating Reaction Animation Stream */}
-      <div className="absolute bottom-28 right-4 z-20 pointer-events-none flex flex-col items-center gap-2">
+      {/* Main Meeting Area */}
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
+        {/* Video Stage */}
+        <div className="flex-1 min-w-0 min-h-0 relative bg-black flex items-center justify-center overflow-hidden p-0 sm:p-3">
+          <div className="relative w-full h-full flex items-center justify-center rounded-none sm:rounded-2xl overflow-hidden bg-[#0b0c10] sm:border sm:border-white/10">
+            <video
+              ref={remoteVideoRef}
+              playsInline
+              autoPlay
+              muted={isMuted}
+              onLoadedMetadata={() => setHasVideoFrame(true)}
+              onPlaying={() => setHasVideoFrame(true)}
+              className={`w-full h-full ${
+                fitMode === "contain" ? "object-contain" : "object-cover"
+              }`}
+            />
+
+            {!hasVideoFrame && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0e0f14]">
+                <Avatar url={session.hostAvatar} name={session.hostName} size={84} ring />
+                <div className="flex items-center gap-2 text-xs text-zinc-300">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                  <span>Connecting to {session.hostName}…</span>
+                </div>
+              </div>
+            )}
+
+            {/* Mobile count pill */}
+            <div className="sm:hidden absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md text-[11px] border border-white/10">
+              <Users className="w-3 h-3" />
+              <span>{viewerCount}</span>
+              <Heart className="w-3 h-3 fill-rose-500 text-rose-500 ml-1" />
+              <span>{likesCount}</span>
+            </div>
+
+            {/* Floating Reactions */}
+            <div className="absolute bottom-6 right-4 z-20 pointer-events-none flex flex-col items-center gap-1.5">
+              <AnimatePresence>
+                {floatingReactions.slice(-8).map((r) => (
+                  <motion.div
+                    key={r.id}
+                    initial={{ opacity: 1, y: 0, scale: 0.85 }}
+                    animate={{ opacity: 0, y: -90, scale: 1.4 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 1.4, ease: "easeOut" }}
+                    className="text-2xl"
+                  >
+                    {r.emoji}
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            </div>
+          </div>
+        </div>
+
+        {/* Toggleable Live Chat Sidebar */}
         <AnimatePresence>
-          {floatingReactions.slice(-8).map((r) => (
-            <motion.div
-              key={r.id}
-              initial={{ opacity: 1, y: 0, scale: 0.8 }}
-              animate={{ opacity: 0, y: -100, scale: 1.5 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 1.5, ease: "easeOut" }}
-              className="text-2xl"
+          {chatOpen && (
+            <motion.aside
+              initial={{ x: 320, opacity: 0 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: 320, opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="fixed md:relative right-0 top-14 bottom-[72px] md:top-0 md:bottom-0 w-full max-w-xs sm:w-80 lg:w-96 bg-[#0e0f12] border-l border-white/10 flex flex-col z-30 shrink-0"
             >
-              {r.emoji}
-            </motion.div>
-          ))}
+              <div className="h-12 px-4 border-b border-white/10 flex items-center justify-between shrink-0">
+                <span className="text-sm font-bold">Live Chat</span>
+                <button
+                  type="button"
+                  onClick={() => setChatOpen(false)}
+                  className="w-7 h-7 rounded-lg hover:bg-white/10 grid place-items-center text-zinc-400 hover:text-white transition"
+                  aria-label="Close chat"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div
+                ref={chatScrollRef}
+                className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5"
+              >
+                {chatMessages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center px-6 text-zinc-500">
+                    <MessageSquare className="w-7 h-7 mb-2 opacity-60" />
+                    <p className="text-xs">Say hello or ask a question.</p>
+                  </div>
+                ) : (
+                  chatMessages.map((msg) => (
+                    <div key={msg.id} className="flex items-start gap-2 text-xs">
+                      <Avatar url={msg.userAvatar} name={msg.userName} size={26} />
+                      <div className="min-w-0 flex-1 bg-white/5 border border-white/5 rounded-xl px-2.5 py-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`font-bold truncate ${
+                              msg.isHost ? "text-emerald-400" : "text-zinc-200"
+                            }`}
+                          >
+                            {msg.userName}
+                          </span>
+                          {msg.isHost && (
+                            <span className="text-[10px] font-semibold text-emerald-400">
+                              Host
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-zinc-200 break-words mt-0.5 leading-snug">
+                          {msg.message}
+                        </p>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="p-3 border-t border-white/10 flex items-center gap-2 shrink-0">
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleSendComment();
+                  }}
+                  placeholder="Write a message..."
+                  className="flex-1 bg-white/10 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleSendComment}
+                  className="w-9 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black grid place-items-center transition shrink-0"
+                  aria-label="Send message"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </div>
+            </motion.aside>
+          )}
         </AnimatePresence>
       </div>
 
-      {/* Lower Viewer HUD: Comments & Floating Reaction Triggers */}
-      <div className="absolute bottom-0 inset-x-0 z-20 p-4 flex flex-col gap-3">
-        {/* Chat Feed */}
-        <div className="max-h-48 overflow-y-auto no-scrollbar space-y-1.5 mask-gradient-b">
-          {chatMessages.map((msg) => (
-            <div
-              key={msg.id}
-              className="inline-flex items-start gap-1.5 px-3 py-1 rounded-xl bg-black/60 backdrop-blur-md text-xs text-white max-w-[85%] border border-white/10"
+      {/* Bottom Zoom-Style Controls */}
+      <footer className="shrink-0 min-h-[72px] px-3 sm:px-6 py-2.5 bg-[#0a0b0e] border-t border-white/10 flex items-center justify-center gap-2 sm:gap-3 flex-wrap">
+        <button
+          type="button"
+          onClick={() => setIsMuted((m) => !m)}
+          className={`flex flex-col items-center justify-center gap-1 min-w-[56px] sm:min-w-[70px] px-2.5 py-2 rounded-xl text-[10px] font-semibold transition active:scale-95 ${
+            isMuted
+              ? "bg-rose-600 hover:bg-rose-500 text-white"
+              : "bg-white/10 hover:bg-white/15 text-white"
+          }`}
+        >
+          {isMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+          <span>{isMuted ? "Unmute" : "Sound"}</span>
+        </button>
+
+        <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-xl px-2 py-1.5">
+          {["❤️", "🔥", "👏", "💯"].map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => handleSendReaction(emoji)}
+              className="w-8 h-8 rounded-lg hover:bg-white/15 grid place-items-center text-base transition active:scale-125"
+              title={`Send ${emoji}`}
             >
-              <span className={`font-bold ${msg.isHost ? "text-amber-400" : "text-rose-400"}`}>
-                @{msg.userHandle}:
-              </span>
-              <span className="text-zinc-100">{msg.message}</span>
-            </div>
+              {emoji}
+            </button>
           ))}
         </div>
 
-        {/* Comment Box & Quick Reaction Buttons */}
-        <div className="flex items-center gap-2 pt-2 border-t border-white/10">
-          <input
-            type="text"
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleSendComment();
-            }}
-            placeholder="Add a comment…"
-            className="flex-1 bg-black/50 border border-white/20 rounded-full px-4 py-2 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-rose-500"
-          />
-          <button
-            type="button"
-            onClick={handleSendComment}
-            className="p-2 rounded-full bg-rose-500 text-white hover:scale-105 active:scale-95 transition shrink-0"
-          >
-            <Send className="w-3.5 h-3.5" />
-          </button>
+        <button
+          type="button"
+          onClick={handleShare}
+          className="flex flex-col items-center justify-center gap-1 min-w-[56px] sm:min-w-[70px] px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-[10px] font-semibold transition active:scale-95"
+        >
+          <Share2 className="w-5 h-5" />
+          <span>Share</span>
+        </button>
 
-          {/* Quick Reaction Bubbles (❤️, 🔥, 👏, 💯) */}
-          <div className="flex items-center gap-1.5 shrink-0 pl-1">
-            {["❤️", "🔥", "👏", "💯"].map((emoji) => (
-              <button
-                key={emoji}
-                type="button"
-                onClick={() => handleSendReaction(emoji)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md grid place-items-center text-sm transition active:scale-125"
-                title={`Send ${emoji}`}
-              >
-                {emoji}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+        <button
+          type="button"
+          onClick={() => setChatOpen((o) => !o)}
+          className={`relative flex flex-col items-center justify-center gap-1 min-w-[56px] sm:min-w-[70px] px-2.5 py-2 rounded-xl text-[10px] font-semibold transition active:scale-95 ${
+            chatOpen
+              ? "bg-emerald-500 text-black hover:bg-emerald-400"
+              : "bg-white/10 hover:bg-white/15 text-white"
+          }`}
+        >
+          {!chatOpen && unreadChat > 0 && (
+            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold grid place-items-center">
+              {unreadChat > 99 ? "99+" : unreadChat}
+            </span>
+          )}
+          <MessageSquare className="w-5 h-5" />
+          <span>Chat</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleLeave}
+          className="flex flex-col items-center justify-center gap-1 min-w-[56px] sm:min-w-[70px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold transition active:scale-95"
+        >
+          <LogOut className="w-5 h-5" />
+          <span>Leave</span>
+        </button>
+      </footer>
     </div>
   );
 }

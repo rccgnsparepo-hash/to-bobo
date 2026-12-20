@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { readAppPrefs, writeAppPrefs } from "@/lib/appPrefs";
 
 const PRESENCE_CHANNEL_NAME = "flick-global-presence";
 const ACTIVE_THRESHOLD_MS = 2 * 60 * 1000; // 2 minutes of recent activity = Online
@@ -44,7 +45,8 @@ export function isOnlinePrivacyEnabled(): boolean {
   if (typeof window === "undefined") return true;
   try {
     const val = localStorage.getItem(ONLINE_PRIVACY_KEY);
-    return val !== "false";
+    if (val === "false") return false;
+    return readAppPrefs().showActivityStatus !== false;
   } catch {
     return true;
   }
@@ -53,6 +55,25 @@ export function isOnlinePrivacyEnabled(): boolean {
 export function setOnlinePrivacyEnabled(enabled: boolean): void {
   try {
     localStorage.setItem(ONLINE_PRIVACY_KEY, String(enabled));
+    const current = readAppPrefs();
+    if (current.showActivityStatus !== enabled) {
+      writeAppPrefs({ ...current, showActivityStatus: enabled });
+    }
+    if (presenceChannel && currentTrackingUserId) {
+      if (enabled) {
+        recordUserActivity(currentTrackingUserId);
+        void presenceChannel
+          .track({
+            user_id: currentTrackingUserId,
+            online_at: Date.now(),
+          })
+          .catch(() => {});
+      } else {
+        onlineUserIds.delete(currentTrackingUserId);
+        recentActivityMap.delete(currentTrackingUserId);
+        void presenceChannel.untrack().catch(() => {});
+      }
+    }
     broadcastPresenceUpdate();
   } catch {}
 }
@@ -65,6 +86,10 @@ export function checkIsOnline(uid: string | null | undefined): boolean {
   if (!uid) return false;
   // If local browser has no internet connection, cannot be online
   if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return false;
+  }
+  // If checking self and privacy is hidden, report offline
+  if (uid === currentTrackingUserId && !isOnlinePrivacyEnabled()) {
     return false;
   }
   if (onlineUserIds.has(uid)) return true;
@@ -172,6 +197,13 @@ export function initPresenceTracking(userId: string) {
 
   const trackSelf = async () => {
     try {
+      if (!isOnlinePrivacyEnabled()) {
+        onlineUserIds.delete(userId);
+        recentActivityMap.delete(userId);
+        await ch.untrack().catch(() => {});
+        broadcastPresenceUpdate();
+        return;
+      }
       recordUserActivity(userId);
       await ch.track({
         user_id: userId,
@@ -183,13 +215,15 @@ export function initPresenceTracking(userId: string) {
   ch.subscribe(async (status) => {
     if (status === "SUBSCRIBED") {
       await trackSelf();
-      try {
-        await ch.send({
-          type: "broadcast",
-          event: "presence-ping",
-          payload: { userId },
-        });
-      } catch {}
+      if (isOnlinePrivacyEnabled()) {
+        try {
+          await ch.send({
+            type: "broadcast",
+            event: "presence-ping",
+            payload: { userId },
+          });
+        } catch {}
+      }
     }
   });
 
@@ -208,15 +242,29 @@ export function initPresenceTracking(userId: string) {
     syncState();
   };
 
+  const onStorageSync = (e: StorageEvent) => {
+    if (e.key === ONLINE_PRIVACY_KEY || e.key === "flick:app-prefs") {
+      void trackSelf();
+    }
+  };
+
+  const onPrefsSync = () => {
+    void trackSelf();
+  };
+
   window.addEventListener("focus", onWake);
   window.addEventListener("online", onWake);
   document.addEventListener("visibilitychange", onWake);
+  window.addEventListener("storage", onStorageSync);
+  window.addEventListener("flick:app-prefs-changed", onPrefsSync);
 
   return () => {
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     window.removeEventListener("focus", onWake);
     window.removeEventListener("online", onWake);
     document.removeEventListener("visibilitychange", onWake);
+    window.removeEventListener("storage", onStorageSync);
+    window.removeEventListener("flick:app-prefs-changed", onPrefsSync);
 
     if (presenceChannel === ch) {
       void ch.untrack().catch(() => {});

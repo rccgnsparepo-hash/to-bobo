@@ -206,7 +206,7 @@ export function SlideStage({
                 <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
                   {canControl
                     ? "Upload your PDF lecture presentation or slides to broadcast live to students."
-                    : "The lecturer has not loaded slides for this session yet. They will appear here in real-time once shared."}
+                    : "The lecturer has not loaded slides for this session yet. They will appear here as soon as they're shared."}
                 </p>
               </div>
 

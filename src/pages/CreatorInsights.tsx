@@ -140,7 +140,7 @@ export default function CreatorInsightsPage() {
               <span>Creator Insights</span>
               {isVerified && <FlickVerifiedBadge size={16} />}
             </div>
-            <p className="text-[11px] text-muted-foreground">Real App Stats · Live Data</p>
+            <p className="text-[11px] text-muted-foreground">Your posts and engagement</p>
           </div>
         </div>
 
@@ -170,12 +170,7 @@ export default function CreatorInsightsPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="px-3 py-1.5 rounded-full bg-snap/15 border border-snap/30 text-snap text-xs font-bold flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Real DB Metrics</span>
-            </span>
-          </div>
+          <div className="flex items-center gap-2" />
         </div>
 
         {/* Real KPI Stat Cards */}

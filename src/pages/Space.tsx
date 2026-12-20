@@ -17,6 +17,7 @@ export default function SpacePage() {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = (searchParams.get("tab") as SpaceTab) || "live";
+  const targetSessionId = searchParams.get("session");
 
   const [activeTab, setActiveTab] = useState<SpaceTab>(initialTab);
   const [goLiveModalOpen, setGoLiveModalOpen] = useState(false);
@@ -47,6 +48,18 @@ export default function SpacePage() {
       unsubRooms();
     };
   }, []);
+
+  // Auto-open shared live link (?session=...) when present
+  useEffect(() => {
+    if (!targetSessionId || watchingSession) return;
+    const match = liveSessions.find((s) => s.id === targetSessionId);
+    if (!match) return;
+    if (user && match.hostId === user.id) {
+      setActiveTab("live");
+    } else {
+      setWatchingSession(match);
+    }
+  }, [targetSessionId, liveSessions, user, watchingSession]);
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col pb-20 md:pb-8">

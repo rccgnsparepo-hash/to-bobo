@@ -8,6 +8,7 @@ import { PostCard, type PostRow } from "@/components/PostCard";
 import { Avatar } from "@/components/Avatar";
 import { motion, AnimatePresence } from "framer-motion";
 import { saveFeedOffline, getOfflineFeed } from "@/lib/offlineManager";
+import { FeedSkeleton } from "@/components/ui/flick-skeletons";
 import {
   Search,
   Heart,
@@ -46,7 +47,7 @@ type NewsItem = { id: string; title: string; url: string; source: string; image:
 export default function HomePage() {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const targetPostId = searchParams.get("post");
+  const targetPostId = searchParams.get("post") || searchParams.get("p");
   const tabParam = searchParams.get("tab");
   const catParam = searchParams.get("cat");
   const {
@@ -63,6 +64,10 @@ export default function HomePage() {
   const [posts, setPosts] = useState<PostRow[]>(() => {
     const cached = getOfflineFeed();
     return (cached?.posts as PostRow[]) || [];
+  });
+  const [loadingFeed, setLoadingFeed] = useState(() => {
+    const cached = getOfflineFeed();
+    return !(cached?.posts && cached.posts.length > 0);
   });
   const [likeCounts, setLikeCounts] = useState<Record<string, number>>({});
   const [viewer, setViewer] = useState<{ groups: StoryGroup[]; index: number } | null>(null);
@@ -93,8 +98,16 @@ export default function HomePage() {
   const [news, setNews] = useState<NewsItem[]>([]);
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [spotlightPost, setSpotlightPost] = useState<PostRow | null>(null);
+  const [visibleCount, setVisibleCount] = useState(20);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
 
-  const scrollAttemptedRef = useRef(false);
+  const scrollAttemptedRef = useRef<string | null>(null);
+  const reloadTimerRef = useRef<number | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadingMoreRef = useRef(false);
+  const oldestCursorRef = useRef<string | null>(null);
+  const PAGE_SIZE = 30;
 
   // Load followed users
   useEffect(() => {
@@ -117,99 +130,214 @@ export default function HomePage() {
     };
   }, [user?.id]);
 
-  // Load feed posts
+  // Helper to merge like counts for a list of post IDs
+  const fetchLikesForIds = async (postIds: string[], replace = false) => {
+    if (postIds.length === 0) {
+      if (replace) setLikeCounts({});
+      return;
+    }
+    const { data: likes } = await supabase
+      .from("likes")
+      .select("post_id")
+      .in("post_id", postIds);
+    const counts: Record<string, number> = {};
+    (likes ?? []).forEach((l: { post_id: string }) => {
+      counts[l.post_id] = (counts[l.post_id] ?? 0) + 1;
+    });
+    if (replace) {
+      setLikeCounts(counts);
+    } else {
+      setLikeCounts((prev) => ({ ...prev, ...counts }));
+    }
+  };
+
+  // Load newest feed posts (merging cleanly with any older posts already scrolled)
   const load = async () => {
     try {
       const { data, error } = await supabase
         .from("posts")
         .select("id, content, image_url, media_url, media_type, created_at, author:profiles!posts_author_id_fkey (id, handle, display_name, avatar_url)")
         .order("created_at", { ascending: false })
-        .limit(60);
+        .limit(PAGE_SIZE);
 
-      if (!error && data && data.length > 0) {
-        const postRows = (data as unknown as PostRow[]).filter(
+      let freshRows: PostRow[] = [];
+      if (!error && data) {
+        const rawCount = data.length;
+        freshRows = (data as unknown as PostRow[]).filter(
           (p) => !p.content?.startsWith("[FLICK_ANON|")
         );
-        setPosts(postRows);
-        saveFeedOffline(postRows);
+        if (rawCount < PAGE_SIZE) {
+          setHasMore(false);
+        }
+        if (data.length > 0 && !oldestCursorRef.current) {
+          oldestCursorRef.current = data[data.length - 1].created_at;
+        }
+        setPosts((prev) => {
+          const freshIds = new Set(freshRows.map((p) => p.id));
+          // Keep older posts already fetched below the first page window
+          const oldestFreshTs = data.length > 0 ? data[data.length - 1].created_at : null;
+          const preservedOlder = oldestFreshTs
+            ? prev.filter((p) => !freshIds.has(p.id) && p.created_at < oldestFreshTs)
+            : [];
+          const merged = [...freshRows, ...preservedOlder];
+          saveFeedOffline(merged.slice(0, 60));
+          return merged;
+        });
+        await fetchLikesForIds(freshRows.map((p) => p.id), false);
       } else {
         const cached = getOfflineFeed();
         if (cached?.posts?.length) {
-          setPosts(
-            (cached.posts as PostRow[]).filter((p) => !p.content?.startsWith("[FLICK_ANON|"))
+          const cachedRows = (cached.posts as PostRow[]).filter(
+            (p) => !p.content?.startsWith("[FLICK_ANON|")
           );
+          setPosts(cachedRows);
+          await fetchLikesForIds(cachedRows.map((p) => p.id), true);
         }
       }
-
-      const { data: likes } = await supabase.from("likes").select("post_id");
-      const counts: Record<string, number> = {};
-      (likes ?? []).forEach((l: { post_id: string }) => {
-        counts[l.post_id] = (counts[l.post_id] ?? 0) + 1;
-      });
-      setLikeCounts(counts);
     } catch {
       const cached = getOfflineFeed();
       if (cached?.posts?.length) setPosts(cached.posts as PostRow[]);
+    } finally {
+      setLoadingFeed(false);
+    }
+  };
+
+  // Load older posts using cursor pagination so scrolling never stops early
+  const loadOlder = async () => {
+    if (loadingMoreRef.current || !hasMore) return;
+    const cursor = oldestCursorRef.current ?? (posts.length > 0 ? posts[posts.length - 1].created_at : null);
+    if (!cursor) {
+      setHasMore(false);
+      return;
+    }
+
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    try {
+      const { data, error } = await supabase
+        .from("posts")
+        .select("id, content, image_url, media_url, media_type, created_at, author:profiles!posts_author_id_fkey (id, handle, display_name, avatar_url)")
+        .lt("created_at", cursor)
+        .order("created_at", { ascending: false })
+        .limit(PAGE_SIZE);
+
+      if (error || !data || data.length === 0) {
+        setHasMore(false);
+        return;
+      }
+
+      oldestCursorRef.current = data[data.length - 1].created_at;
+      if (data.length < PAGE_SIZE) {
+        setHasMore(false);
+      }
+
+      const olderRows = (data as unknown as PostRow[]).filter(
+        (p) => !p.content?.startsWith("[FLICK_ANON|")
+      );
+
+      if (olderRows.length > 0) {
+        setPosts((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id));
+          const unique = olderRows.filter((p) => !existingIds.has(p.id));
+          return unique.length > 0 ? [...prev, ...unique] : prev;
+        });
+        await fetchLikesForIds(olderRows.map((p) => p.id), false);
+      }
+    } catch {
+      // keep current posts intact
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
     }
   };
 
   useEffect(() => {
-    load();
+    void load();
+
+    const scheduleLoad = () => {
+      if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
+      reloadTimerRef.current = window.setTimeout(() => {
+        void load();
+      }, 400);
+    };
+
+    const onFeedRefresh = () => {
+      scheduleLoad();
+    };
+    window.addEventListener("flick:feed-refresh", onFeedRefresh);
+
     const ch = supabase
       .channel("posts-feed")
-      .on("postgres_changes", { event: "*", schema: "public", table: "posts" }, load)
-      .on("postgres_changes", { event: "*", schema: "public", table: "likes" }, load)
+      .on("postgres_changes", { event: "*", schema: "public", table: "posts" }, (payload) => {
+        const content = (payload.new as { content?: string } | null)?.content;
+        if (content?.startsWith("[FLICK_ANON|")) return;
+        scheduleLoad();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "likes" }, () => {
+        scheduleLoad();
+      })
       .subscribe();
     return () => {
+      if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
+      window.removeEventListener("flick:feed-refresh", onFeedRefresh);
       supabase.removeChannel(ch);
     };
   }, []);
 
-  // Handle direct targetPostId (?post=...) query parameter
+  // Reset visible slice when user changes feed tab/filter
+  useEffect(() => {
+    setVisibleCount(20);
+  }, [chip, homeCategoryFilter, query]);
+
+  // Handle direct targetPostId (?post=...) query parameter without repeated scroll churn
   useEffect(() => {
     if (!targetPostId) {
       setSpotlightPost(null);
+      scrollAttemptedRef.current = null;
       return;
     }
+
+    if (scrollAttemptedRef.current === targetPostId) return;
+
+    const highlight = () => {
+      const el = document.getElementById(`post-${targetPostId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.classList.add("ring-2", "ring-snap");
+        window.setTimeout(() => el.classList.remove("ring-2", "ring-snap"), 2500);
+      }
+    };
 
     // Check if post already exists in memory
     const existing = posts.find((p) => p.id === targetPostId);
     if (existing) {
+      scrollAttemptedRef.current = targetPostId;
       setSpotlightPost(existing);
-      // Smooth scroll to element
-      setTimeout(() => {
-        const el = document.getElementById(`post-${targetPostId}`);
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "center" });
-          el.classList.add("ring-2", "ring-snap");
-          setTimeout(() => el.classList.remove("ring-2", "ring-snap"), 2500);
-        }
-      }, 300);
-    } else {
-      // Fetch directly from database
-      supabase
-        .from("posts")
-        .select("id, content, image_url, media_url, media_type, created_at, author:profiles!posts_author_id_fkey (id, handle, display_name, avatar_url)")
-        .eq("id", targetPostId)
-        .maybeSingle()
-        .then(({ data }) => {
-          if (data) {
-            const row = data as unknown as PostRow;
-            if (row.content?.startsWith("[FLICK_ANON|")) return;
-            setSpotlightPost(row);
-            setPosts((prev) => (prev.some((p) => p.id === row.id) ? prev : [row, ...prev]));
-            setTimeout(() => {
-              const el = document.getElementById(`post-${targetPostId}`);
-              if (el) {
-                el.scrollIntoView({ behavior: "smooth", block: "center" });
-                el.classList.add("ring-2", "ring-snap");
-                setTimeout(() => el.classList.remove("ring-2", "ring-snap"), 2500);
-              }
-            }, 300);
-          }
-        });
+      const t = window.setTimeout(highlight, 300);
+      return () => window.clearTimeout(t);
     }
-  }, [targetPostId, posts]);
+
+    // Fetch directly from database
+    let alive = true;
+    supabase
+      .from("posts")
+      .select("id, content, image_url, media_url, media_type, created_at, author:profiles!posts_author_id_fkey (id, handle, display_name, avatar_url)")
+      .eq("id", targetPostId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!alive || !data) return;
+        const row = data as unknown as PostRow;
+        if (row.content?.startsWith("[FLICK_ANON|")) return;
+        scrollAttemptedRef.current = targetPostId;
+        setSpotlightPost(row);
+        setPosts((prev) => (prev.some((p) => p.id === row.id) ? prev : [row, ...prev]));
+        window.setTimeout(highlight, 300);
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [targetPostId, posts.length]);
 
   // Suggested people ("Who to follow")
   useEffect(() => {
@@ -374,6 +502,35 @@ export default function HomePage() {
       return scoreB - scoreA;
     });
   }, [followFiltered, chip, likeCounts]);
+
+  // Automatically expand visible slice and fetch older posts when scrolling near bottom
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel) return;
+
+    const root = document.querySelector<HTMLElement>("[data-app-viewport]");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const hit = entries.some((entry) => entry.isIntersecting);
+        if (!hit) return;
+
+        if (ordered.length > visibleCount) {
+          setVisibleCount((c) => c + 20);
+        } else if (hasMore && !loadingMoreRef.current && !searching) {
+          void loadOlder();
+        }
+      },
+      {
+        root: root || null,
+        rootMargin: "600px 0px",
+        threshold: 0,
+      }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ordered.length, visibleCount, hasMore, searching, chip, homeCategoryFilter, query]);
 
   // Featured media flicks (top liked flicks with media)
   // FIX: Featured does NOT subtract from main feed! Main feed always renders all matching flicks in order.
@@ -798,8 +955,10 @@ export default function HomePage() {
                         src={src}
                         muted
                         loop
-                        autoPlay
+                        preload="metadata"
                         playsInline
+                        onMouseEnter={(e) => void e.currentTarget.play().catch(() => {})}
+                        onMouseLeave={(e) => e.currentTarget.pause()}
                         className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                         onError={(e) => {
                           (e.currentTarget as HTMLElement).style.display = "none";
@@ -912,7 +1071,11 @@ export default function HomePage() {
           </span>
         </div>
 
-        {ordered.length === 0 && (
+        {loadingFeed && ordered.length === 0 && (
+          <FeedSkeleton count={3} />
+        )}
+
+        {!loadingFeed && ordered.length === 0 && (
           <div className="text-center py-16 px-4 space-y-3">
             <p className="text-sm text-muted-foreground">
               {searching
@@ -953,11 +1116,48 @@ export default function HomePage() {
         )}
 
         <div className="lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-5 lg:items-start space-y-4 lg:space-y-0">
-          {ordered.map((p) => (
+          {ordered.slice(0, visibleCount).map((p) => (
             <div key={p.id} id={`post-${p.id}`} className={targetPostId === p.id ? "ring-2 ring-snap rounded-3xl" : ""}>
               <PostCard post={p} />
             </div>
           ))}
+        </div>
+
+        {/* Seamless Infinite Scroll Sentinel & Status Footer */}
+        <div ref={loadMoreSentinelRef} className="pt-6 pb-4">
+          {loadingMore && (
+            <FeedSkeleton count={2} />
+          )}
+
+          {!loadingMore && ordered.length > visibleCount && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((c) => c + 20)}
+                className="px-6 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 border border-border text-xs font-bold text-foreground transition"
+              >
+                Load more ({ordered.length - visibleCount} more ready)
+              </button>
+            </div>
+          )}
+
+          {!loadingMore && ordered.length <= visibleCount && hasMore && ordered.length > 0 && !searching && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => void loadOlder()}
+                className="px-6 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 border border-border text-xs font-bold text-foreground transition"
+              >
+                Load older posts
+              </button>
+            </div>
+          )}
+
+          {!loadingMore && !hasMore && ordered.length > 0 && (
+            <p className="text-center text-xs text-muted-foreground py-4">
+              You&apos;re all caught up
+            </p>
+          )}
         </div>
       </section>
 

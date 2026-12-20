@@ -125,8 +125,8 @@ export function StoryViewersOverlay({
                       {realCount}
                     </span>
                     <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-semibold bg-emerald-500/10 px-1.5 py-0.5 rounded-full">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      Realtime
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      Views
                     </span>
                   </div>
                   <p className="text-[11px] text-white/50">
@@ -251,7 +251,7 @@ export function StoryViewersOverlay({
                       </div>
                       <p className="font-medium text-white/80">No views yet</p>
                       <p className="text-[11px] text-white/40 max-w-xs mx-auto">
-                        When other flickers watch your story, their real-time view will appear here instantly.
+                        When people watch your story, their views will appear here.
                       </p>
                     </div>
                   )}

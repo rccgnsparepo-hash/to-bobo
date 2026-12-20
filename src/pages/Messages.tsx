@@ -30,6 +30,7 @@ import { SnapWebStage } from "@/components/chat/SnapWebStage";
 import { StoryViewer } from "@/components/StoryViewer";
 import type { StoryGroup } from "@/components/StoriesBar";
 import { typingPresenceService } from "@/lib/chat/typingPresenceService";
+import { ChatListSkeleton } from "@/components/ui/flick-skeletons";
 
 type Profile = {
   id: string;
@@ -62,6 +63,7 @@ export default function MessagesPage() {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
   const [people, setPeople] = useState<Profile[]>([]);
+  const [loadingChats, setLoadingChats] = useState(true);
   const [metaMap, setMetaMap] = useState<Record<string, ConversationMeta>>({});
   const [typingMap, setTypingMap] = useState<Record<string, boolean>>({});
   const typingTimeouts = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -172,6 +174,7 @@ export default function MessagesPage() {
   // Load contacts and conversations ordered by latest message
   const loadConversations = async () => {
     if (!user) return;
+    try {
 
     // 1. Fetch real profiles from Supabase database
     const { data: dbProfiles } = await supabase
@@ -261,6 +264,9 @@ export default function MessagesPage() {
       }
     }
     setMetaMap(metas);
+    } finally {
+      setLoadingChats(false);
+    }
   };
 
   useEffect(() => {
@@ -524,7 +530,9 @@ export default function MessagesPage() {
         {/* Real Conversation List from Supabase */}
         <ul className="divide-y divide-border/40 overflow-y-auto flex-1">
           <AnimatePresence initial={false}>
-            {filtered.length > 0 ? (
+            {loadingChats && filtered.length === 0 ? (
+              <ChatListSkeleton count={6} />
+            ) : filtered.length > 0 ? (
               filtered.map((p) => {
                 const meta = metaMap[p.id];
                 const hasUnread = Boolean(meta?.unreadCount && meta.unreadCount > 0);

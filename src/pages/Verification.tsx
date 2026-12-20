@@ -712,7 +712,7 @@ export default function VerificationPage() {
                   </div>
                   <h4 className="font-bold text-sm text-foreground">Richer Creator Insights</h4>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Deep engagement metrics on Flicks, unique views trends, D3 activity heatmaps, and retention funnels.
+                    See engagement, views, activity heatmaps, and audience trends.
                   </p>
                   <div className="text-[11px] font-semibold text-blue-400">Status: Active in Creator Hub</div>
                 </div>

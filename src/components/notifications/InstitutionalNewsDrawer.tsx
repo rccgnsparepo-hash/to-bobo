@@ -18,6 +18,7 @@ import { useAuth } from "@/lib/auth";
 import { Avatar } from "@/components/Avatar";
 import { useInstitutionalNews } from "@/context/InstitutionalNewsProvider";
 import type { InstitutionNewsCategoryId, NewsUrgency } from "@/lib/institutionalNews";
+import { NewsDrawerSkeleton } from "@/components/ui/flick-skeletons";
 
 export interface InstitutionalNewsNotificationItem {
   id: string;
@@ -208,11 +209,16 @@ export function InstitutionalNewsDrawer({
     if (!user) return;
     void loadBulletins();
 
+    let timer: number | null = null;
     const onRefresh = () => {
-      void loadBulletins();
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void loadBulletins();
+      }, 350);
     };
     window.addEventListener("flick:feed-refresh", onRefresh);
     return () => {
+      if (timer) window.clearTimeout(timer);
       window.removeEventListener("flick:feed-refresh", onRefresh);
     };
   }, [user, loadBulletins]);
@@ -640,9 +646,7 @@ export function InstitutionalNewsDrawer({
               {/* Bulletin Updates List */}
               <div className="flex-1 overflow-y-auto overscroll-contain divide-y divide-border/70">
                 {loading && items.length === 0 ? (
-                  <div className="py-16 text-center text-xs text-muted-foreground">
-                    Loading institutional bulletins...
-                  </div>
+                  <NewsDrawerSkeleton count={4} />
                 ) : filteredItems.length === 0 ? (
                   <div className="py-16 px-6 text-center space-y-3">
                     <div className="w-11 h-11 rounded-xl bg-secondary text-muted-foreground grid place-items-center mx-auto">
@@ -657,7 +661,7 @@ export function InstitutionalNewsDrawer({
                       <p className="text-xs text-muted-foreground max-w-xs mx-auto">
                         {tab === "followed"
                           ? "Follow specific news categories on Home or Explore to surface matching institutional notices here."
-                          : "Categorized notices, academic alerts, and official bulletins appear here in real time."}
+                          : "Notices, academic alerts, and official updates appear here as soon as they're posted."}
                       </p>
                     </div>
                     {tab !== "all" && (

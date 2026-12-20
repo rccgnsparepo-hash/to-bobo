@@ -60,9 +60,12 @@ export function ChatProfileSheet({
 
   useEffect(() => {
     if (!open || !peer) return;
-    (async () => {
+    let alive = true;
+    let syncChannel: ReturnType<typeof supabase.channel> | null = null;
+
+    const loadState = async () => {
       const { data: u } = await supabase.auth.getUser();
-      if (!u.user) return;
+      if (!u.user || !alive) return;
       const conversationId = [u.user.id, peer.id].sort().join(":");
       const override = getChatPrivacyOverride(conversationId);
       setHideTypingAndPresence(override.hideTyping && override.hidePresence);
@@ -79,11 +82,42 @@ export function ChatProfileSheet({
           .order("created_at", { ascending: false })
           .limit(30),
       ]);
+      if (!alive) return;
       setMuted(!!m);
       setBlocked(!!b);
       setDisappearSec((cs as { disappearing_seconds: number | null } | null)?.disappearing_seconds ?? null);
       setSharedMedia((msgs ?? []) as typeof sharedMedia);
-    })();
+
+      if (!syncChannel) {
+        syncChannel = supabase
+          .channel(`chat-profile-sheet-${u.user.id}-${peer.id}`)
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "muted_chats", filter: `owner_id=eq.${u.user.id}` },
+            () => void loadState()
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "blocks", filter: `blocker_id=eq.${u.user.id}` },
+            () => void loadState()
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "chat_settings", filter: `owner_id=eq.${u.user.id}` },
+            () => void loadState()
+          )
+          .subscribe();
+      }
+    };
+
+    void loadState();
+
+    return () => {
+      alive = false;
+      if (syncChannel) {
+        void supabase.removeChannel(syncChannel);
+      }
+    };
   }, [open, peer]);
 
   const toggleHideTypingAndPresence = async () => {
@@ -108,13 +142,31 @@ export function ChatProfileSheet({
     if (!peer) return;
     const { data: u } = await supabase.auth.getUser();
     if (!u.user) return;
-    if (muted) {
-      await supabase.from("muted_chats").delete().eq("owner_id", u.user.id).eq("peer_id", peer.id);
-      setMuted(false);
+    const nextMuted = !muted;
+    setMuted(nextMuted);
+    if (!nextMuted) {
+      const { error } = await supabase
+        .from("muted_chats")
+        .delete()
+        .eq("owner_id", u.user.id)
+        .eq("peer_id", peer.id);
+      if (error) {
+        setMuted(true);
+        toast.error("Failed to unmute conversation");
+        return;
+      }
+      window.dispatchEvent(new CustomEvent("flick:chat-mute-changed", { detail: { peerId: peer.id, muted: false } }));
       toast.success("Conversation unmuted");
     } else {
-      await supabase.from("muted_chats").insert({ owner_id: u.user.id, peer_id: peer.id });
-      setMuted(true);
+      const { error } = await supabase
+        .from("muted_chats")
+        .upsert({ owner_id: u.user.id, peer_id: peer.id });
+      if (error) {
+        setMuted(false);
+        toast.error("Failed to mute conversation");
+        return;
+      }
+      window.dispatchEvent(new CustomEvent("flick:chat-mute-changed", { detail: { peerId: peer.id, muted: true } }));
       toast.success("Conversation muted");
     }
   };
@@ -123,13 +175,29 @@ export function ChatProfileSheet({
     if (!peer) return;
     const { data: u } = await supabase.auth.getUser();
     if (!u.user) return;
-    if (blocked) {
-      await supabase.from("blocks").delete().eq("blocker_id", u.user.id).eq("blocked_id", peer.id);
-      setBlocked(false);
+    const nextBlocked = !blocked;
+    setBlocked(nextBlocked);
+    if (!nextBlocked) {
+      const { error } = await supabase
+        .from("blocks")
+        .delete()
+        .eq("blocker_id", u.user.id)
+        .eq("blocked_id", peer.id);
+      if (error) {
+        setBlocked(true);
+        toast.error("Failed to unblock user");
+        return;
+      }
       toast.success("User unblocked");
     } else {
-      await supabase.from("blocks").insert({ blocker_id: u.user.id, blocked_id: peer.id });
-      setBlocked(true);
+      const { error } = await supabase
+        .from("blocks")
+        .upsert({ blocker_id: u.user.id, blocked_id: peer.id });
+      if (error) {
+        setBlocked(false);
+        toast.error("Failed to block user");
+        return;
+      }
       toast.success("User blocked");
     }
   };

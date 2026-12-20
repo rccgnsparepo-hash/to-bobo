@@ -42,6 +42,8 @@ import { notify } from "@/lib/notify";
 import { ChatProfileSheet } from "@/components/ChatProfileSheet";
 import { ActiveCallModal, type CallType } from "@/components/chat/ActiveCallModal";
 import { callService } from "@/lib/callService";
+import { getPrivacySettings, type PrivacySettings } from "@/lib/privacy/privacyService";
+import { getFollowedUserIds } from "@/lib/follow";
 import { MicPermissionModal } from "@/components/chat/MicPermissionModal";
 import { QuickRepliesBar } from "@/components/chat/QuickRepliesBar";
 import { MediaViewerModal } from "@/components/chat/MediaViewerModal";
@@ -61,7 +63,6 @@ import {
 import {
   getSupportedAudioMimeType,
   classifyMicError,
-  generateSyntheticVoiceNoteBlob,
   type MicErrorInfo,
 } from "@/lib/audioRecorder";
 import { triggerNotchNotification } from "@/lib/notchNotification";
@@ -149,6 +150,59 @@ export default function ThreadPage() {
     open: false,
     type: "audio",
   });
+  const [myReadReceipts, setMyReadReceipts] = useState(true);
+  const myReadReceiptsRef = useRef(true);
+  const [peerDmBlockedReason, setPeerDmBlockedReason] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    void getPrivacySettings(user.id).then((ps) => {
+      const enabled = Boolean(ps.read_receipts);
+      setMyReadReceipts(enabled);
+      myReadReceiptsRef.current = enabled;
+    });
+    const onPrivacy = (e: Event) => {
+      const detail = (e as CustomEvent<PrivacySettings>).detail;
+      if (detail && typeof detail.read_receipts === "boolean") {
+        setMyReadReceipts(detail.read_receipts);
+        myReadReceiptsRef.current = detail.read_receipts;
+      }
+    };
+    window.addEventListener("flick:privacy-updated", onPrivacy);
+    return () => window.removeEventListener("flick:privacy-updated", onPrivacy);
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!user || !userId) {
+      setPeerDmBlockedReason(null);
+      return;
+    }
+    let alive = true;
+    (async () => {
+      try {
+        const peerPs = await getPrivacySettings(userId);
+        if (!alive) return;
+        if (peerPs.dm_permission === "none") {
+          setPeerDmBlockedReason("This user has turned off direct messages.");
+        } else if (peerPs.dm_permission === "following") {
+          const peerFollowing = await getFollowedUserIds(userId);
+          if (!alive) return;
+          if (!peerFollowing.includes(user.id)) {
+            setPeerDmBlockedReason("Only people this user follows can send them new messages.");
+          } else {
+            setPeerDmBlockedReason(null);
+          }
+        } else {
+          setPeerDmBlockedReason(null);
+        }
+      } catch {
+        if (alive) setPeerDmBlockedReason(null);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [user?.id, userId]);
 
   const handleStartCall = async (type: CallType) => {
     if (!other || !user) {
@@ -306,18 +360,20 @@ export default function ThreadPage() {
       setTimeout(() => scrollToBottom(true), 30);
       setTimeout(() => scrollToBottom(false), 120);
     }
-    // mark inbound as read
-    setMsgs((rows) =>
-      rows.map((m) =>
-        m.recipient_id === user.id && m.sender_id === userId && !m.read_at ? { ...m, read_at: now } : m,
-      ),
-    );
-    await supabase
-      .from("messages")
-      .update({ read_at: now })
-      .eq("recipient_id", user.id)
-      .eq("sender_id", userId)
-      .is("read_at", null);
+    // Enforce reciprocal read receipts: only mark inbound as read when user enabled read_receipts
+    if (myReadReceiptsRef.current) {
+      setMsgs((rows) =>
+        rows.map((m) =>
+          m.recipient_id === user.id && m.sender_id === userId && !m.read_at ? { ...m, read_at: now } : m,
+        ),
+      );
+      await supabase
+        .from("messages")
+        .update({ read_at: now })
+        .eq("recipient_id", user.id)
+        .eq("sender_id", userId)
+        .is("read_at", null);
+    }
     // Also clear the notifications-bell counter for DM notifications from this peer.
     await supabase
       .from("notifications")
@@ -548,6 +604,10 @@ export default function ThreadPage() {
           140,
         )
       : null;
+    if (peerDmBlockedReason) {
+      toast.error(peerDmBlockedReason);
+      return;
+    }
     setText("");
     textRef.current = "";
     if (userId) {
@@ -886,17 +946,6 @@ export default function ThreadPage() {
     }
   };
 
-  const sendDemoVN = async () => {
-    try {
-      const blob = generateSyntheticVoiceNoteBlob(3.0);
-      const file = new File([blob], `voice-demo-${Date.now()}.wav`, { type: "audio/wav" });
-      await uploadAndSend(file, "audio");
-      toast.success("Demo voice note sent!");
-    } catch {
-      toast.error("Could not send demo voice note");
-    }
-  };
-
   const togglePlayVnDraft = () => {
     if (!vnDraft) return;
     if (vnDraftPlaying) {
@@ -1138,17 +1187,6 @@ export default function ThreadPage() {
     });
     setActiveReactionMsgId(null);
     toast(`Reacted with ${emoji}`);
-  };
-
-  const simulatePeerNotificationNow = () => {
-    if (!other) return;
-    triggerNotchNotification({
-      kind: "message",
-      title: `${other.display_name} sent a flick`,
-      message: "Check out this new photo flick! Tap to view directly ⚡️",
-      actor: other,
-      url: `/messages/${other.id}`,
-    });
   };
 
   const copyToClipboard = (val: string, label = "Text") => {
@@ -1869,7 +1907,7 @@ export default function ThreadPage() {
                     >
                       {mine && (
                         <span className="flex items-center gap-0.5">
-                          {m.read_at ? (
+                          {myReadReceipts && m.read_at ? (
                             <>
                               <span className="text-[9px] font-medium text-snap">Read</span>
                               <span title="Read" className="inline-flex">
@@ -2340,20 +2378,6 @@ export default function ThreadPage() {
                   </button>
                 </div>
               </div>
-
-              <div className="pt-2 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => {
-                    simulatePeerNotificationNow();
-                    setShowSettings(false);
-                  }}
-                  className="w-full py-2.5 rounded-xl bg-snap text-black font-bold text-xs flex items-center justify-center gap-2"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  Test Notification Alert
-                </button>
-              </div>
             </motion.div>
           </motion.div>
         )}
@@ -2391,9 +2415,6 @@ export default function ThreadPage() {
           callId={activeCall.callId}
           isInitiator={true}
           onClose={(durationSec) => {
-            if (activeCall.callId) {
-              callService.endCall(activeCall.callId, other.id);
-            }
             setActiveCall((c) => ({ ...c, open: false, callId: undefined }));
             if (durationSec && durationSec > 0 && user && userId) {
               const mins = Math.floor(durationSec / 60);
@@ -2414,7 +2435,6 @@ export default function ThreadPage() {
         errorInfo={micErrorInfo}
         onClose={() => setMicModalOpen(false)}
         onRetry={retryMicPermission}
-        onSendDemoVN={sendDemoVN}
       />
 
       <MediaViewerModal

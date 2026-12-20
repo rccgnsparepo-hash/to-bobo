@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { Avatar } from "./Avatar";
 import { toast } from "sonner";
+import { copyAppLink, getPostShareUrl, sanitizeShareUrl } from "@/lib/appLinks";
 
 type Profile = { id: string; handle: string; display_name: string; avatar_url: string | null };
 
@@ -13,11 +14,15 @@ export function ShareSheet({
   onClose,
   postId,
   postPreview,
+  customUrl,
+  shareLabel,
 }: {
   open: boolean;
   onClose: () => void;
   postId: string;
   postPreview: string;
+  customUrl?: string;
+  shareLabel?: string;
 }) {
   const { user } = useAuth();
   const [people, setPeople] = useState<Profile[]>([]);
@@ -36,7 +41,9 @@ export function ShareSheet({
     [people, q],
   );
 
-  const link = `${window.location.origin}/?p=${postId}`;
+  const link = customUrl
+    ? sanitizeShareUrl(customUrl, postId ? `/post/${postId}` : "/")
+    : getPostShareUrl(postId);
 
   const sendTo = async (peer: Profile) => {
     if (!user) return;
@@ -44,15 +51,17 @@ export function ShareSheet({
     await supabase.from("messages").insert({
       sender_id: user.id,
       recipient_id: peer.id,
-      content: `Flick: ${postPreview.slice(0, 80)}\n${link}`,
+      content: `${shareLabel || "Flick"}: ${postPreview.slice(0, 80)}\n${link}`,
     });
     toast.success(`Sent to @${peer.handle}`);
   };
 
   const copy = async () => {
-    await navigator.clipboard.writeText(link);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    const ok = await copyAppLink(link, "Flick link copied");
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    }
   };
 
   return (

@@ -116,7 +116,7 @@ export function CreateClassModal({
                   Launch Live Lecture
                 </h3>
                 <p className="text-xs font-mono text-zinc-400">
-                  Campus Lecture Hub · Real-Time Slide & Voice Room
+                  Campus Lecture Hub · Live Class & Voice Room
                 </p>
               </div>
             </div>

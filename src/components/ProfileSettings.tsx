@@ -24,13 +24,17 @@ import {
   HardDrive,
   RefreshCw,
   Film,
+  VolumeX,
 } from "lucide-react";
+import { useEffect } from "react";
 import { useAuth } from "@/lib/auth";
 import { usePremium } from "@/lib/premium";
 import { UpgradeModal } from "./UpgradeModal";
 import { PushStatusCard } from "./PushStatusCard";
 import { SettingsDetail, type SettingsPanel } from "./settings/SettingsDetail";
 import { useAppPrefs } from "@/lib/appPrefs";
+import { soundEngine } from "@/lib/soundEngine";
+import { notificationAudio } from "@/lib/notificationAudio";
 
 type Item = {
   icon: React.ComponentType<{ className?: string }>;
@@ -48,17 +52,37 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [panel, setPanel] = useState<SettingsPanel | null>(null);
   const [search, setSearch] = useState("");
+  const [soundOn, setSoundOn] = useState(() => soundEngine.isSoundEnabled());
+  const [voiceOn, setVoiceOn] = useState(() => notificationAudio.isVoiceEnabled());
+
+  useEffect(() => {
+    const syncAudio = () => {
+      setSoundOn(soundEngine.isSoundEnabled());
+      setVoiceOn(notificationAudio.isVoiceEnabled());
+    };
+    window.addEventListener("flick:sound-pref-updated", syncAudio);
+    window.addEventListener("flick:voice-pref-updated", syncAudio);
+    return () => {
+      window.removeEventListener("flick:sound-pref-updated", syncAudio);
+      window.removeEventListener("flick:voice-pref-updated", syncAudio);
+    };
+  }, []);
 
   const sections: { title: string; items: Item[] }[] = [
     {
       title: "How you use Flick",
       items: [
-        { icon: RefreshCw, label: "App Updates & Hot Reload", sub: "Instant over-the-air updates & reload", onClick: () => setPanel("updates") },
-        { icon: Film, label: "Replay Intro Animation", sub: "Watch the cinematic launch intro", onClick: () => { onClose(); navigate("/intro"); } },
+        { icon: RefreshCw, label: "App Refresh", sub: "Refresh files & clear cache", onClick: () => setPanel("updates") },
+        { icon: Film, label: "Welcome Screen", sub: "View launch screen", onClick: () => { onClose(); navigate("/intro"); } },
         { icon: Bookmark, label: "Saved", sub: "View collection", onClick: () => setPanel("saved") },
         { icon: Archive, label: "Archive", sub: String(prefs.archivedPosts?.length ?? 0), onClick: () => setPanel("archive") },
         { icon: Activity, label: "Your activity", onClick: () => setPanel("activity") },
-        { icon: Bell, label: "Notifications", sub: "Push & in-app alerts", onClick: () => setPanel("notifications") },
+        {
+          icon: Bell,
+          label: "Notifications",
+          sub: !soundOn && !voiceOn ? "Muted" : "Alerts on",
+          onClick: () => setPanel("notifications"),
+        },
         { icon: Clock, label: "Time management", sub: prefs.dailyLimitMin ? `${prefs.dailyLimitMin}m limit` : "Track stats", onClick: () => setPanel("time") },
         { icon: HardDrive, label: "Media & storage", sub: "Auto-download & cache", onClick: () => setPanel("mediaStorage") },
         { icon: Tablet, label: "Flick for tablets & PC", sub: "Layout & shortcuts", onClick: () => setPanel("tablet") },
@@ -70,7 +94,7 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
         {
           icon: BarChart3,
           label: "Creator Insights",
-          sub: "Views, trends & activity heatmap",
+          sub: "Views and trends",
           onClick: () => {
             onClose();
             navigate("/creator-insights");
@@ -94,6 +118,7 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
         { icon: Lock, label: "Account privacy", sub: prefs.privateAccount ? "Private" : "Public", onClick: () => setPanel("privacy") },
         { icon: Star, label: "Close Friends", sub: String(prefs.closeFriends?.length ?? 0), onClick: () => setPanel("closeFriends") },
         { icon: EyeOff, label: "Hide story", sub: `${prefs.hiddenStoryUsers?.length ?? 0} hidden`, onClick: () => setPanel("hideStory") },
+        { icon: VolumeX, label: "Muted chats & accounts", sub: "Manage mutes", onClick: () => setPanel("muted") },
         { icon: Slash, label: "Blocked", sub: "Manage blocks", onClick: () => setPanel("blocked") },
       ],
     },

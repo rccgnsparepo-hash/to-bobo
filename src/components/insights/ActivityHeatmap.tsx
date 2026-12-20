@@ -341,12 +341,7 @@ export function ActivityHeatmap({ postsData = [], isVerified = false }: Activity
         <div>
           <div className="flex items-center gap-2">
             <h3 className="font-display text-lg tracking-tight flex items-center gap-2">
-              <span>Audience Activity & Heatmap</span>
-              {isVerified && (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-400/30 text-[10px] font-bold">
-                  D3 Engine Active
-                </span>
-              )}
+              <span>Audience Activity &amp; Heatmap</span>
             </h3>
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
