@@ -19,7 +19,7 @@ type Body = {
   title?: string;
   message?: string;
   url?: string;
-  actor?: { id?: string; handle?: string; display_name?: string } | null;
+  actor?: { id?: string; handle?: string; display_name?: string; avatar_url?: string | null } | null;
   data?: Record<string, unknown>;
   recipients?: string[];
   dedupe_id?: string;
@@ -28,25 +28,39 @@ type Body = {
 const ONESIGNAL_APP_ID = Deno.env.get('ONESIGNAL_APP_ID');
 const ONESIGNAL_REST_API_KEY = Deno.env.get('ONESIGNAL_REST_API_KEY');
 const NOTIFY_WEBHOOK_URL = Deno.env.get('NOTIFY_WEBHOOK_URL');
-const APP_ORIGIN = (Deno.env.get('PUBLIC_APP_URL') ?? 'https://snap-spark-x.lovable.app').replace(/\/$/, '');
+const APP_ORIGIN = (Deno.env.get('PUBLIC_APP_URL') ?? 'https://itzflick.vercel.app').replace(/\/$/, '');
 
-/** kind + resource -> in-app path. Mirrors src/lib/native/deepLink.ts. */
+function channelFor(kind: Body['kind']): string {
+  switch (kind) {
+    case 'message':
+      return 'messages';
+    case 'like':
+    case 'reaction':
+      return 'likes';
+    case 'story':
+      return 'stories';
+    default:
+      return 'posts';
+  }
+}
+
 function pathFor(kind: Body['kind'], id?: string | null): string {
   switch (kind) {
     case 'message':
-    case 'typing': return id ? `/messages/${id}` : '/messages';
-    case 'story': return id ? `/?story=${encodeURIComponent(id)}` : '/';
+    case 'typing':
+      return id ? `/messages/${id}` : '/messages';
+    case 'story':
+      return id ? `/?story=${encodeURIComponent(id)}` : '/';
     case 'post':
     case 'like':
     case 'comment':
     case 'reaction':
     case 'mention':
-    case 'verification':
-    case 'system':
-    case 'other':
+      return id ? `/post/${encodeURIComponent(id)}` : '/';
     case 'follow':
-      return id ? `/?post=${encodeURIComponent(id)}` : '/';
-    default: return '/';
+      return id ? `/u/${encodeURIComponent(id)}` : '/';
+    default:
+      return '/';
   }
 }
 
@@ -55,16 +69,16 @@ const defaultTitle = (k: Body['kind'], who: string) => {
     case 'post': return `${who} just flicked`;
     case 'message': return `${who} sent a message`;
     case 'story': return `${who} posted a story`;
-    case 'comment': return `${who} commented`;
+    case 'comment': return `${who} commented on your flick`;
     case 'like': return `${who} liked your flick`;
-    case 'typing': return `${who} is typing…`;
+    case 'reaction': return `${who} reacted to your flick`;
+    case 'follow': return `${who} started following you`;
     case 'mention': return `${who} mentioned you`;
     case 'verification': return `${who} updated verification`;
-    default: return `${who} updated something`;
+    default: return `${who} sent an update`;
   }
 };
 
-/** POST with bounded exponential backoff; retries only on network errors / 5xx / 429. */
 async function postWithRetry(url: string, init: RequestInit, attempts = 3): Promise<{ ok: boolean; body: string }> {
   let last = '';
   for (let i = 0; i < attempts; i++) {
@@ -86,6 +100,30 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   try {
     const body = (await req.json()) as Body;
+
+    // Never push typing indicators
+    if (body.kind === 'typing') {
+      return new Response(JSON.stringify({ ok: true, skipped: 'typing' }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    }
+
+    const actorId = body.actor?.id ?? null;
+    const hadExplicitRecipients = Array.isArray(body.recipients) && body.recipients.length > 0;
+    // Strictly remove actor from targets so users NEVER receive push notifications for their own actions
+    const targets = hadExplicitRecipients
+      ? Array.from(new Set(body.recipients!.filter((r) => Boolean(r) && r !== actorId)))
+      : [];
+
+    // Critical fix: NEVER fall back to broadcasting to "Total Subscriptions" when explicit recipients were emptied
+    if (hadExplicitRecipients && targets.length === 0) {
+      return new Response(JSON.stringify({ ok: true, attempted: 0, delivered: 0, skipped: 'no_non_self_recipients' }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    }
+
     const who = body.actor?.display_name || body.actor?.handle || 'Someone';
     const title = body.title ?? defaultTitle(body.kind, who);
     const message = body.message ?? '';
@@ -95,6 +133,7 @@ Deno.serve(async (req) => {
       message,
       url: body.url ?? null,
       actor: body.actor ?? null,
+      recipients: targets,
       data: body.data ?? {},
       at: new Date().toISOString(),
     };
@@ -107,10 +146,10 @@ Deno.serve(async (req) => {
         body: JSON.stringify(payload),
       }));
     }
-    if (ONESIGNAL_APP_ID && ONESIGNAL_REST_API_KEY && body.kind !== 'typing') {
-      const targets = (body.recipients ?? []).filter((r) => r && r !== body.actor?.id);
+
+    if (ONESIGNAL_APP_ID && ONESIGNAL_REST_API_KEY) {
       const kind = body.kind;
-      const senderId = (body.data as { senderId?: string } | undefined)?.senderId ?? body.actor?.id ?? null;
+      const senderId = (body.data as { senderId?: string } | undefined)?.senderId ?? actorId ?? null;
       const resourceId =
         (body.data as { message_id?: string; post_id?: string; story_id?: string; senderId?: string } | undefined)?.message_id ??
         (body.data as { message_id?: string; post_id?: string; story_id?: string; senderId?: string } | undefined)?.post_id ??
@@ -120,18 +159,24 @@ Deno.serve(async (req) => {
       const relPath =
         body.url && body.url.startsWith('/')
           ? body.url
-          : kind === 'typing'
-            ? `/messages/${senderId ?? ''}`
-            : pathFor(kind, resourceId);
-      const effectiveOrigin = (body.data as { app_origin?: string })?.app_origin || APP_ORIGIN;
-      const launchUrl = body.url && /^https?:\/\//.test(body.url) ? body.url : `${effectiveOrigin}${relPath}`;
+          : pathFor(kind, resourceId);
+
+      const rawOrigin = (body.data as { app_origin?: string } | undefined)?.app_origin;
+      const effectiveOrigin =
+        rawOrigin && /^https?:\/\//.test(rawOrigin) ? rawOrigin.replace(/\/$/, '') : APP_ORIGIN;
+      const launchUrl =
+        body.url && /^https?:\/\//.test(body.url) ? body.url : `${effectiveOrigin}${relPath}`;
+
       const deepLinkData = {
-        type: body.kind,
+        type: kind,
+        kind,
         resourceId,
         senderId,
+        actorId,
         deepLink: relPath,
+        url: relPath,
         title,
-        body: kind === 'typing' ? 'Typing…' : message || title,
+        body: message || title,
         timestamp: payload.at,
         dedupe_id: body.dedupe_id ?? null,
       };
@@ -139,27 +184,28 @@ Deno.serve(async (req) => {
       const osPayload: Record<string, unknown> = {
         app_id: ONESIGNAL_APP_ID,
         headings: { en: title },
-        contents: { en: kind === 'typing' ? 'Typing…' : message || title },
+        contents: { en: message || title },
         url: launchUrl,
         web_url: launchUrl,
         app_url: `flick:${relPath}`,
         data: deepLinkData,
         collapse_id: body.dedupe_id ?? undefined,
-        android_channel_id: kind === 'typing' ? 'messages' : (kind === 'message' ? 'messages' : 'posts'),
-        chrome_web_icon: `${effectiveOrigin}/icon-192.png`,
+        web_push_topic: kind === 'message' && senderId ? `dm-${senderId}` : body.dedupe_id ?? undefined,
+        android_channel_id: channelFor(kind),
+        chrome_web_icon: body.actor?.avatar_url || `${effectiveOrigin}/icon-192.png`,
         chrome_web_badge: `${effectiveOrigin}/icon-192.png`,
-        priority: 10,
+        priority: kind === 'message' || kind === 'mention' ? 10 : 6,
+        ttl: kind === 'message' ? 86400 : 21600,
       };
 
-      if (targets.length) {
-        // Modern OneSignal User model (SDK v16)
-        (osPayload as any).include_aliases = { external_id: targets };
-        (osPayload as any).target_channel = 'push';
-        // Legacy fallback
-        (osPayload as any).include_external_user_ids = targets;
-        (osPayload as any).channel_for_external_user_ids = 'push';
+      if (targets.length > 0) {
+        osPayload.include_aliases = { external_id: targets };
+        osPayload.target_channel = 'push';
+        osPayload.include_external_user_ids = targets;
+        osPayload.channel_for_external_user_ids = 'push';
       } else {
-        (osPayload as any).included_segments = ['Total Subscriptions', 'Subscribed Users'];
+        // Only broadcast when no explicit recipients were supplied (e.g., global announcement)
+        osPayload.included_segments = ['Total Subscriptions', 'Subscribed Users'];
       }
 
       tasks.push(postWithRetry('https://onesignal.com/api/v1/notifications', {
@@ -182,4 +228,3 @@ Deno.serve(async (req) => {
     });
   }
 });
-

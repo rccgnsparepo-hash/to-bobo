@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { triggerNotchNotification } from "@/lib/notchNotification";
+import { setNotchActiveUserId, triggerNotchNotification } from "@/lib/notchNotification";
 import { notificationAudio } from "@/lib/notificationAudio";
 import { soundEngine } from "@/lib/soundEngine";
 import { triggerLightHaptic } from "@/lib/haptics";
@@ -141,6 +141,9 @@ export function initRealtimePushEngine({
 }: RealtimeNotificationsOptions): () => void {
   if (!userId) return () => {};
 
+  // Track active signed-in user so local notch banners never notify them of their own actions
+  setNotchActiveUserId(userId);
+
   // Ensure service worker is prepped for background notifications
   ensureServiceWorkerRegistration();
 
@@ -266,8 +269,9 @@ export function initRealtimePushEngine({
       return;
     }
 
-    // 2. Play notification sound chime and optional voice announcement
-    if (soundEngine.isSoundEnabled() || notificationAudio.isVoiceEnabled()) {
+    // 2. Play notification sound directly ONLY when app is backgrounded
+    //    (foreground banner plays its own chime/voice inside NotchNotification)
+    if (!isAppVisible && (soundEngine.isSoundEnabled() || notificationAudio.isVoiceEnabled())) {
       void notificationAudio.playNotificationAudio("message", {
         id: senderId,
         display_name: senderName,
@@ -276,7 +280,7 @@ export function initRealtimePushEngine({
       });
     }
 
-    // 3. Big Prominent In-App Push Notification Banner (Visible on Home, News, Me, Explore, etc.)
+    // 3. In-app banner (only visible while user is inside Flick)
     triggerNotchNotification({
       kind: "message",
       title: senderName,
@@ -290,10 +294,10 @@ export function initRealtimePushEngine({
       url: threadUrl,
     });
 
-    // 4. Smart OS Desktop / Mobile Push Notification (focus, cross-tab & coalescing handled in smartPush)
+    // 4. External OS Push Notification (Windows .exe / Android APK / Web SW / Browser)
     void sendSmartNativeNotification({
       kind: "message",
-      title: `${senderName} sent you a Flick ⚡️`,
+      title: senderName,
       body: messagePreview,
       icon: senderAvatar,
       tag: `dm-${senderId}`,
@@ -305,7 +309,7 @@ export function initRealtimePushEngine({
       },
     });
 
-    // 5. Refresh notification inbox state (unread DM counter was already incremented once above)
+    // 5. Refresh notification inbox state
     window.dispatchEvent(new Event("flick:notifications-updated"));
   };
 
@@ -454,7 +458,8 @@ export function initRealtimePushEngine({
           data?: Record<string, unknown>;
         };
 
-        if (!n || !n.id || n.actor_id === userId) return;
+        const metaSender = (n.data as { senderId?: string; actorId?: string } | undefined);
+        if (!n || !n.id || n.actor_id === userId || metaSender?.senderId === userId || metaSender?.actorId === userId) return;
         if (isDuplicate(`notif-${n.id}`)) return;
 
         // Fetch actor info
@@ -533,8 +538,10 @@ export function initRealtimePushEngine({
           window.dispatchEvent(new Event("flick:notifications-updated"));
         }
 
-        // Sound chime
-        if (soundEngine.isSoundEnabled() || notificationAudio.isVoiceEnabled()) {
+        // Sound chime directly only when backgrounded (NotchNotification plays foreground sound)
+        const isForegroundVisible =
+          typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
+        if (!isForegroundVisible && (soundEngine.isSoundEnabled() || notificationAudio.isVoiceEnabled())) {
           void notificationAudio.playNotificationAudio(kind, actorInfo);
         }
 

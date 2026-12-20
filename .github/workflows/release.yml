@@ -1,26 +1,22 @@
-name: Create GitHub Release with Android APK
+name: Unified Release (Android APK + Windows EXE)
 
 on:
   push:
     tags:
       - "v*"
-    branches:
-      - main
-      - master
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release Tag Name (e.g. v1.0.0)"
+        description: "Release Tag Name (e.g. v1.2.0)"
         required: false
         default: "v1.0.0"
 
 permissions:
   contents: write
-  packages: write
 
 jobs:
-  release:
-    name: Build APK & Publish to GitHub Releases
+  build-android:
+    name: Build Android APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -34,53 +30,147 @@ jobs:
           node-version: "22"
           cache: "npm"
 
-      - name: Verify Node.js
-        run: |
-          echo "Node: $(node -v)"
-          echo "NPM: $(npm -v)"
-
       - name: Setup Java 21 JDK
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
           java-version: "21"
+          cache: "gradle"
 
       - name: Install dependencies
-        run: npm ci || npm install
+        run: npm ci || npm install --legacy-peer-deps
+
+      - name: Configure optional Firebase push config (google-services.json)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" | base64 -d > android/app/google-services.json 2>/dev/null || printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          fi
 
       - name: Build web application
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://lyuwkxfqgknaddmmigek.supabase.co' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx5dXdreGZxZ2tuYWRkbW1pZ2VrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3MDc0MjcsImV4cCI6MjA5NDI4MzQyN30.kn51u7xeL8MLJgxdvi4-dmvmFXss8Je9ASgp595ESio' }}
+          VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID || 'lyuwkxfqgknaddmmigek' }}
+          VITE_ONESIGNAL_APP_ID: ${{ secrets.VITE_ONESIGNAL_APP_ID }}
         run: npm run build
 
       - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Decode optional Android release keystore
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          node -v
-          npx cap sync android
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Assemble Android APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.has_keystore == 'true' && 'release.keystore' || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag_name || format('1.0.{0}', github.run_number) }}
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
 
-      - name: Prepare Release Artifacts
+      - name: Stage APK
         run: |
           mkdir -p release-assets
-          if [ -f "android/app/build/outputs/apk/debug/app-debug.apk" ]; then
-            cp "android/app/build/outputs/apk/debug/app-debug.apk" "release-assets/flick-app-debug.apk"
-            cp "android/app/build/outputs/apk/debug/app-debug.apk" "release-assets/flick-app-latest.apk"
+          if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp "android/app/build/outputs/apk/release/app-release.apk" "release-assets/Flick-Android.apk"
+          else
+            cp "android/app/build/outputs/apk/debug/app-debug.apk" "release-assets/Flick-Android.apk"
           fi
-          ls -la release-assets/
 
-      - name: Publish to GitHub Releases
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-apk
+          path: release-assets/Flick-Android.apk
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows EXEs
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          rm -f package-lock.json
+          npm install --legacy-peer-deps
+          npm install --no-save @rollup/rollup-win32-x64-msvc@4.64.6
+
+      - name: Build Web SPA
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://lyuwkxfqgknaddmmigek.supabase.co' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx5dXdreGZxZ2tuYWRkbW1pZ2VrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3MDc0MjcsImV4cCI6MjA5NDI4MzQyN30.kn51u7xeL8MLJgxdvi4-dmvmFXss8Je9ASgp595ESio' }}
+          VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID || 'lyuwkxfqgknaddmmigek' }}
+          VITE_ONESIGNAL_APP_ID: ${{ secrets.VITE_ONESIGNAL_APP_ID }}
+        run: npm run build
+
+      - name: Build Windows Setup & Portable EXE
+        run: npx electron-builder --win nsis portable --x64 --publish never
+
+      - name: Upload Windows EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-exe
+          path: |
+            release/Flick-Setup-*.exe
+            release/Flick-Portable-*.exe
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Unified GitHub Release
+    needs: [build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android-apk
+          path: dist-release
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows-exe
+          path: dist-release
+
+      - name: List combined release assets
+        run: ls -lh dist-release/
+
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag_name || format('v1.0.{0}', github.run_number) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Flick Release {0}', github.ref_name) || format('Flick Release v1.0.{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Flick Release {0}', github.ref_name) || format('Flick Release {0}', inputs.tag_name || format('v1.0.{0}', github.run_number)) }}
           draft: false
           prerelease: false
           generate_release_notes: true
-          files: |
-            release-assets/*.apk
-            android/app/build/outputs/apk/debug/app-debug.apk
+          files: dist-release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

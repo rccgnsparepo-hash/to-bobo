@@ -24,7 +24,7 @@ export type NotifyInput = {
   url?: string;
   actor?: { id?: string; handle?: string | null; display_name?: string | null; avatar_url?: string | null } | null;
   data?: Record<string, unknown>;
-  /** Specific recipients to drop into the in-app inbox. Empty/undefined = broadcast (just webhook/onesignal). */
+  /** Specific recipients to drop into the in-app inbox. Empty/undefined = broadcast (only for system/public posts). */
   recipients?: string[];
   /** Optional stable dedupe id so the same logical event won't show twice. */
   dedupe_id?: string | null;
@@ -137,20 +137,36 @@ async function insertInboxRowsIfNeeded(rows: any[]) {
 const recentLocalNotifications = new Map<string, number>();
 
 export async function notify(input: NotifyInput) {
-  // STRICT RULE: Typing must NEVER create database rows, push notifications, or OS alerts
+  // Typing must never create database rows, push notifications, or OS alerts
   if (input.kind === "typing") {
     return;
   }
 
+  const actorId = input.actor?.id ?? null;
+  const hadExplicitRecipients = Array.isArray(input.recipients) && input.recipients.length > 0;
+  // Strictly strip the actor from their own recipients list so a user can NEVER notify themselves
+  const cleanRecipients = hadExplicitRecipients
+    ? Array.from(new Set(input.recipients!.filter((r) => Boolean(r) && r !== actorId)))
+    : [];
+
+  // If caller targeted specific user(s) and none remain after removing self, stop immediately.
+  if (hadExplicitRecipients && cleanRecipients.length === 0) {
+    return;
+  }
+
+  const sanitizedInput: NotifyInput = {
+    ...input,
+    recipients: cleanRecipients,
+  };
+
   // Deduplication check: prevent duplicate notifications for the same logical event
-  if (input.dedupe_id) {
-    const last = recentLocalNotifications.get(input.dedupe_id);
+  if (sanitizedInput.dedupe_id) {
+    const last = recentLocalNotifications.get(sanitizedInput.dedupe_id);
     const now = Date.now();
     if (last && now - last < 15000) {
-      return; // Already notified recently
+      return;
     }
-    recentLocalNotifications.set(input.dedupe_id, now);
-    // Cleanup old keys
+    recentLocalNotifications.set(sanitizedInput.dedupe_id, now);
     if (recentLocalNotifications.size > 200) {
       for (const [k, t] of recentLocalNotifications.entries()) {
         if (now - t > 30000) recentLocalNotifications.delete(k);
@@ -159,150 +175,156 @@ export async function notify(input: NotifyInput) {
   }
 
   try {
-    const who = input.actor?.display_name ?? input.actor?.handle ?? "Someone";
+    const who = sanitizedInput.actor?.display_name ?? sanitizedInput.actor?.handle ?? "Someone";
     const fallbackTitle =
-      input.kind === "like"
+      sanitizedInput.kind === "like"
         ? `${who} liked your flick`
-        : input.kind === "comment"
+        : sanitizedInput.kind === "comment"
           ? `${who} commented on your flick`
-          : input.kind === "message"
-            ? `${who} sent you a Flick ⚡️`
-            : input.kind === "story"
-              ? `${who} posted a story`
-              : input.kind === "post"
-                ? `${who} just flicked`
-                : input.kind === "mention"
-                  ? `${who} mentioned you`
-                  : input.kind === "follow"
-                    ? `${who} is now flicking you`
-                    : input.kind === "verification"
-                      ? `${who} updated verification`
-                      : `${who} updated something`;
+          : sanitizedInput.kind === "reaction"
+            ? `${who} reacted to your flick`
+            : sanitizedInput.kind === "message"
+              ? `${who} sent you a message`
+              : sanitizedInput.kind === "story"
+                ? `${who} posted a story`
+                : sanitizedInput.kind === "post"
+                  ? `${who} just flicked`
+                  : sanitizedInput.kind === "mention"
+                    ? `${who} mentioned you`
+                    : sanitizedInput.kind === "follow"
+                      ? `${who} started following you`
+                      : sanitizedInput.kind === "verification"
+                        ? `${who} updated verification`
+                        : `${who} sent an update`;
 
-    // In-app inbox rows (only for known recipients, never the actor themselves).
-    if (input.recipients?.length) {
-      const actorId = input.actor?.id ?? null;
-      const rows = input.recipients
-        .filter((r) => r && r !== actorId)
-        .map((user_id) => ({
-          user_id,
-          actor_id: actorId,
-          kind: input.kind,
-          title: input.title ?? fallbackTitle,
-          body: input.message ?? null,
-          url: input.url ?? null,
-          data: { ...(input.data ?? {}), dedupe_id: input.dedupe_id ?? null } as never,
-        }));
-      if (rows.length) await insertInboxRowsIfNeeded(rows);
+    // 1. Insert in-app inbox rows strictly for OTHER users (never actor themselves)
+    if (cleanRecipients.length > 0) {
+      const rows = cleanRecipients.map((user_id) => ({
+        user_id,
+        actor_id: actorId,
+        kind: sanitizedInput.kind,
+        title: sanitizedInput.title ?? fallbackTitle,
+        body: sanitizedInput.message ?? null,
+        url: sanitizedInput.url ?? null,
+        data: { ...(sanitizedInput.data ?? {}), dedupe_id: sanitizedInput.dedupe_id ?? null } as never,
+      }));
+      await insertInboxRowsIfNeeded(rows);
     }
 
-    let shouldShowNotchLocally = isNotificationCategoryEnabled(input.kind);
+    // 2. Only show a local banner / OS notification if the current signed-in user is NOT the actor
+    //    AND is actually an intended recipient.
+    let shouldShowNotchLocally = isNotificationCategoryEnabled(sanitizedInput.kind);
     try {
       const { data: authData } = await supabase.auth.getUser();
       const currentUserId = authData?.user?.id ?? null;
-      const actorId = input.actor?.id ?? null;
 
-      if (currentUserId && actorId && actorId === currentUserId) shouldShowNotchLocally = false;
-
-      // Filter: If user is not following the actor, do not show notifications concerning that actor (unless system or direct DM)
-      if (currentUserId && actorId && actorId !== currentUserId) {
-        if (!["system", "message", "follow"].includes(input.kind)) {
-          try {
-            const raw = localStorage.getItem(`flick:flicking:${currentUserId}`);
-            const following = raw ? (JSON.parse(raw) as string[]) : [];
-            if (!following.includes(actorId)) {
-              shouldShowNotchLocally = false;
-            }
-          } catch {}
-        }
+      if (!currentUserId) {
+        shouldShowNotchLocally = false;
+      } else if (actorId && actorId === currentUserId) {
+        // NEVER notify yourself for your own post, like, reaction, comment, follow, or message
+        shouldShowNotchLocally = false;
+      } else if (hadExplicitRecipients && !cleanRecipients.includes(currentUserId)) {
+        // Current user is not a recipient of this event (e.g. sender triggering DM/like to someone else)
+        shouldShowNotchLocally = false;
+      } else if (actorId && !["system", "message", "follow", "like", "comment", "reaction", "mention"].includes(sanitizedInput.kind)) {
+        // For passive feed posts/stories, respect following list
+        try {
+          const raw = localStorage.getItem(`flick:flicking:${currentUserId}`);
+          const following = raw ? (JSON.parse(raw) as string[]) : [];
+          if (!following.includes(actorId)) {
+            shouldShowNotchLocally = false;
+          }
+        } catch {}
       }
 
-      if (input.kind === "message" && currentUserId) {
+      if (shouldShowNotchLocally && sanitizedInput.kind === "message" && currentUserId) {
         try {
           const loc = typeof window !== "undefined" ? window.location.pathname : "";
-          const sender = (input.data as any)?.senderId ?? input.actor?.id ?? null;
+          const sender = (sanitizedInput.data as any)?.senderId ?? actorId ?? null;
           if (sender && loc && loc.startsWith(`/messages/${sender}`)) {
             shouldShowNotchLocally = false;
           }
         } catch {}
       }
-    } catch {}
+    } catch {
+      shouldShowNotchLocally = false;
+    }
 
     if (shouldShowNotchLocally) {
-      const newsData = input.data as
+      const newsData = sanitizedInput.data as
         | { post_id?: string; news_category?: string; urgency?: string; institution?: string }
         | undefined;
       const isInstitutionalNews = Boolean(newsData?.news_category);
 
       if (isInstitutionalNews) {
-        const postIdFromUrl = input.url?.match(/[?&]post=([^&]+)/)?.[1];
+        const postIdFromUrl = sanitizedInput.url?.match(/[?&]post=([^&]+)/)?.[1];
         const postId = newsData?.post_id || postIdFromUrl || undefined;
         window.dispatchEvent(
           new CustomEvent("flick:institutional-news-alert", {
             detail: {
-              id: postId || input.dedupe_id || `inst-${Date.now()}`,
+              id: postId || sanitizedInput.dedupe_id || `inst-${Date.now()}`,
               postId,
               category: newsData?.news_category,
-              institutionName: newsData?.institution || input.actor?.display_name,
+              institutionName: newsData?.institution || sanitizedInput.actor?.display_name,
               urgency: newsData?.urgency === "breaking" ? "breaking" : "standard",
-              headline: input.message || input.title || "Official Bulletin",
+              headline: sanitizedInput.message || sanitizedInput.title || "Official Bulletin",
               body: "",
-              url: input.url,
-              author: input.actor ?? null,
+              url: sanitizedInput.url,
+              author: sanitizedInput.actor ?? null,
             },
           })
         );
-      } else {
+      } else if (sanitizedInput.kind !== "typing") {
         const notchKind: NotchNotificationItem["kind"] =
-          input.kind === "reaction"
+          sanitizedInput.kind === "reaction"
             ? "like"
-            : input.kind === "follow" || input.kind === "verification" || input.kind === "other"
+            : sanitizedInput.kind === "follow" || sanitizedInput.kind === "verification" || sanitizedInput.kind === "other"
               ? "system"
-              : input.kind;
+              : sanitizedInput.kind;
 
         triggerNotchNotification({
           kind: notchKind,
-          title: input.title ?? fallbackTitle,
-          message: input.message,
-          url: input.url,
-          actor: input.actor ?? undefined,
-          data: input.data,
+          title: sanitizedInput.title ?? fallbackTitle,
+          message: sanitizedInput.message,
+          url: sanitizedInput.url,
+          actor: sanitizedInput.actor ?? undefined,
+          data: sanitizedInput.data,
         });
         window.dispatchEvent(new Event("flick:notifications-updated"));
       }
 
       void sendSmartNativeNotification({
-        kind: input.kind,
-        title: input.title ?? fallbackTitle,
-        body: input.message ?? "",
-        url: input.url,
-        icon: input.actor?.avatar_url,
+        kind: sanitizedInput.kind,
+        title: sanitizedInput.title ?? fallbackTitle,
+        body: sanitizedInput.message ?? "",
+        url: sanitizedInput.url,
+        icon: sanitizedInput.actor?.avatar_url,
         tag:
-          input.dedupe_id ||
-          `${input.kind}:${input.data ? JSON.stringify(input.data).slice(0, 60) : ""}`,
+          sanitizedInput.dedupe_id ||
+          `${sanitizedInput.kind}:${sanitizedInput.data ? JSON.stringify(sanitizedInput.data).slice(0, 60) : ""}`,
         groupKey:
-          input.kind === "message"
-            ? `dm-${input.actor?.id || ""}`
-            : `${input.kind}-${input.url || ""}`,
+          sanitizedInput.kind === "message"
+            ? `dm-${actorId || ""}`
+            : `${sanitizedInput.kind}-${sanitizedInput.url || ""}`,
         urgency:
-          (input.data as { urgency?: string } | undefined)?.urgency === "breaking"
+          (sanitizedInput.data as { urgency?: string } | undefined)?.urgency === "breaking"
             ? "critical"
-            : input.kind === "message" || input.kind === "mention"
+            : sanitizedInput.kind === "message" || sanitizedInput.kind === "mention"
               ? "normal"
               : "low",
       });
     }
 
+    // 3. Dispatch to external push gateway (Web Push / OneSignal / Android FCM) for OTHER recipients
     if (!navigator.onLine) {
-      enqueue(input);
+      enqueue(sanitizedInput);
       return;
     }
-    const ok = await send(input);
-    if (!ok) enqueue(input);
+    const ok = await send(sanitizedInput);
+    if (!ok) enqueue(sanitizedInput);
     else void flushNotifyQueue();
   } catch (e) {
     console.warn("notify failed", e);
-    enqueue(input);
+    enqueue(sanitizedInput);
   }
 }
-

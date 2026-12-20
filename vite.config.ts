@@ -174,8 +174,10 @@ export default defineConfig({
       includeAssets: [
         "icon-192.png",
         "icon-512.png",
+        "icon-maskable-512.png",
         "apple-touch-icon.png",
         "offline.html",
+        "sw-push.js",
         "OneSignalSDKWorker.js",
         "robots.txt",
       ],
@@ -185,11 +187,12 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
+        importScripts: ["/sw-push.js"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/~oauth/, /^\/api\//, /^\/functions\//],
         globPatterns: ["**/*.{js,css,html,svg,png,ico,webp,woff2}"],
-        // Never let Workbox intercept the OneSignal SW file — it must be served fresh.
-        navigateFallbackAllowlist: [/^(?!\/OneSignalSDKWorker\.js).*/],
+        // Never let Workbox intercept push or OneSignal SW files — they must be served fresh.
+        navigateFallbackAllowlist: [/^(?!\/(OneSignalSDKWorker|sw-push)\.js).*/],
         runtimeCaching: [
           {
             // Google Fonts / CDN assets

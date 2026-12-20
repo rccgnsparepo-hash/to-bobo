@@ -158,23 +158,25 @@ export async function followUser(
       updated_at: new Date().toISOString(),
     });
 
-    // Notify target user that someone is now Flicking them
-    const who = actorProfile?.display_name || actorProfile?.handle || "A Flicker";
-    void notify({
-      kind: "follow",
-      title: `${who} is now flicking you ⚡️`,
-      message: "View their profile and flick back",
-      actor: actorProfile
-        ? {
-            id: currentUserId,
-            handle: actorProfile.handle ?? null,
-            display_name: actorProfile.display_name ?? null,
-          }
-        : { id: currentUserId },
-      recipients: [targetUserId],
-      url: `/u/${actorProfile?.handle || currentUserId}`,
-      dedupe_id: `follow:${currentUserId}:${targetUserId}`,
-    });
+    // Notify target user only if following someone else
+    if (targetUserId && targetUserId !== currentUserId) {
+      const who = actorProfile?.display_name || actorProfile?.handle || "A Flicker";
+      void notify({
+        kind: "follow",
+        title: `${who} is now following you`,
+        message: "View their profile",
+        actor: actorProfile
+          ? {
+              id: currentUserId,
+              handle: actorProfile.handle ?? null,
+              display_name: actorProfile.display_name ?? null,
+            }
+          : { id: currentUserId },
+        recipients: [targetUserId],
+        url: `/u/${actorProfile?.handle || currentUserId}`,
+        dedupe_id: `follow:${currentUserId}:${targetUserId}`,
+      });
+    }
 
     window.dispatchEvent(
       new CustomEvent(FLICKERS_EVENT, { detail: { targetUserId, followerId: currentUserId, action: "follow" } })

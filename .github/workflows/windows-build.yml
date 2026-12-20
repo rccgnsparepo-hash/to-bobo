@@ -3,55 +3,76 @@ name: Windows EXE Build & Release
 on:
   push:
     branches: [main, master]
+    tags:
+      - "v*"
   pull_request:
     branches: [main, master]
   workflow_dispatch:
 
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
 jobs:
   build-windows:
-    name: Build Windows Setup Wizard Installer
+    name: Build Windows Installer & Portable EXE
     runs-on: windows-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js (v22 for Electron build compatibility)
+      - name: Setup Node.js 22 LTS
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: "22"
 
       - name: Install dependencies
         shell: bash
         run: |
-          # Remove any Linux-generated lockfile to prevent npm bug #4828 on Windows
           rm -f package-lock.json
-          npm install
-          # Explicitly ensure Rollup Windows native binary is installed for Vite build
+          npm install --legacy-peer-deps
           npm install --no-save @rollup/rollup-win32-x64-msvc@4.64.6
 
-      - name: Build Web SPA (Connecting to Real Database)
+      - name: Build Web SPA
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://lyuwkxfqgknaddmmigek.supabase.co' }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx5dXdreGZxZ2tuYWRkbW1pZ2VrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3MDc0MjcsImV4cCI6MjA5NDI4MzQyN30.kn51u7xeL8MLJgxdvi4-dmvmFXss8Je9ASgp595ESio' }}
           VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID || 'lyuwkxfqgknaddmmigek' }}
+          VITE_ONESIGNAL_APP_ID: ${{ secrets.VITE_ONESIGNAL_APP_ID }}
         run: npm run build
 
-      - name: Build Windows Setup Wizard (NSIS Installer)
-        run: npx electron-builder --win nsis --publish never
+      - name: Build Windows Setup & Portable EXE
+        run: npx electron-builder --win nsis portable --x64 --publish never
 
-      - name: List Generated Installer
+      - name: List generated Windows executables
         shell: bash
-        run: |
-          echo "=== Generated Windows Setup Installer ==="
-          ls -lh release/Flick-Setup-*.exe || ls -lh release/
+        run: ls -lh release/*.exe
 
-      - name: Upload Windows Setup Installer
+      - name: Upload Windows EXE artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Flick-Windows-Setup-Installer
+          name: Flick-Windows-EXE
           path: |
-            release/*-Setup-*.exe
+            release/Flick-Setup-*.exe
+            release/Flick-Portable-*.exe
             release/*.blockmap
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Publish Windows EXEs to GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('windows-v1.0.{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Flick {0}', github.ref_name) || format('Flick Windows v1.0.{0}', github.run_number) }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            release/Flick-Setup-*.exe
+            release/Flick-Portable-*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

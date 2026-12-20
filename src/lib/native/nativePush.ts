@@ -3,80 +3,126 @@
 import { isNativePlatform } from "./platform";
 import { ensureNotificationChannels } from "./channels";
 import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
 import { triggerNotchNotification } from "@/lib/notchNotification";
 
 let pushInitialized = false;
+let activeNativeUserId: string | null = null;
+let cachedFcmToken: string | null = null;
+
+async function persistFcmToken(userId: string, token: string) {
+  try {
+    await (supabase as any)
+      .from("profiles")
+      .update({ fcm_token: token })
+      .eq("id", userId);
+  } catch {
+    /* optional column */
+  }
+  try {
+    await supabase.from("push_subscriptions").upsert(
+      {
+        user_id: userId,
+        endpoint: `fcm-android:${token}`,
+        p256dh: "fcm",
+        auth: "fcm",
+        user_agent: navigator.userAgent,
+        last_seen_at: new Date().toISOString(),
+      },
+      { onConflict: "endpoint" }
+    );
+  } catch {
+    /* optional table sync */
+  }
+}
 
 export async function setupNativeAndroidPush(userId?: string) {
-  if (!isNativePlatform() || pushInitialized) return;
+  if (!isNativePlatform()) return;
+  activeNativeUserId = userId || null;
+
+  // If already initialized and user switched accounts, just bind the cached token to the new user
+  if (pushInitialized) {
+    if (userId && cachedFcmToken) {
+      await persistFcmToken(userId, cachedFcmToken);
+    }
+    return;
+  }
   pushInitialized = true;
 
   try {
     const { PushNotifications } = await import("@capacitor/push-notifications");
     const { LocalNotifications } = await import("@capacitor/local-notifications");
 
-    // 1. Ensure high priority Android notification channels (Messages, News, System)
+    // 1. Ensure high priority Android notification channels
     await ensureNotificationChannels();
 
-    // 2. Request push permissions from Android OS
+    // 2. Request both Push and Local notification permissions (required on Android 13+)
+    try {
+      await LocalNotifications.requestPermissions();
+    } catch {
+      /* noop */
+    }
     const permStatus = await PushNotifications.requestPermissions();
     if (permStatus.receive === "granted") {
       await PushNotifications.register();
     }
 
-    // 3. Handle device registration token (FCM token)
+    // 3. Handle device FCM token registration
     await PushNotifications.addListener("registration", async (token) => {
-      console.log("[NativePush] Device registered with FCM token:", token.value);
-      if (userId) {
-        try {
-          await (supabase as any)
-            .from("profiles")
-            .update({ fcm_token: token.value })
-            .eq("id", userId);
-        } catch {
-          /* optional column */
-        }
+      cachedFcmToken = token.value;
+      if (activeNativeUserId) {
+        await persistFcmToken(activeNativeUserId, token.value);
       }
     });
 
-    // 4. Handle registration error
     await PushNotifications.addListener("registrationError", (err) => {
       console.warn("[NativePush] Registration error:", err.error);
     });
 
-    // 5. Handle foreground push notifications received on Android
+    // 4. Foreground push handling — block self-actions and typing
     await PushNotifications.addListener("pushNotificationReceived", async (notification) => {
-      // Strict rule: Typing must NEVER be delivered through Android notifications
+      const data = (notification.data || {}) as Record<string, unknown>;
+      const senderId = String(data.senderId || data.actorId || "");
+      if (activeNativeUserId && senderId && senderId === activeNativeUserId) {
+        return;
+      }
       if (
-        notification.data?.kind === "typing" ||
-        notification.title?.includes("is typing") ||
-        notification.body?.includes("is typing")
+        data.kind === "typing" ||
+        notification.title?.toLowerCase().includes("is typing") ||
+        notification.body?.toLowerCase().includes("is typing")
       ) {
         return;
       }
 
-      console.log("[NativePush] Push received in foreground:", notification);
+      const targetUrl = String(data.url || data.deepLink || "/");
+      const kind = (data.kind as string) || "message";
+      const channelId =
+        kind === "message"
+          ? "messages"
+          : kind === "like" || kind === "reaction"
+            ? "likes"
+            : kind === "story"
+              ? "stories"
+              : "posts";
 
-      // Trigger high-visibility in-app notification banner
       triggerNotchNotification({
-        kind: (notification.data?.kind as never) || "message",
-        title: notification.title || "New notification",
+        kind: (kind === "reaction" ? "like" : kind === "follow" ? "system" : kind) as never,
+        title: notification.title || "Flick",
         message: notification.body || "",
-        url: notification.data?.url || "/",
+        url: targetUrl,
+        actor: senderId ? { id: senderId } : undefined,
       });
 
-      // Show local Android notification
       try {
         await LocalNotifications.schedule({
           notifications: [
             {
               title: notification.title || "Flick",
               body: notification.body || "",
-              id: Date.now() % 100000,
-              schedule: { at: new Date(Date.now() + 100) },
-              channelId: (notification.data?.channelId as string) || "messages",
-              extra: notification.data,
+              id: Math.floor(Math.random() * 1000000),
+              schedule: { at: new Date(Date.now() + 80) },
+              channelId,
+              smallIcon: "ic_launcher",
+              extra: { ...data, url: targetUrl },
             },
           ],
         });
@@ -85,10 +131,20 @@ export async function setupNativeAndroidPush(userId?: string) {
       }
     });
 
-    // 6. Handle notification click / tap action
+    // 5. Handle push & local notification tap routing
     await PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
-      const data = action.notification.data;
-      const targetUrl = data?.url || (data?.route as string);
+      const data = action.notification.data as Record<string, unknown> | undefined;
+      const targetUrl = (data?.url || data?.deepLink || data?.route) as string | undefined;
+      if (targetUrl) {
+        window.dispatchEvent(
+          new CustomEvent("flick:push-navigate", { detail: { url: targetUrl, data } })
+        );
+      }
+    });
+
+    await LocalNotifications.addListener("localNotificationActionPerformed", (action) => {
+      const data = action.notification.extra as Record<string, unknown> | undefined;
+      const targetUrl = (data?.url || data?.deepLink) as string | undefined;
       if (targetUrl) {
         window.dispatchEvent(
           new CustomEvent("flick:push-navigate", { detail: { url: targetUrl, data } })
@@ -96,6 +152,6 @@ export async function setupNativeAndroidPush(userId?: string) {
       }
     });
   } catch (err) {
-    console.warn("[NativePush] PushNotifications initialization skipped or unsupported:", err);
+    console.warn("[NativePush] initialization skipped or unsupported:", err);
   }
 }

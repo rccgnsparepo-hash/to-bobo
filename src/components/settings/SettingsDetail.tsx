@@ -51,6 +51,7 @@ import { soundEngine } from "@/lib/soundEngine";
 import { isOnlinePrivacyEnabled, setOnlinePrivacyEnabled } from "@/lib/presence";
 import { unmuteUser } from "@/lib/safety/safetyService";
 import { copyAppLink, getAppHomeUrl, getProfileShareUrl, shareOrCopyAppLink } from "@/lib/appLinks";
+import { PWAInstallButton } from "@/components/pwa/PWAInstallButton";
 import {
   generateUserDataArchive,
   getCloseFriends,
@@ -1433,6 +1434,8 @@ export function SettingsDetail({
                     <ExternalLink className="w-4 h-4 text-muted-foreground" />
                   </button>
                 </div>
+
+                <PWAInstallButton variant="row" />
 
                 <div className="rounded-2xl border border-border bg-card/40 p-4 flex items-center justify-between gap-3">
                   <div>

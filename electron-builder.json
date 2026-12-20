@@ -20,10 +20,16 @@
         "arch": [
           "x64"
         ]
+      },
+      {
+        "target": "portable",
+        "arch": [
+          "x64"
+        ]
       }
     ],
     "icon": "public/icon-512.png",
-    "artifactName": "${productName}-Setup-${version}.${ext}"
+    "verifyUpdateCodeSignature": false
   },
   "nsis": {
     "oneClick": false,
@@ -32,6 +38,11 @@
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
     "shortcutName": "Flick",
-    "runAfterFinish": true
+    "uninstallDisplayName": "Flick",
+    "runAfterFinish": true,
+    "artifactName": "${productName}-Setup-${version}.${ext}"
+  },
+  "portable": {
+    "artifactName": "${productName}-Portable-${version}.${ext}"
   }
 }

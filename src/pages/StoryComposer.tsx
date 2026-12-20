@@ -19,7 +19,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { notify } from "@/lib/notify";
-import { triggerNotchNotification } from "@/lib/notchNotification";
 import { UploadProgress, type UploadStage } from "@/components/UploadProgress";
 import { triggerLightHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import {
@@ -398,19 +397,6 @@ export default function StoryComposerPage() {
         recipients: (recipients ?? []).map((r) => r.id),
         url: "/",
         dedupe_id: `story:${user.id}:${Date.now()}`,
-      });
-
-      triggerNotchNotification({
-        kind: "story",
-        title: "Story published! 📸",
-        message: `${files.length} new story flick${files.length > 1 ? "s" : ""} live for 24h`,
-        actor: {
-          id: user.id,
-          display_name: profile?.display_name || "You",
-          handle: profile?.handle || "user",
-          avatar_url: profile?.avatar_url,
-        },
-        url: "/",
       });
 
       await clearStoryDraft();

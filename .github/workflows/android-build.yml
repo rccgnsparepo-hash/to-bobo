@@ -1,21 +1,22 @@
-name: Android Debug APK & GitHub Release
+name: Android APK Build & Release
 
 on:
   push:
     branches: [main, master]
     tags:
       - "v*"
-  pull_request:
-    branches: [main, master]
   workflow_dispatch:
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
-  packages: write
 
 jobs:
-  build:
-    name: Build Android APK & Publish Release
+  build-android:
+    name: Build Installable Android APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -29,61 +30,96 @@ jobs:
           node-version: "22"
           cache: "npm"
 
-      - name: Verify Node.js version
-        run: |
-          echo "Node version: $(node -v)"
-          echo "NPM version: $(npm -v)"
-          node -e "const major = parseInt(process.versions.node.split('.')[0], 10); if (major < 22) throw new Error('Capacitor 8 CLI requires Node.js >= 22.0.0');"
-
       - name: Setup Java 21 JDK
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
           java-version: "21"
+          cache: "gradle"
 
-      - name: Install npm dependencies
-        run: npm ci || npm install
+      - name: Install dependencies
+        run: npm ci || npm install --legacy-peer-deps
+
+      - name: Configure optional Firebase push config (google-services.json)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" | base64 -d > android/app/google-services.json 2>/dev/null || printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "Applied google-services.json for native FCM push."
+          else
+            echo "GOOGLE_SERVICES_JSON secret not set — building with OneSignal/local notification support."
+          fi
 
       - name: Build web application
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://lyuwkxfqgknaddmmigek.supabase.co' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx5dXdreGZxZ2tuYWRkbW1pZ2VrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3MDc0MjcsImV4cCI6MjA5NDI4MzQyN30.kn51u7xeL8MLJgxdvi4-dmvmFXss8Je9ASgp595ESio' }}
+          VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID || 'lyuwkxfqgknaddmmigek' }}
+          VITE_ONESIGNAL_APP_ID: ${{ secrets.VITE_ONESIGNAL_APP_ID }}
         run: npm run build
 
       - name: Sync Capacitor Android
-        run: |
-          node -v
-          npx cap sync android
+        run: npx cap sync android
 
-      - name: Assemble debug APK
+      - name: Decode optional Android release keystore
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build signed installable APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.has_keystore == 'true' && 'release.keystore' || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('1.0.{0}', github.run_number) }}
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
 
-      - name: Prepare APK Release Artifacts
+      - name: Package APK artifacts
         run: |
           mkdir -p release-assets
-          if [ -f "android/app/build/outputs/apk/debug/app-debug.apk" ]; then
-            cp "android/app/build/outputs/apk/debug/app-debug.apk" "release-assets/flick-v1.0.${{ github.run_number }}-debug.apk"
-            cp "android/app/build/outputs/apk/debug/app-debug.apk" "release-assets/flick-app-latest.apk"
+          if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            SRC_APK="android/app/build/outputs/apk/release/app-release.apk"
+          else
+            SRC_APK="android/app/build/outputs/apk/debug/app-debug.apk"
           fi
-          ls -la release-assets/
+          cp "$SRC_APK" "release-assets/Flick-Android-latest.apk"
+          cp "$SRC_APK" "release-assets/Flick-v1.0.${{ github.run_number }}.apk"
+          ls -lh release-assets/
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug.apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Flick-Android-APK
+          path: release-assets/*.apk
+          if-no-files-found: error
+          retention-days: 30
 
-      - name: Publish to GitHub Releases
+      - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.{0}', github.run_number) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Flick Release {0}', github.ref_name) || format('Flick Android APK v1.0.{0}', github.run_number) }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('android-v1.0.{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Flick {0}', github.ref_name) || format('Flick Android v1.0.{0}', github.run_number) }}
           draft: false
           prerelease: false
           generate_release_notes: true
-          files: |
-            release-assets/*.apk
-            android/app/build/outputs/apk/debug/app-debug.apk
+          files: release-assets/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

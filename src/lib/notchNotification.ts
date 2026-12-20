@@ -20,9 +20,27 @@ export type NotchNotificationItem = {
 };
 
 const STYLE_STORAGE_KEY = "flick:notch-style";
+const CURRENT_USER_KEY = "flick:active-user-id";
+
+export function setNotchActiveUserId(userId: string | null) {
+  try {
+    if (userId) localStorage.setItem(CURRENT_USER_KEY, userId);
+    else localStorage.removeItem(CURRENT_USER_KEY);
+  } catch {
+    /* noop */
+  }
+}
+
+export function getNotchActiveUserId(): string | null {
+  try {
+    return localStorage.getItem(CURRENT_USER_KEY);
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Defaults to "big-card" as requested (no compact dynamic island)
+ * Defaults to "big-card"
  */
 export function getStoredNotchStyle(): NotchStyle {
   try {
@@ -41,7 +59,7 @@ export function setStoredNotchStyle(style: NotchStyle) {
 
 export function playNotificationChime() {
   if (!soundEngine.isSoundEnabled()) {
-    return; // User disabled notification sound chime in Settings
+    return;
   }
   try {
     const AudioCtx =
@@ -49,7 +67,7 @@ export function playNotificationChime() {
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
-    if (ctx.state === "suspended") ctx.resume();
+    if (ctx.state === "suspended") void ctx.resume();
 
     const now = ctx.currentTime;
     const osc1 = ctx.createOscillator();
@@ -79,12 +97,30 @@ export function playNotificationChime() {
   } catch {}
 }
 
-/** Dispatches a big in-app push notification banner */
+/**
+ * Dispatches an in-app push notification banner ONLY.
+ * External OS notifications go exclusively through sendSmartNativeNotification()
+ * so alerts are never duplicated or shown for self-actions.
+ */
 export function triggerNotchNotification(
   item: Omit<NotchNotificationItem, "id" | "timestamp"> & { id?: string }
 ) {
-  // STRICT USER SETTINGS CHECK: Drop notification if category was toggled off
+  // Never show banner if category was disabled in Settings
   if (!isNotificationCategoryEnabled(item.kind)) {
+    return;
+  }
+
+  // Strictly block self-notifications (never alert a user about their own action)
+  const activeUserId = getNotchActiveUserId();
+  if (activeUserId && item.actor?.id && item.actor.id === activeUserId) {
+    return;
+  }
+
+  // Strictly block typing alerts
+  if (
+    item.title.toLowerCase().includes("is typing") ||
+    (item.message && item.message.toLowerCase().includes("is typing"))
+  ) {
     return;
   }
 
@@ -94,14 +130,4 @@ export function triggerNotchNotification(
     ...item,
   };
   window.dispatchEvent(new CustomEvent("flick:notification-notch", { detail: fullItem }));
-
-  // Also trigger system browser notification if allowed
-  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-    try {
-      new Notification(fullItem.title, {
-        body: fullItem.message || "New activity on Flick",
-        icon: fullItem.actor?.avatar_url || "/icon-192.png",
-      });
-    } catch {}
-  }
 }

@@ -36,7 +36,6 @@ import { VoiceMessage } from "./VoiceMessage";
 import { PostActions } from "./PostActions";
 import { Link, useNavigate } from "react-router-dom";
 import { notify } from "@/lib/notify";
-import { triggerNotchNotification } from "@/lib/notchNotification";
 import { toast } from "sonner";
 import { downloadMedia } from "@/lib/downloadMedia";
 import { playSound } from "@/lib/soundEngine";
@@ -227,12 +226,7 @@ export function PostCard({
       if (error) throw error;
       setDeleted(true);
       setConfirmDeleteOpen(false);
-      triggerNotchNotification({
-        kind: "system",
-        title: "Flick Deleted",
-        message: "Your flick was permanently removed.",
-      });
-      toast.success("Flick deleted successfully");
+      toast.success("Flick deleted");
       onDeleted?.();
       window.dispatchEvent(new CustomEvent("flick:post-deleted", { detail: { id: post.id } }));
     } catch (err: any) {

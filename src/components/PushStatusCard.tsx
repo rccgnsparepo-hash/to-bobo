@@ -1,10 +1,9 @@
 import { useEffect, useState, useCallback } from "react";
-import { BellOff, BellRing, Loader2, Sparkles, Monitor, Globe, Smartphone } from "lucide-react";
+import { BellOff, BellRing, Loader2, Monitor, Globe, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { initWebPush, requestWebPushPermission, linkWebPushUser } from "@/lib/webPush";
 import { useAuth } from "@/lib/auth";
 import {
-  triggerNotchNotification,
   getStoredNotchStyle,
   setStoredNotchStyle,
   type NotchStyle,
@@ -12,7 +11,6 @@ import {
 import {
   getSmartPushCapabilities,
   requestSmartNativePermission,
-  sendSmartNativeNotification,
   useSmartPushMode,
   type SmartPushCapabilities,
   type SmartPushMode,
@@ -65,60 +63,12 @@ export function PushStatusCard() {
       if (user?.id) await linkWebPushUser(user.id);
       await refresh();
       if (readPermission() === "granted") {
-        toast.success("Native push notifications enabled on this device!");
-        triggerNotchNotification({
-          kind: "system",
-          title: "Native Push Active",
-          message: "Smart OS alerts enabled for Web & Desktop",
-          actor: { id: "flick", handle: "flick", display_name: "Flick System" },
-        });
+        toast.success("Notifications enabled on this device!");
       } else if (typeof Notification !== "undefined" && Notification.permission === "denied") {
         toast.error("Notifications are blocked in your browser site settings.");
       }
     } finally {
       setBusy(false);
-    }
-  };
-
-  const testNativeAlert = async () => {
-    triggerNotchNotification({
-      kind: "message",
-      title: "Flick Smart Push",
-      message: "Native alert test delivered",
-      url: "/messages",
-      actor: {
-        id: "flick-system",
-        handle: "flick",
-        display_name: "Flick System",
-      },
-    });
-
-    const result = await sendSmartNativeNotification({
-      kind: "message",
-      title: "Flick Native Push Test",
-      body: "Instant OS notifications are active and click-to-open is ready.",
-      url: "/messages",
-      tag: `test-push-${Date.now()}`,
-      urgency: "normal",
-      forceEvenIfFocused: true,
-    });
-
-    if (result.delivered) {
-      toast.success(
-        `Delivered native push via ${
-          result.channel === "electron"
-            ? "Windows .exe Toast"
-            : result.channel === "sw"
-              ? "Browser notifications"
-              : result.channel === "android"
-                ? "Android Notification"
-                : "Browser Notification"
-        }`
-      );
-    } else if (result.reason === "browser_permission_missing") {
-      toast.info("In-app banner shown. Click Enable to grant OS notification permission.");
-    } else {
-      toast.info(`In-app banner shown (${result.reason || "filtered by smart rules"})`);
     }
   };
 
@@ -237,14 +187,6 @@ export function PushStatusCard() {
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          onClick={() => void testNativeAlert()}
-          className="px-3 py-1.5 rounded-xl bg-secondary hover:bg-secondary/80 border border-border text-xs font-bold text-snap flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>Test Native Push</span>
-        </button>
       </div>
     </div>
   );

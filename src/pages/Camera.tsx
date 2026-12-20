@@ -13,7 +13,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { triggerLightHaptic, triggerSuccessHaptic } from "@/lib/haptics";
-import { triggerNotchNotification } from "@/lib/notchNotification";
 
 const MAX_RECORD_SECONDS = 30;
 
@@ -280,19 +279,6 @@ export default function CameraPage() {
 
       // Trigger success haptic
       void triggerSuccessHaptic();
-
-      triggerNotchNotification({
-        kind: "story",
-        title: "Story published! 📸",
-        message: "Your story is now live for 24h",
-        actor: {
-          id: user.id,
-          display_name: profile?.display_name || "You",
-          handle: profile?.handle || "user",
-          avatar_url: profile?.avatar_url,
-        },
-        url: "/",
-      });
 
       toast.success("Story posted!");
       nav("/");

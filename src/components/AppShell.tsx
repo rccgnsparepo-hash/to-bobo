@@ -47,6 +47,8 @@ import {
 } from "@/lib/appPrefs";
 import { RightRail } from "./layout/RightRail";
 import { PeepingFlickerMascot } from "./mascot/PeepingFlickerMascot";
+import { setNotchActiveUserId } from "@/lib/notchNotification";
+import { PWAInstallButton } from "./pwa/PWAInstallButton";
 
 export const formatNavBadge = (count: number): string | null => {
   if (!count || count <= 0) return null;
@@ -272,6 +274,7 @@ export function AppShell() {
   // Detach OneSignal (web + native) external id when the user signs out.
   useEffect(() => {
     if (user) return;
+    setNotchActiveUserId(null);
     clearAppPrefsCloudUser();
     setGlobalBadge(0);
     void unlinkWebPushUser();
@@ -471,6 +474,8 @@ export function AppShell() {
             </kbd>
           </button>
 
+          <PWAInstallButton variant="sidebar" />
+
           <Link
             to="/creator"
             title="About the Creator"
@@ -513,9 +518,9 @@ export function AppShell() {
       >
         {/* Offline Audio & Visual Alert Banner */}
         {!isOnline && (
-          <div className="sticky top-0 z-40 bg-amber-500/20 backdrop-blur-xl border-b border-amber-500/40 text-amber-200 text-xs py-2 px-4 flex items-center justify-center gap-2 font-bold shadow-md">
-            <WifiOff className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />
-            <span>U no get internet again ooo! Browsing cached Flicks & Stories</span>
+          <div className="sticky top-0 z-40 bg-amber-500/20 backdrop-blur-xl border-b border-amber-500/40 text-amber-200 text-xs py-2 px-4 flex items-center justify-center gap-2 font-semibold shadow-md">
+            <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>You&rsquo;re offline &mdash; showing cached flicks</span>
           </div>
         )}
 
@@ -528,6 +533,7 @@ export function AppShell() {
               </Link>
             </div>
             <div className="flex items-center gap-2">
+              <PWAInstallButton variant="icon" />
               <Link
                 to="/anonymous"
                 className={`relative w-9 h-9 rounded-full grid place-items-center transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${

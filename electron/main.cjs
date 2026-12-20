@@ -40,11 +40,29 @@ let tray = null;
 let isQuitting = false;
 const activeNotifications = new Map();
 
+// Ensure only one desktop instance runs so notification clicks always focus the active window
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (!mainWindow.isVisible()) mainWindow.show();
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
+
 function createTray() {
   if (tray) return;
   const iconPath = path.join(__dirname, "../public/icon-512.png");
+  if (!fs.existsSync(iconPath)) {
+    console.warn("[Electron] Tray icon missing at:", iconPath);
+    return;
+  }
   tray = new Tray(iconPath);
-  tray.setToolTip("Flick - Modern Social, Stories & Chat");
+  tray.setToolTip("Flick");
 
   const contextMenu = Menu.buildFromTemplate([
     {
@@ -223,6 +241,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return;
   // Protocol handler for app:// to serve local files correctly with SPA routing fallback
   const distDir = path.join(__dirname, "../dist");
 

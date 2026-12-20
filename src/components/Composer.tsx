@@ -7,7 +7,6 @@ import { toast } from "sonner";
 import { Avatar } from "./Avatar";
 import { UploadProgress, type UploadStage } from "./UploadProgress";
 import { notify } from "@/lib/notify";
-import { triggerNotchNotification } from "@/lib/notchNotification";
 import {
   getSupportedAudioMimeType,
   classifyMicError,
@@ -393,39 +392,7 @@ export function Composer({
           : undefined,
         dedupe_id: createdPostId ? `post:${createdPostId}` : `post:${user.id}:${Date.now()}`,
       });
-      if (isInstitutionMode) {
-        window.dispatchEvent(
-          new CustomEvent("flick:institutional-news-alert", {
-            detail: {
-              id: createdPostId || `pub-${Date.now()}`,
-              postId: createdPostId,
-              category: newsCategory,
-              categoryLabel,
-              institutionName: institutionProfile?.institutionName || profile?.display_name || "Institution",
-              institutionType: institutionProfile?.institutionType || "Organization",
-              urgency: newsUrgency,
-              headline: newsHeadline.trim(),
-              body: text.trim().slice(0, 140),
-              url: bulletinUrl,
-              author: authorMeta,
-            },
-          })
-        );
-      } else {
-        triggerNotchNotification({
-          kind: "post",
-          title: "Your flick is live! ⚡️",
-          message: text.trim().slice(0, 80) || "Published to Explore feed",
-          actor: {
-            id: user.id,
-            display_name: profile?.display_name || "You",
-            handle: profile?.handle || "user",
-            avatar_url: profile?.avatar_url,
-          },
-          url: profile?.handle ? `/u/${profile.handle}` : "/",
-        });
-      }
-      toast.success(isInstitutionMode ? "Institutional news bulletin published" : "Flick posted");
+      toast.success(isInstitutionMode ? "Bulletin published" : "Flick posted");
       recordPostCreation(user.id);
       setTodayPostCount((prev) => prev + 1);
       window.dispatchEvent(new CustomEvent("flick:feed-refresh"));
