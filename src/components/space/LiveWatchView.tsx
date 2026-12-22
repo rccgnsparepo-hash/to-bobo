@@ -13,6 +13,9 @@ import {
   Scan,
   LogOut,
   Loader2,
+  Hand,
+  Lock,
+  MonitorUp,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -45,6 +48,9 @@ export function LiveWatchView({ session, onClose }: Props) {
   const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [floatingReactions, setFloatingReactions] = useState<LiveReaction[]>([]);
+  const [handRaised, setHandRaised] = useState(false);
+  const [chatLocked, setChatLocked] = useState(false);
+  const [hostSharingScreen, setHostSharingScreen] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -117,6 +123,33 @@ export function LiveWatchView({ session, onClose }: Props) {
           onClose();
         }
       })
+      .on("broadcast", { event: "moderation:chat_locked" }, ({ payload }) => {
+        const locked = Boolean(payload?.locked);
+        setChatLocked(locked);
+        toast(locked ? "Host paused chat" : "Host reopened chat");
+      })
+      .on("broadcast", { event: "moderation:delete_msg" }, ({ payload }) => {
+        if (payload?.messageId) {
+          setChatMessages((prev) => prev.filter((m) => m.id !== payload.messageId));
+        }
+      })
+      .on("broadcast", { event: "moderation:clear_chat" }, () => {
+        setChatMessages([]);
+      })
+      .on("broadcast", { event: "moderation:lower_hand" }, ({ payload }) => {
+        if (payload?.userId === "all" || payload?.userId === user.id) {
+          setHandRaised(false);
+        }
+      })
+      .on("broadcast", { event: "moderation:remove_user" }, ({ payload }) => {
+        if (payload?.userId === user.id) {
+          toast.error("The host removed you from this session.");
+          onClose();
+        }
+      })
+      .on("broadcast", { event: "presenter:state" }, ({ payload }) => {
+        setHostSharingScreen(Boolean(payload?.isScreenSharing));
+      })
       .on("presence", { event: "sync" }, () => {
         const state = ch.presenceState();
         setViewerCount(Math.max(1, Object.keys(state).length));
@@ -126,6 +159,8 @@ export function LiveWatchView({ session, onClose }: Props) {
           await ch.track({
             userId: user.id,
             name: profile?.display_name || "Viewer",
+            handle: profile?.handle || "viewer",
+            avatar: profile?.avatar_url,
             isHost: false,
             onlineAt: Date.now(),
           });
@@ -147,6 +182,10 @@ export function LiveWatchView({ session, onClose }: Props) {
   }, [session.id, user?.id, onClose, profile?.display_name]);
 
   const handleSendComment = () => {
+    if (chatLocked) {
+      toast.info("Chat is currently paused by the host.");
+      return;
+    }
     if (!chatInput.trim() || !channelRef.current || !user) return;
     const msg: LiveChatMessage = {
       id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -165,6 +204,26 @@ export function LiveWatchView({ session, onClose }: Props) {
       payload: msg,
     });
     setChatInput("");
+  };
+
+  const handleToggleRaiseHand = () => {
+    void triggerLightHaptic();
+    if (!channelRef.current || !user) return;
+    const next = !handRaised;
+    setHandRaised(next);
+    void channelRef.current.send({
+      type: "broadcast",
+      event: "hand_raise",
+      payload: {
+        userId: user.id,
+        userName: profile?.display_name || "Viewer",
+        userHandle: profile?.handle || "viewer",
+        userAvatar: profile?.avatar_url,
+        raised: next,
+        timestamp: Date.now(),
+      },
+    });
+    toast(next ? "Hand raised — host notified" : "Hand lowered");
   };
 
   const handleSendReaction = (emoji: string) => {
@@ -296,8 +355,15 @@ export function LiveWatchView({ session, onClose }: Props) {
               </div>
             )}
 
+            {hostSharingScreen && (
+              <div className="absolute top-3 left-3 sm:left-4 px-2.5 py-1 rounded-lg bg-emerald-500 text-black text-[11px] font-bold flex items-center gap-1.5 shadow-lg">
+                <MonitorUp className="w-3.5 h-3.5" />
+                <span>{session.hostName} is sharing screen</span>
+              </div>
+            )}
+
             {/* Mobile count pill */}
-            <div className="sm:hidden absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md text-[11px] border border-white/10">
+            <div className={`sm:hidden absolute ${hostSharingScreen ? "top-12" : "top-3"} left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md text-[11px] border border-white/10`}>
               <Users className="w-3 h-3" />
               <span>{viewerCount}</span>
               <Heart className="w-3 h-3 fill-rose-500 text-rose-500 ml-1" />
@@ -384,24 +450,33 @@ export function LiveWatchView({ session, onClose }: Props) {
               </div>
 
               <div className="p-3 border-t border-white/10 flex items-center gap-2 shrink-0">
-                <input
-                  type="text"
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleSendComment();
-                  }}
-                  placeholder="Write a message..."
-                  className="flex-1 bg-white/10 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                />
-                <button
-                  type="button"
-                  onClick={handleSendComment}
-                  className="w-9 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black grid place-items-center transition shrink-0"
-                  aria-label="Send message"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
+                {chatLocked ? (
+                  <div className="flex-1 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center justify-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Chat paused by host</span>
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      type="text"
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleSendComment();
+                      }}
+                      placeholder="Write a message..."
+                      className="flex-1 bg-white/10 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSendComment}
+                      className="w-9 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black grid place-items-center transition shrink-0"
+                      aria-label="Send message"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
               </div>
             </motion.aside>
           )}
@@ -436,6 +511,19 @@ export function LiveWatchView({ session, onClose }: Props) {
             </button>
           ))}
         </div>
+
+        <button
+          type="button"
+          onClick={handleToggleRaiseHand}
+          className={`flex flex-col items-center justify-center gap-1 min-w-[56px] sm:min-w-[70px] px-2.5 py-2 rounded-xl text-[10px] font-semibold transition active:scale-95 ${
+            handRaised
+              ? "bg-amber-400 text-black hover:bg-amber-300"
+              : "bg-white/10 hover:bg-white/15 text-white"
+          }`}
+        >
+          <Hand className="w-5 h-5" />
+          <span>{handRaised ? "Lower" : "Hand"}</span>
+        </button>
 
         <button
           type="button"

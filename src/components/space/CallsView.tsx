@@ -8,7 +8,9 @@ import {
   Search,
   Users,
   Clock,
+  MessageCircle,
 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { triggerMediumHaptic } from "@/lib/haptics";
 import { useAuth } from "@/lib/auth";
@@ -44,7 +46,7 @@ function formatDurationShort(sec: number): string {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
-export function CallsView() {
+export function CallsView({ compact = false }: { compact?: boolean } = {}) {
   const { user, profile } = useAuth();
   const [contacts, setContacts] = useState<PeerProfile[]>([]);
   const [callHistory, setCallHistory] = useState<CallHistoryEntry[]>([]);
@@ -197,6 +199,215 @@ export function CallsView() {
       c.display_name.toLowerCase().includes(search.toLowerCase()) ||
       c.handle.toLowerCase().includes(search.toLowerCase())
   );
+
+  if (compact) {
+    return (
+      <div className="flex flex-col w-full px-3 py-3 space-y-4">
+        {/* Compact search */}
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search calls or contacts…"
+            className="w-full bg-secondary/80 border border-border rounded-full pl-8 pr-3 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-snap"
+          />
+        </div>
+
+        {/* Recent Calls */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <Clock className="w-3 h-3 text-snap" />
+              <span>Recent Calls</span>
+            </h3>
+            <span className="text-[10px] text-muted-foreground font-mono">
+              {callHistory.length}
+            </span>
+          </div>
+
+          {loadingHistory ? (
+            <ListRowSkeleton count={4} />
+          ) : callHistory.length === 0 ? (
+            <div className="py-6 text-center text-xs text-muted-foreground space-y-1.5 bg-secondary/20 rounded-2xl border border-border/50">
+              <PhoneOutgoing className="w-6 h-6 mx-auto text-muted-foreground/40" />
+              <p>No recent calls yet.</p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {callHistory
+                .filter((call) => {
+                  const q = search.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (call.peer?.display_name || "").toLowerCase().includes(q) ||
+                    (call.peer?.handle || "").toLowerCase().includes(q)
+                  );
+                })
+                .map((call) => {
+                  const isMissed = call.status === "missed";
+                  const DirIcon = isMissed
+                    ? PhoneMissed
+                    : call.direction === "outgoing"
+                      ? PhoneOutgoing
+                      : PhoneIncoming;
+                  const dur = formatDurationShort(call.durationSec);
+
+                  return (
+                    <div
+                      key={call.id}
+                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-2xl border text-xs transition ${
+                        call.unread
+                          ? "bg-rose-500/10 border-rose-500/30"
+                          : "bg-secondary/30 hover:bg-secondary/60 border-border/50"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Avatar
+                          url={call.peer?.avatar_url}
+                          name={call.peer?.display_name || "Peer"}
+                          size={38}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold text-foreground truncate flex items-center gap-1">
+                            <DirIcon
+                              className={`w-3 h-3 shrink-0 ${
+                                isMissed ? "text-rose-500" : "text-snap"
+                              }`}
+                            />
+                            <span className={`truncate ${isMissed ? "text-rose-500" : ""}`}>
+                              {call.peer?.display_name || "Flick User"}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-muted-foreground flex items-center gap-1 mt-0.5 truncate">
+                            <span className="capitalize">{call.callType}</span>
+                            <span>·</span>
+                            <span className={isMissed ? "text-rose-500 font-semibold" : ""}>
+                              {isMissed
+                                ? "Missed"
+                                : call.status === "declined"
+                                  ? "Declined"
+                                  : dur || "Ended"}
+                            </span>
+                            <span>·</span>
+                            <span className="truncate">
+                              {new Date(call.createdAt).toLocaleString([], {
+                                dateStyle: "short",
+                                timeStyle: "short",
+                              })}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {call.peer && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Link
+                            to={`/messages/${call.peer.id}`}
+                            className="p-1.5 rounded-xl bg-secondary hover:bg-secondary/80 text-muted-foreground hover:text-foreground transition"
+                            title={`Open chat with ${call.peer.display_name}`}
+                            aria-label={`Open chat with ${call.peer.display_name}`}
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => void handleStartCall(call.peer!, call.callType)}
+                            className="p-1.5 rounded-xl bg-secondary hover:bg-snap hover:text-snap-foreground text-foreground transition"
+                            title={`Call ${call.peer.display_name} back`}
+                            aria-label={`Call ${call.peer.display_name} back`}
+                          >
+                            {call.callType === "video" ? (
+                              <Video className="w-3.5 h-3.5" />
+                            ) : (
+                              <Phone className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </div>
+
+        {/* Start a Call */}
+        <div className="space-y-2 pt-2 border-t border-border/50">
+          <div className="flex items-center justify-between px-1">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <Users className="w-3 h-3 text-snap" />
+              <span>Contacts</span>
+            </h3>
+            <span className="text-[10px] text-muted-foreground font-mono">
+              {filteredContacts.length}
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            {filteredContacts.map((contact) => (
+              <div
+                key={contact.id}
+                className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-2xl bg-secondary/25 hover:bg-secondary/60 border border-border/40 transition"
+              >
+                <Link to={`/messages/${contact.id}`} className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <Avatar url={contact.avatar_url} name={contact.display_name} size={36} />
+                  <div className="min-w-0">
+                    <div className="font-bold text-xs text-foreground truncate">
+                      {contact.display_name}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground truncate">
+                      @{contact.handle}
+                    </div>
+                  </div>
+                </Link>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleStartCall(contact, "audio")}
+                    className="p-1.5 rounded-xl bg-secondary hover:bg-snap/15 hover:text-snap text-foreground transition active:scale-95"
+                    title="Audio Call"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleStartCall(contact, "video")}
+                    className="p-1.5 rounded-xl bg-snap text-snap-foreground shadow-sm hover:brightness-105 transition active:scale-95"
+                    title="Video Call"
+                  >
+                    <Video className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Active Call Modal */}
+        {activeCallPeer && (
+          <ActiveCallModal
+            open={isCallModalOpen}
+            peer={activeCallPeer}
+            callType={activeCallType}
+            callId={activeCallId}
+            isInitiator={true}
+            onClose={(dur) => {
+              setIsCallModalOpen(false);
+              setActiveCallPeer(null);
+              setActiveCallId(undefined);
+              void loadCallHistory();
+              if (dur && dur > 0) {
+                toast(`Call duration: ${dur}s`);
+              }
+            }}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1 w-full h-full overflow-y-auto no-scrollbar p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
@@ -357,19 +568,29 @@ export function CallsView() {
                     </div>
 
                     {call.peer && (
-                      <button
-                        type="button"
-                        onClick={() => void handleStartCall(call.peer!, call.callType)}
-                        className="p-2 rounded-xl bg-secondary hover:bg-snap hover:text-snap-foreground text-foreground transition shrink-0"
-                        title={`Call ${call.peer.display_name} back`}
-                        aria-label={`Call ${call.peer.display_name} back`}
-                      >
-                        {call.callType === "video" ? (
-                          <Video className="w-3.5 h-3.5" />
-                        ) : (
-                          <Phone className="w-3.5 h-3.5" />
-                        )}
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Link
+                          to={`/messages/${call.peer.id}`}
+                          className="p-2 rounded-xl bg-secondary hover:bg-secondary/80 text-muted-foreground hover:text-foreground transition"
+                          title={`Open chat with ${call.peer.display_name}`}
+                          aria-label={`Open chat with ${call.peer.display_name}`}
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => void handleStartCall(call.peer!, call.callType)}
+                          className="p-2 rounded-xl bg-secondary hover:bg-snap hover:text-snap-foreground text-foreground transition"
+                          title={`Call ${call.peer.display_name} back`}
+                          aria-label={`Call ${call.peer.display_name} back`}
+                        >
+                          {call.callType === "video" ? (
+                            <Video className="w-3.5 h-3.5" />
+                          ) : (
+                            <Phone className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
                     )}
                   </div>
                 );

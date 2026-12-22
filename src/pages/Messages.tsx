@@ -15,6 +15,10 @@ import {
   Mic,
   Send,
   Radio,
+  Pin,
+  Reply,
+  Phone,
+  PhoneMissed,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -31,6 +35,8 @@ import { StoryViewer } from "@/components/StoryViewer";
 import type { StoryGroup } from "@/components/StoriesBar";
 import { typingPresenceService } from "@/lib/chat/typingPresenceService";
 import { ChatListSkeleton } from "@/components/ui/flick-skeletons";
+import { CallsView } from "@/components/space/CallsView";
+import { CALL_MSG_PREFIX, formatCallSnippet, parseCallMessage } from "@/lib/callMessage";
 
 type Profile = {
   id: string;
@@ -42,10 +48,21 @@ type Profile = {
 type ConversationMeta = {
   lastTime: number;
   snippet: string;
+  replySnippet?: string | null;
   isMine: boolean;
   unreadCount: number;
   mediaType: string | null;
   isRead: boolean;
+  isCallEvent?: boolean;
+  isMissedCall?: boolean;
+};
+
+type MessageSearchHit = {
+  id: string;
+  partnerId: string;
+  content: string;
+  created_at: string;
+  sender_id: string;
 };
 
 type StoryRow = {
@@ -71,6 +88,7 @@ export default function MessagesPage() {
     Record<string, { text?: string; hasVn?: boolean; vnDuration?: number; updatedAt: number }>
   >(() => getAllChatDrafts());
   const [q, setQ] = useState("");
+  const [listMode, setListMode] = useState<"chats" | "calls">("chats");
   const { pathname } = useLocation();
   const showList = pathname === "/messages";
   const { isUserOnline } = useOnlinePresence();
@@ -96,6 +114,93 @@ export default function MessagesPage() {
       return [];
     }
   });
+
+  // Persisted pinned conversation IDs (per user)
+  const pinnedStorageKey = user?.id ? `flick:pinned_chats:${user.id}` : "flick:pinned_chats:anon";
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("flick:pinned_chats:anon") || "[]");
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(pinnedStorageKey) || "[]");
+      if (Array.isArray(saved)) setPinnedIds(saved);
+    } catch {
+      setPinnedIds([]);
+    }
+  }, [pinnedStorageKey]);
+
+  const togglePinThread = (partnerId: string, partnerName: string) => {
+    void triggerLightHaptic();
+    setPinnedIds((prev) => {
+      const isPinned = prev.includes(partnerId);
+      const next = isPinned
+        ? prev.filter((id) => id !== partnerId)
+        : [partnerId, ...prev];
+      try {
+        localStorage.setItem(pinnedStorageKey, JSON.stringify(next));
+      } catch {}
+      toast.success(isPinned ? `Unpinned ${partnerName}` : `Pinned ${partnerName} to top`);
+      return next;
+    });
+  };
+
+  // Message content search state
+  const [msgHits, setMsgHits] = useState<MessageSearchHit[]>([]);
+  const [searchingMsgs, setSearchingMsgs] = useState(false);
+
+  useEffect(() => {
+    const term = q.trim();
+    if (!user || term.length < 2) {
+      setMsgHits([]);
+      setSearchingMsgs(false);
+      return;
+    }
+    let alive = true;
+    setSearchingMsgs(true);
+    const t = setTimeout(async () => {
+      try {
+        const now = new Date().toISOString();
+        const { data } = await supabase
+          .from("messages")
+          .select("id, sender_id, recipient_id, content, created_at")
+          .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
+          .or(`expires_at.is.null,expires_at.gt.${now}`)
+          .ilike("content", `%${term}%`)
+          .order("created_at", { ascending: false })
+          .limit(20);
+        if (!alive) return;
+        const hits: MessageSearchHit[] = ((data || []) as {
+          id: string;
+          sender_id: string;
+          recipient_id: string;
+          content: string | null;
+          created_at: string;
+        }[])
+          .filter((m) => Boolean(m.content) && !m.content?.startsWith(CALL_MSG_PREFIX))
+          .map((m) => ({
+            id: m.id,
+            partnerId: m.sender_id === user.id ? m.recipient_id : m.sender_id,
+            content: m.content || "",
+            created_at: m.created_at,
+            sender_id: m.sender_id,
+          }));
+        setMsgHits(hits);
+      } catch {
+        if (alive) setMsgHits([]);
+      } finally {
+        if (alive) setSearchingMsgs(false);
+      }
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [q, user?.id]);
 
   const handleDeleteThread = async (partnerId: string, partnerName: string) => {
     void triggerMediumHaptic();
@@ -190,7 +295,7 @@ export default function MessagesPage() {
     const now = new Date().toISOString();
     const { data: messages } = await supabase
       .from("messages")
-      .select("id, sender_id, recipient_id, content, media_type, created_at, read_at")
+      .select("id, sender_id, recipient_id, content, media_type, created_at, read_at, reply_snippet")
       .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
       .or(`expires_at.is.null,expires_at.gt.${now}`)
       .order("created_at", { ascending: false })
@@ -229,29 +334,50 @@ export default function MessagesPage() {
     // Build latest message metadata per conversation partner
     const metas: Record<string, ConversationMeta> = {};
     if (messages) {
-      for (const m of messages) {
+      for (const m of messages as {
+        id: string;
+        sender_id: string;
+        recipient_id: string;
+        content: string | null;
+        media_type: string | null;
+        created_at: string;
+        read_at: string | null;
+        reply_snippet?: string | null;
+      }[]) {
         const partnerId = m.sender_id === user.id ? m.recipient_id : m.sender_id;
         const msgTime = new Date(m.created_at).getTime();
         const isMine = m.sender_id === user.id;
         const isUnread = !isMine && !m.read_at;
 
         if (!metas[partnerId]) {
-          let snippet = m.content || "";
-          if (m.media_type === "fashion_look") {
-            snippet = "👗 Fashion look";
-          } else if (!snippet) {
-            if (m.media_type === "audio") snippet = "Voice note";
-            else if (m.media_type === "image") snippet = "Flick photo";
-            else if (m.media_type === "video") snippet = "Flick video";
-            else snippet = "Shared media";
+          const callEvt = parseCallMessage(m.content);
+          let snippet = callEvt ? formatCallSnippet(callEvt, user.id) : m.content || "";
+          const isCallEvent = Boolean(callEvt);
+          const isMissedCall = Boolean(
+            callEvt &&
+              (callEvt.status === "missed" || callEvt.status === "cancelled") &&
+              callEvt.callerId !== user.id
+          );
+          if (!isCallEvent) {
+            if (m.media_type === "fashion_look") {
+              snippet = "Fashion look";
+            } else if (!snippet) {
+              if (m.media_type === "audio") snippet = "Voice note";
+              else if (m.media_type === "image") snippet = "Flick photo";
+              else if (m.media_type === "video") snippet = "Flick video";
+              else snippet = "Shared media";
+            }
           }
           metas[partnerId] = {
             lastTime: msgTime,
             snippet,
+            replySnippet: isCallEvent ? null : m.reply_snippet || null,
             isMine,
             unreadCount: isUnread ? 1 : 0,
             mediaType: m.media_type || null,
             isRead: Boolean(m.read_at),
+            isCallEvent,
+            isMissedCall,
           };
         } else {
           if (msgTime > metas[partnerId].lastTime) {
@@ -351,6 +477,11 @@ export default function MessagesPage() {
 
   const sortedPeople = useMemo(() => {
     return [...people].sort((a, b) => {
+      const pinnedA = pinnedIds.includes(a.id);
+      const pinnedB = pinnedIds.includes(b.id);
+      if (pinnedA && !pinnedB) return -1;
+      if (pinnedB && !pinnedA) return 1;
+
       const metaA = metaMap[a.id];
       const metaB = metaMap[b.id];
 
@@ -379,7 +510,7 @@ export default function MessagesPage() {
 
       return a.display_name.localeCompare(b.display_name);
     });
-  }, [people, metaMap, draftsMap]);
+  }, [people, metaMap, draftsMap, pinnedIds]);
 
   const filtered = sortedPeople
     .filter((p) => !deletedIds.includes(p.id))
@@ -449,17 +580,61 @@ export default function MessagesPage() {
             </div>
           </div>
 
-          {/* Search Bar */}
+          {/* Search Bar (People & Message Content) */}
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search direct messages…"
-              className="w-full bg-secondary/70 rounded-full pl-9 pr-4 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground text-foreground"
+              placeholder="Search people or messages…"
+              className="w-full bg-secondary/70 rounded-full pl-9 pr-8 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground text-foreground"
             />
+            {q && (
+              <button
+                type="button"
+                onClick={() => setQ("")}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-muted-foreground hover:text-foreground"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          {/* Chats / Calls Switcher (WhatsApp-style) */}
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-secondary/70 border border-border/60">
+            <button
+              type="button"
+              onClick={() => setListMode("chats")}
+              className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                listMode === "chats"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Chats</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setListMode("calls")}
+              className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                listMode === "calls"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Phone className="w-3.5 h-3.5" />
+              <span>Calls</span>
+            </button>
           </div>
         </header>
+
+        {listMode === "calls" ? (
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <CallsView compact />
+          </div>
+        ) : (
+        <>
 
         {/* Real Stories Horizontal Tray */}
         <div className="relative px-3 py-2.5 border-b border-border bg-background">
@@ -527,6 +702,47 @@ export default function MessagesPage() {
           )}
         </div>
 
+        {/* Matching Messages Section (when searching >= 2 chars) */}
+        {q.trim().length >= 2 && (searchingMsgs || msgHits.length > 0) && (
+          <div className="border-b border-border bg-secondary/20">
+            <div className="px-3.5 py-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              <span>Messages</span>
+              <span>{searchingMsgs ? "Searching…" : `${msgHits.length} found`}</span>
+            </div>
+            {!searchingMsgs && (
+              <div className="divide-y divide-border/40 max-h-56 overflow-y-auto">
+                {msgHits.map((hit) => {
+                  const partner = people.find((p) => p.id === hit.partnerId);
+                  if (!partner) return null;
+                  return (
+                    <Link
+                      key={hit.id}
+                      to={`/messages/${partner.id}?msg=${encodeURIComponent(hit.id)}`}
+                      className="flex items-start gap-2.5 px-3.5 py-2.5 hover:bg-secondary/50 transition"
+                    >
+                      <Avatar url={partner.avatar_url} name={partner.display_name} size={32} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-foreground truncate">
+                            {partner.display_name}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground shrink-0">
+                            {formatDistanceToNowStrict(new Date(hit.created_at), { addSuffix: false })}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground line-clamp-1 mt-0.5">
+                          {hit.sender_id === user?.id ? "You: " : ""}
+                          {hit.content}
+                        </p>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Real Conversation List from Supabase */}
         <ul className="divide-y divide-border/40 overflow-y-auto flex-1">
           <AnimatePresence initial={false}>
@@ -535,6 +751,7 @@ export default function MessagesPage() {
             ) : filtered.length > 0 ? (
               filtered.map((p) => {
                 const meta = metaMap[p.id];
+                const isPinned = pinnedIds.includes(p.id);
                 const hasUnread = Boolean(meta?.unreadCount && meta.unreadCount > 0);
                 const convId = user ? [user.id, p.id].sort().join(":") : "";
                 const isTyping =
@@ -611,6 +828,23 @@ export default function MessagesPage() {
                     );
                   }
 
+                  if (meta?.isCallEvent) {
+                    return (
+                      <div
+                        className={`flex items-center gap-1.5 text-xs truncate ${
+                          meta.isMissedCall ? "text-rose-500 font-semibold" : "text-muted-foreground"
+                        }`}
+                      >
+                        {meta.isMissedCall ? (
+                          <PhoneMissed className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <Phone className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">{meta.snippet}</span>
+                      </div>
+                    );
+                  }
+
                   if (meta?.isMine) {
                     return (
                       <div className="flex items-center gap-1.5 text-xs text-muted-foreground truncate">
@@ -625,6 +859,18 @@ export default function MessagesPage() {
                       <div className="flex items-center gap-1.5 text-xs text-muted-foreground truncate">
                         <MessageSquare className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                         <span className="truncate">Received</span>
+                      </div>
+                    );
+                  }
+
+                  if (meta?.replySnippet) {
+                    return (
+                      <div className="flex items-center gap-1 text-xs text-muted-foreground truncate">
+                        <Reply className="w-3 h-3 text-snap shrink-0" />
+                        <span className="truncate italic">{meta.replySnippet}</span>
+                        {meta.snippet && (
+                          <span className="truncate text-foreground/80 not-italic">· {meta.snippet}</span>
+                        )}
                       </div>
                     );
                   }
@@ -770,19 +1016,37 @@ export default function MessagesPage() {
                         </div>
                       </Link>
 
-                      {/* Quick Flick Button */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void triggerLightHaptic();
-                          navigate(`/messages/${p.id}`);
-                        }}
-                        className="p-2 text-muted-foreground/60 hover:text-snap hover:bg-secondary rounded-full transition shrink-0 cursor-pointer"
-                        title={`Send Flick to ${p.display_name}`}
-                      >
-                        <Camera className="w-4 h-4" />
-                      </button>
+                      {/* Pin & Quick Flick Actions */}
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            togglePinThread(p.id, p.display_name);
+                          }}
+                          className={`p-1.5 rounded-full transition cursor-pointer ${
+                            isPinned
+                              ? "text-snap bg-snap/15"
+                              : "text-muted-foreground/45 hover:text-foreground hover:bg-secondary opacity-70 sm:opacity-0 sm:group-hover:opacity-100"
+                          }`}
+                          title={isPinned ? "Unpin chat" : "Pin chat"}
+                          aria-label={isPinned ? "Unpin chat" : "Pin chat"}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void triggerLightHaptic();
+                            navigate(`/messages/${p.id}`);
+                          }}
+                          className="p-2 text-muted-foreground/60 hover:text-snap hover:bg-secondary rounded-full transition cursor-pointer"
+                          title={`Send Flick to ${p.display_name}`}
+                        >
+                          <Camera className="w-4 h-4" />
+                        </button>
+                      </div>
                       </div>
                     </motion.div>
                   </motion.li>
@@ -811,6 +1075,8 @@ export default function MessagesPage() {
             )}
           </AnimatePresence>
         </ul>
+        </>
+        )}
       </aside>
 
       {/* Right Column: Snap Web Stage (when no thread selected) or Active Thread */}

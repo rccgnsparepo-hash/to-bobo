@@ -30,36 +30,33 @@ export function SpaceHeader({
   ];
 
   return (
-    <header className="relative z-30 w-full px-4 pt-3 pb-2.5 border-b border-border bg-background/90 backdrop-blur-xl shrink-0">
+    <header className="relative z-30 w-full px-4 pt-3 pb-2.5 border-b border-white/10 bg-[#0b0c10]/95 backdrop-blur-xl shrink-0">
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
         {/* Left: Back & Branding */}
         <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={() => navigate("/")}
-            className="w-9 h-9 rounded-full bg-secondary hover:bg-secondary/80 grid place-items-center text-foreground transition active:scale-95"
+            className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 grid place-items-center text-white transition active:scale-95"
             title="Return to Feed"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="font-display font-bold text-base sm:text-lg tracking-tight leading-none text-foreground flex items-center gap-1">
+              <h1 className="font-display font-bold text-base sm:text-lg tracking-tight leading-none text-white flex items-center gap-1.5">
                 <span>flick space</span>
                 <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
               </h1>
-              <span className="hidden sm:inline-block text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-500 font-bold border border-rose-500/20">
-                REAL-TIME
-              </span>
             </div>
-            <p className="text-[10px] text-muted-foreground hidden sm:block">
-              Live broadcasts, audio rooms, group calls & social spaces
+            <p className="text-[10px] text-zinc-400 hidden sm:block">
+              Live classes, shows, audio rooms & calls
             </p>
           </div>
         </div>
 
         {/* Center: Scrollable Segmented Bar */}
-        <nav className="flex items-center gap-1 p-1 rounded-full bg-secondary/80 border border-border overflow-x-auto no-scrollbar max-w-xl">
+        <nav className="flex items-center gap-1 p-1 rounded-full bg-white/[0.06] border border-white/10 overflow-x-auto no-scrollbar max-w-xl">
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
             const Icon = tab.icon;
@@ -73,8 +70,8 @@ export function SpaceHeader({
                 }}
                 className={`relative px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 shrink-0 ${
                   active
-                    ? "bg-background text-foreground shadow-sm font-bold border border-border"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "bg-white/15 text-white shadow-sm font-bold border border-white/15"
+                    : "text-zinc-400 hover:text-white"
                 }`}
               >
                 <Icon
@@ -93,7 +90,7 @@ export function SpaceHeader({
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping" />
                 )}
                 {tab.badge !== undefined && tab.badge > 0 && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-rose-500/15 text-rose-500 font-bold">
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-400 font-bold">
                     {tab.badge}
                   </span>
                 )}

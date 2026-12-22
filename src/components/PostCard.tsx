@@ -23,6 +23,7 @@ import {
   FileText,
   Lock,
   Users,
+  Pin,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -80,10 +81,12 @@ export function PostCard({
   post,
   currentUserId,
   onDeleted,
+  isPinned = false,
 }: {
   post: PostRow;
   currentUserId?: string;
   onDeleted?: () => void;
+  isPinned?: boolean;
 }) {
   const navigate = useNavigate();
   const { user, profile } = useAuth();
@@ -493,6 +496,12 @@ export function PostCard({
           <Avatar url={post.author?.avatar_url} name={post.author?.display_name} size={44} />
         </Link>
         <div className="flex-1 min-w-0">
+          {isPinned && (
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground mb-1">
+              <Pin className="w-3 h-3 text-snap" />
+              <span>Pinned</span>
+            </div>
+          )}
           <div className="flex items-center gap-1.5 text-sm">
             <Link
               to={post.author?.handle ? `/u/${post.author.handle}` : "#"}

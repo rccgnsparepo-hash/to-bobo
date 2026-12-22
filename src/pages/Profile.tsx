@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getProfileShareUrl, shareOrCopyAppLink } from "@/lib/appLinks";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
@@ -27,10 +27,8 @@ import {
   Radio,
   ShieldCheck,
   VenetianMask,
-  Globe,
   Gamepad2,
   Trophy,
-  User,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ProfileSettings } from "@/components/ProfileSettings";
@@ -43,6 +41,12 @@ import { AnimatePresence, motion } from "framer-motion";
 import { getFlickSocialStats, FOLLOWING_EVENT, FLICKERS_EVENT } from "@/lib/follow";
 import { UserListModal } from "@/components/profile/UserListModal";
 import { ProfilePostsSkeleton } from "@/components/ui/flick-skeletons";
+import {
+  getLocalPinnedPostId,
+  getPinnedPostId,
+  PINNED_POST_EVENT,
+  setPinnedPostId,
+} from "@/lib/pinnedPost";
 
 type Counts = {
   flicks: number;
@@ -71,6 +75,9 @@ export default function ProfilePage() {
   const { isPremium } = usePremium();
   const navigate = useNavigate();
   const [posts, setPosts] = useState<PostRow[]>([]);
+  const [pinnedPostId, setPinnedPostIdState] = useState<string | null>(() =>
+    user ? getLocalPinnedPostId(user.id) : null
+  );
   const [loadingPosts, setLoadingPosts] = useState(true);
   const [loadingSaved, setLoadingSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -81,7 +88,7 @@ export default function ProfilePage() {
   const [savedPosts, setSavedPosts] = useState<PostRow[]>([]);
   const [userListModal, setUserListModal] = useState<{
     open: boolean;
-    type: "flickers" | "flicking" | "flicks";
+    type: "flickers" | "flicking" | "flicks" | "mutuals";
     title: string;
   }>({ open: false, type: "flickers", title: "Flickers" });
   const fileRef = useRef<HTMLInputElement>(null);
@@ -151,9 +158,12 @@ export default function ProfilePage() {
     };
   }, [user]);
 
-  // Real-time synchronization for Flickers & Flicking
+  // Real-time synchronization for Flickers, Flicking & Pinned post
   useEffect(() => {
     if (!user) return;
+    setPinnedPostIdState(getLocalPinnedPostId(user.id));
+    void getPinnedPostId(user.id).then((id) => setPinnedPostIdState(id));
+
     const syncSocial = () => {
       getFlickSocialStats(user.id).then((stats) => {
         setCounts((prev) => ({
@@ -164,13 +174,29 @@ export default function ProfilePage() {
       });
     };
 
+    const onPinUpdate = (e: Event) => {
+      const custom = e as CustomEvent<{ userId?: string; postId?: string | null }>;
+      if (custom.detail?.userId === user.id) {
+        setPinnedPostIdState(custom.detail.postId ?? null);
+      }
+    };
+
     window.addEventListener(FOLLOWING_EVENT, syncSocial);
     window.addEventListener(FLICKERS_EVENT, syncSocial);
+    window.addEventListener(PINNED_POST_EVENT, onPinUpdate);
     return () => {
       window.removeEventListener(FOLLOWING_EVENT, syncSocial);
       window.removeEventListener(FLICKERS_EVENT, syncSocial);
+      window.removeEventListener(PINNED_POST_EVENT, onPinUpdate);
     };
   }, [user]);
+
+  const orderedPosts = useMemo(() => {
+    if (!pinnedPostId) return posts;
+    const pinned = posts.find((p) => p.id === pinnedPostId);
+    if (!pinned) return posts;
+    return [pinned, ...posts.filter((p) => p.id !== pinnedPostId)];
+  }, [posts, pinnedPostId]);
 
   // Saved posts (loaded when Saved tab is active)
   useEffect(() => {
@@ -486,14 +512,11 @@ export default function ProfilePage() {
         {/* Compact horizontal quick-access strip (Instagram-highlight style, zero heavy cards) */}
         <div className="mt-5 flex items-center gap-4 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
           {[
-            { to: "/anonymous", icon: VenetianMask, label: "Anon" },
-            { to: "/world", icon: Globe, label: "World" },
             { to: "/space", icon: Radio, label: "Live" },
+            { to: "/anonymous", icon: VenetianMask, label: "Anon" },
+            { to: "/challenges", icon: Trophy, label: "Arena" },
             { to: "/games", icon: Gamepad2, label: "Games" },
             { to: "/creator-insights", icon: BarChart3, label: "Insights" },
-            { to: "/camera", icon: Camera, label: "Camera" },
-            { to: "/challenges", icon: Trophy, label: "Arena" },
-            { to: "/creator", icon: User, label: "Creator" },
           ].map((item) => (
             <button
               key={item.to}
@@ -556,12 +579,18 @@ export default function ProfilePage() {
                 </button>
               </div>
             ) : (
-              posts.map((p) => (
+              orderedPosts.map((p) => (
                 <PostCard
                   key={p.id}
                   post={p}
                   currentUserId={user?.id}
-                  onDeleted={() => setPosts((prev) => prev.filter((x) => x.id !== p.id))}
+                  isPinned={p.id === pinnedPostId}
+                  onDeleted={() => {
+                    setPosts((prev) => prev.filter((x) => x.id !== p.id));
+                    if (user && p.id === pinnedPostId) {
+                      void setPinnedPostId(user.id, null);
+                    }
+                  }}
                 />
               ))
             )}

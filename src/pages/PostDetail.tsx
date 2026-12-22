@@ -958,6 +958,9 @@ export default function PostDetailPage() {
         onClose={() => setActionsOpen(false)}
         onShare={() => setShareOpen(true)}
         isAuthor={isAuthor}
+        authorId={post.author?.id}
+        authorHandle={post.author?.handle}
+        postContent={cleanContent}
         onDelete={() => {
           navigate("/");
           toast.success("Post deleted");

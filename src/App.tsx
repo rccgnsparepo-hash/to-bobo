@@ -7,7 +7,6 @@ import { Toaster } from "@/components/ui/sonner";
 import { AppShell } from "@/components/AppShell";
 import { PageTransition } from "@/components/PageTransition";
 
-const WorldPage = lazy(() => import("@/pages/WorldPage"));
 const ExplorePage = lazy(() => import("@/pages/Explore"));
 const PrivacyCenterPage = lazy(() => import("@/pages/PrivacyCenter"));
 const BookmarksPage = lazy(() => import("@/pages/Bookmarks"));
@@ -27,7 +26,6 @@ import AuthPage from "@/pages/Auth";
 import OAuthConsentPage from "@/pages/OAuthConsent";
 import IntroPage from "@/pages/Intro";
 import NotFound from "@/pages/NotFound";
-import NewsPage from "@/pages/News";
 import NewsReaderPage from "@/pages/NewsReader";
 import UserProfilePage from "@/pages/UserProfile";
 import VerificationPage from "@/pages/Verification";

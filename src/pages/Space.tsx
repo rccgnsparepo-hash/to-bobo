@@ -62,8 +62,8 @@ export default function SpacePage() {
   }, [targetSessionId, liveSessions, user, watchingSession]);
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col pb-20 md:pb-8">
-      {/* Space Header with Real-Time Tabs & Badges */}
+    <div className="dark space-cinema min-h-screen bg-[#070709] text-zinc-100 flex flex-col pb-20 md:pb-8">
+      {/* Space Header */}
       <SpaceHeader
         activeTab={activeTab}
         onTabChange={handleTabChange}

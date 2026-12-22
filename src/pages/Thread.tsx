@@ -1,4 +1,4 @@
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link, useSearchParams } from "react-router-dom";
 import { useEffect, useRef, useState, useMemo } from "react";
 import {
   ArrowLeft,
@@ -16,6 +16,9 @@ import {
   CheckCheck,
   Sparkles,
   Phone,
+  PhoneMissed,
+  PhoneIncoming,
+  PhoneOutgoing,
   Video,
   Info,
   Search,
@@ -31,6 +34,8 @@ import {
   Copy,
   ExternalLink,
   Radio,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -42,6 +47,7 @@ import { notify } from "@/lib/notify";
 import { ChatProfileSheet } from "@/components/ChatProfileSheet";
 import { ActiveCallModal, type CallType } from "@/components/chat/ActiveCallModal";
 import { callService } from "@/lib/callService";
+import { parseCallMessage, formatCallDuration } from "@/lib/callMessage";
 import { getPrivacySettings, type PrivacySettings } from "@/lib/privacy/privacyService";
 import { getFollowedUserIds } from "@/lib/follow";
 import { MicPermissionModal } from "@/components/chat/MicPermissionModal";
@@ -232,8 +238,10 @@ export default function ThreadPage() {
     }
   };
   const bgInputRef = useRef<HTMLInputElement>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchMatchIdx, setSearchMatchIdx] = useState(0);
   const [micModalOpen, setMicModalOpen] = useState(false);
   const [micErrorInfo, setMicErrorInfo] = useState<MicErrorInfo | null>(null);
   const [radialMenuMsgId, setRadialMenuMsgId] = useState<string | null>(null);
@@ -559,10 +567,56 @@ export default function ThreadPage() {
   useEffect(() => {
     const el = scrollContainerRef.current;
     const isAtBottom = el ? el.scrollHeight - el.scrollTop - el.clientHeight <= 120 : true;
-    if (isAtBottom) {
+    if (isAtBottom && !searchParams.get("msg")) {
       endRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [msgs.length, isAnyPeerTyping]);
+  }, [msgs.length, isAnyPeerTyping, searchParams]);
+
+  // Jump & highlight a specific message when arriving from Messages global search (?msg=...)
+  const targetMsgParam = searchParams.get("msg");
+  useEffect(() => {
+    if (!targetMsgParam || msgs.length === 0) return;
+    const t = window.setTimeout(() => {
+      const el = document.getElementById(`msg-${targetMsgParam}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.classList.add("ring-2", "ring-snap", "rounded-2xl");
+        window.setTimeout(() => {
+          el.classList.remove("ring-2", "ring-snap", "rounded-2xl");
+        }, 1800);
+        const next = new URLSearchParams(searchParams);
+        next.delete("msg");
+        setSearchParams(next, { replace: true });
+      }
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [targetMsgParam, msgs.length, searchParams, setSearchParams]);
+
+  const searchMatches = useMemo(() => {
+    const term = searchQuery.trim().toLowerCase();
+    if (!term) return [];
+    return msgs.filter(
+      (m) =>
+        !parseCallMessage(m.content) &&
+        (m.content?.toLowerCase().includes(term) ||
+          m.reply_snippet?.toLowerCase().includes(term))
+    );
+  }, [msgs, searchQuery]);
+
+  const jumpToSearchMatch = (idx: number) => {
+    if (searchMatches.length === 0) return;
+    const wrapped = (idx + searchMatches.length) % searchMatches.length;
+    setSearchMatchIdx(wrapped);
+    const match = searchMatches[wrapped];
+    const el = document.getElementById(`msg-${match.id}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("ring-2", "ring-snap", "rounded-2xl");
+      window.setTimeout(() => {
+        el.classList.remove("ring-2", "ring-snap", "rounded-2xl");
+      }, 1400);
+    }
+  };
 
   // Resolve private DM attachment paths into short-lived signed URLs.
   useEffect(() => {
@@ -1540,19 +1594,53 @@ export default function ThreadPage() {
             <input
               autoFocus
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchMatchIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && searchMatches.length > 0) {
+                  e.preventDefault();
+                  jumpToSearchMatch(searchMatchIdx + 1);
+                }
+              }}
               placeholder="Search in this conversation..."
               className="bg-transparent flex-1 text-sm outline-none text-foreground placeholder:text-muted-foreground"
             />
             {searchQuery && (
-              <span className="text-xs text-muted-foreground font-mono">
-                {msgs.filter((m) => m.content?.toLowerCase().includes(searchQuery.toLowerCase())).length} found
-              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="text-[11px] text-muted-foreground font-mono tabular-nums">
+                  {searchMatches.length === 0
+                    ? "0"
+                    : `${Math.min(searchMatchIdx + 1, searchMatches.length)}/${searchMatches.length}`}
+                </span>
+                {searchMatches.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => jumpToSearchMatch(searchMatchIdx - 1)}
+                      className="p-1 rounded hover:bg-secondary text-muted-foreground hover:text-foreground"
+                      aria-label="Previous match"
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => jumpToSearchMatch(searchMatchIdx + 1)}
+                      className="p-1 rounded hover:bg-secondary text-muted-foreground hover:text-foreground"
+                      aria-label="Next match"
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
             )}
             <button
               onClick={() => {
                 setShowSearch(false);
                 setSearchQuery("");
+                setSearchMatchIdx(0);
               }}
               className="p-1 text-muted-foreground hover:text-foreground"
             >
@@ -1575,10 +1663,10 @@ export default function ThreadPage() {
             <Avatar url={other?.avatar_url} name={other?.display_name} size={64} ring />
             <div>
               <h3 className="font-bold text-foreground text-base">{other?.display_name}</h3>
-              <p className="text-xs text-muted-foreground">@{other?.handle} · Flick Direct Message</p>
+              <p className="text-xs text-muted-foreground">@{other?.handle}</p>
             </div>
             <p className="text-xs max-w-xs text-muted-foreground/80">
-              Send a disappearing message, voice note, or photo. All messages are encrypted & fullstack.
+              Say hi or send a photo, voice note, or disappearing message.
             </p>
           </div>
         )}
@@ -1586,6 +1674,88 @@ export default function ThreadPage() {
         <AnimatePresence initial={false}>
           {msgs.map((m) => {
             const mine = m.sender_id === user?.id;
+            const callEvent = parseCallMessage(m.content);
+            if (callEvent) {
+              const isOutgoing = callEvent.callerId === user?.id;
+              const isMissed = callEvent.status === "missed" || callEvent.status === "cancelled";
+              const isDeclined = callEvent.status === "declined";
+              const Icon = isMissed
+                ? PhoneMissed
+                : isOutgoing
+                  ? PhoneOutgoing
+                  : PhoneIncoming;
+              const durText = formatCallDuration(callEvent.durationSec);
+              const label =
+                callEvent.callType === "video" ? "Video call" : "Voice call";
+              const detail = isMissed
+                ? isOutgoing
+                  ? "No answer"
+                  : "Missed"
+                : isDeclined
+                  ? isOutgoing
+                    ? "Declined"
+                    : "Declined"
+                  : durText || "Ended";
+              const timeText = new Date(m.created_at).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              });
+
+              return (
+                <motion.div
+                  key={m.id}
+                  id={`msg-${m.id}`}
+                  layout
+                  initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  className="w-full flex justify-center py-1"
+                >
+                  <div
+                    className={`inline-flex items-center gap-3 px-3.5 py-2 rounded-2xl border text-xs shadow-sm ${
+                      isMissed && !isOutgoing
+                        ? "bg-rose-500/10 border-rose-500/30"
+                        : "bg-card border-border"
+                    }`}
+                  >
+                    <span
+                      className={`w-8 h-8 rounded-xl grid place-items-center shrink-0 ${
+                        isMissed && !isOutgoing
+                          ? "bg-rose-500/20 text-rose-500"
+                          : "bg-secondary text-snap"
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0 leading-tight">
+                      <div className="font-bold text-foreground flex items-center gap-1.5">
+                        <span>{isMissed && !isOutgoing ? `Missed ${label.toLowerCase()}` : label}</span>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                        <span className={isMissed && !isOutgoing ? "text-rose-500 font-semibold" : ""}>
+                          {detail}
+                        </span>
+                        <span>·</span>
+                        <span>{timeText}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleStartCall(callEvent.callType)}
+                      className="ml-1 px-2.5 py-1.5 rounded-xl bg-secondary hover:bg-snap hover:text-snap-foreground text-foreground font-bold text-[11px] transition shrink-0 flex items-center gap-1"
+                      title={`Call back (${callEvent.callType})`}
+                    >
+                      {callEvent.callType === "video" ? (
+                        <Video className="w-3.5 h-3.5" />
+                      ) : (
+                        <Phone className="w-3.5 h-3.5" />
+                      )}
+                      <span>Call back</span>
+                    </button>
+                  </div>
+                </motion.div>
+              );
+            }
+
             const reactions = reactionsMap[m.id];
 
             return (
@@ -2038,12 +2208,30 @@ export default function ThreadPage() {
 
       {/* Reply Quote Banner */}
       {replyTo && (
-        <div className="px-4 py-2 bg-secondary/80 backdrop-blur border-t border-border flex items-center gap-2 text-xs">
-          <Reply className="w-3.5 h-3.5 text-snap" />
-          <span className="truncate flex-1 font-medium">Replying to: {replyTo.content?.slice(0, 80) ?? "attachment"}</span>
+        <div className="px-4 py-2 bg-secondary/90 backdrop-blur border-t border-border flex items-center gap-2.5 text-xs">
+          <div className="w-0.5 self-stretch rounded-full bg-snap shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] font-bold text-snap truncate flex items-center gap-1">
+              <Reply className="w-3 h-3 shrink-0" />
+              <span>
+                Replying to {replyTo.sender_id === user?.id ? "yourself" : other?.display_name || "message"}
+              </span>
+            </div>
+            <div className="text-xs text-foreground/85 truncate">
+              {replyTo.content
+                ? replyTo.content.slice(0, 90)
+                : replyTo.media_type === "image"
+                  ? "Photo"
+                  : replyTo.media_type === "video"
+                    ? "Video"
+                    : replyTo.media_type === "audio"
+                      ? "Voice note"
+                      : "Attachment"}
+            </div>
+          </div>
           <button
             onClick={() => setReplyTo(null)}
-            className="p-1 text-muted-foreground hover:text-foreground"
+            className="p-1 text-muted-foreground hover:text-foreground shrink-0"
             aria-label="Cancel reply"
           >
             <X className="w-3.5 h-3.5" />

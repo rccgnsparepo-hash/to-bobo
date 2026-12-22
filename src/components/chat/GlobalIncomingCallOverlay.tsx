@@ -63,7 +63,8 @@ export function GlobalIncomingCallOverlay() {
     const onIncomingCall = (evt: Event) => {
       const signal = (evt as CustomEvent<CallSignal>).detail;
       if (!signal || signal.callerId === user.id) return;
-      if (Date.now() - signal.createdAt > 35000) return;
+      if (callService.isCallTerminated(signal.callId)) return;
+      if (Date.now() - signal.createdAt > 40000) return;
 
       const isPeerMuted = mutedRef.current.has(signal.callerId);
       setRingMuted(isPeerMuted);
@@ -79,13 +80,21 @@ export function GlobalIncomingCallOverlay() {
           }
           return current;
         });
-      }, 35000);
+      }, 36000);
     };
 
     const onCallEndedOrDeclined = (evt: Event) => {
       const p = (evt as CustomEvent<{ callId?: string }>).detail;
       if (!p?.callId) return;
+      callService.markCallTerminated(p.callId);
       setIncomingCall((current) => {
+        if (current?.callId === p.callId) {
+          callService.stopRingtone();
+          return null;
+        }
+        return current;
+      });
+      setActiveCallModal((current) => {
         if (current?.callId === p.callId) {
           callService.stopRingtone();
           return null;

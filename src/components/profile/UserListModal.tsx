@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -19,6 +20,7 @@ import { isUserVerified } from "@/lib/verification";
 import {
   getFlickerUserIds,
   getFlickingUserIds,
+  getMutualFollowerIds,
   followUser,
   unfollowUser,
   getLocalFollowing,
@@ -45,7 +47,7 @@ interface UserListModalProps {
   open: boolean;
   onClose: () => void;
   title: string;
-  type: "flickers" | "flicking" | "flicks";
+  type: "flickers" | "flicking" | "flicks" | "mutuals";
   targetUserId: string;
   targetUsername?: string;
 }
@@ -77,10 +79,16 @@ export function UserListModal({
     (async () => {
       try {
         if (currentUser) {
-          const myFollowing = getLocalFollowing(currentUser.id);
-          const map: Record<string, boolean> = {};
-          myFollowing.forEach((id) => (map[id] = true));
-          setFollowingMap(map);
+          const localIds = getLocalFollowing(currentUser.id);
+          const localMap: Record<string, boolean> = {};
+          localIds.forEach((id) => (localMap[id] = true));
+          setFollowingMap(localMap);
+          void getFlickingUserIds(currentUser.id).then((ids) => {
+            if (!alive) return;
+            const synced: Record<string, boolean> = {};
+            ids.forEach((id) => (synced[id] = true));
+            setFollowingMap(synced);
+          });
         }
 
         if (type === "flicks") {
@@ -94,11 +102,15 @@ export function UserListModal({
             setFlicks((data as FlickItem[]) ?? []);
           }
         } else {
-          // Flickers (Followers) or Flicking (Following)
+          // Flickers (Followers), Flicking (Following), or Mutuals
           const targetIds =
             type === "flickers"
               ? await getFlickerUserIds(targetUserId)
-              : await getFlickingUserIds(targetUserId);
+              : type === "mutuals"
+                ? currentUser
+                  ? await getMutualFollowerIds(currentUser.id, targetUserId)
+                  : []
+                : await getFlickingUserIds(targetUserId);
 
           if (!targetIds.length) {
             if (alive) setUsers([]);
@@ -173,17 +185,21 @@ export function UserListModal({
     return f.content.toLowerCase().includes(q);
   });
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+      <div
+        onClick={onClose}
+        className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md"
+      >
         <motion.div
+          onClick={(e) => e.stopPropagation()}
           initial={{ opacity: 0, scale: 0.94, y: 16 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.94, y: 16 }}
           transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          className="w-full max-w-lg max-h-[85vh] flex flex-col rounded-3xl bg-card border border-border shadow-2xl overflow-hidden relative"
+          className="w-full sm:max-w-lg max-h-[85dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-card border border-border shadow-2xl overflow-hidden relative pb-[env(safe-area-inset-bottom)]"
         >
           {/* Header */}
           <div className="flex items-center justify-between px-5 py-4 border-b border-border">
@@ -241,7 +257,7 @@ export function UserListModal({
                       key={f.id}
                       onClick={() => {
                         onClose();
-                        navigate("/");
+                        navigate(`/post/${f.id}`);
                       }}
                       className="group relative aspect-square rounded-2xl overflow-hidden bg-secondary border border-border/80 cursor-pointer hover:border-snap transition"
                     >
@@ -269,7 +285,9 @@ export function UserListModal({
                   ? "No matching users found"
                   : type === "flickers"
                     ? "No flickers following yet"
-                    : "Not flicking anyone yet"}
+                    : type === "mutuals"
+                      ? "No mutual followers yet"
+                      : "Not flicking anyone yet"}
               </div>
             ) : (
               filteredUsers.map((u) => {
@@ -338,6 +356,7 @@ export function UserListModal({
           </div>
         </motion.div>
       </div>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }

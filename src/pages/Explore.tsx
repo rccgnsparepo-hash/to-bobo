@@ -17,6 +17,11 @@ import {
   Building2,
   Megaphone,
   ChevronRight,
+  Radio,
+  Image as ImageIcon,
+  Film,
+  Hash,
+  Users,
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Avatar } from "@/components/Avatar";
@@ -28,6 +33,8 @@ import { getBlockedUserIds, getMutedUserIds } from "@/lib/safety/safetyService";
 import { toast } from "sonner";
 import { FlickVerifiedBadge } from "@/components/FlickVerifiedBadge";
 import { isUserVerified } from "@/lib/verification";
+import { SpaceService } from "@/lib/space/spaceService";
+import type { LiveBroadcastSession } from "@/lib/space/types";
 import {
   INSTITUTION_NEWS_CATEGORIES,
   parseInstitutionalNewsPost,
@@ -35,8 +42,9 @@ import {
 } from "@/lib/institutionalNews";
 import { useInstitutionalNews } from "@/context/InstitutionalNewsProvider";
 
-type SearchTab = "top" | "people" | "posts" | "tags";
+type SearchTab = "top" | "people" | "posts" | "photos" | "videos" | "tags";
 type ExploreViewTab = "discover" | "news";
+type CreatorFilter = "all" | "popular" | "active" | "verified";
 
 type SuggestedAccount = {
   id: string;
@@ -45,17 +53,42 @@ type SuggestedAccount = {
   avatar_url: string | null;
   bio: string | null;
   is_private?: boolean;
+  followersCount?: number;
+  postsCount?: number;
+  verified?: boolean;
   why: string;
 };
 
-const TRENDING_TAGS = [
-  { tag: "#FlickVibes", count: "14.2K", velocity: "+84% last 24h" },
-  { tag: "#CampusCreatives", count: "9.8K", velocity: "+62% last 24h" },
-  { tag: "#LiveJamSession", count: "8.1K", velocity: "+45% last 24h" },
-  { tag: "#CodeDrop", count: "5.4K", velocity: "+30% last 24h" },
-  { tag: "#SnapStories", count: "4.7K", velocity: "+28% last 24h" },
-  { tag: "#LagosTechies", count: "3.9K", velocity: "+19% last 24h" },
-];
+type LiveHashtag = {
+  tag: string;
+  count: number;
+};
+
+function extractRealHashtags(posts: PostRow[]): LiveHashtag[] {
+  const counts = new Map<string, { display: string; count: number }>();
+  const regex = /#([a-zA-Z0-9_]{2,32})/g;
+  for (const post of posts) {
+    if (!post.content || post.content.startsWith("[FLICK_ANON|")) continue;
+    const seenInPost = new Set<string>();
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(post.content)) !== null) {
+      const lower = match[1].toLowerCase();
+      if (seenInPost.has(lower)) continue;
+      seenInPost.add(lower);
+      const existing = counts.get(lower);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(lower, { display: `#${match[1]}`, count: 1 });
+      }
+    }
+    regex.lastIndex = 0;
+  }
+  return Array.from(counts.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 9)
+    .map((entry) => ({ tag: entry.display, count: entry.count }));
+}
 
 export default function ExplorePage() {
   const { user } = useAuth();
@@ -95,16 +128,20 @@ export default function ExplorePage() {
   const [discoverPosts, setDiscoverPosts] = useState<PostRow[]>([]);
   const [newsPosts, setNewsPosts] = useState<PostRow[]>([]);
   const [suggestedAccounts, setSuggestedAccounts] = useState<SuggestedAccount[]>([]);
+  const [creatorFilter, setCreatorFilter] = useState<CreatorFilter>("all");
+  const [showAllCreators, setShowAllCreators] = useState(false);
+  const [searchRetryKey, setSearchRetryKey] = useState(0);
+  const [liveNow, setLiveNow] = useState<LiveBroadcastSession[]>(() =>
+    SpaceService.getLiveSessions().filter((s) => s.status === "live" || s.status === "starting")
+  );
 
   // Safety filters
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
   const [mutedIds, setMutedIds] = useState<string[]>([]);
   const [followingIds, setFollowingIds] = useState<string[]>([]);
 
-  // Pagination for infinite scroll
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
-  const PAGE_SIZE = 20;
+  // Pagination size
+  const PAGE_SIZE = 40;
 
   // Load safety filters
   useEffect(() => {
@@ -125,14 +162,14 @@ export default function ExplorePage() {
     setLoading(true);
     setError(null);
     try {
-      // 1. Discover posts
+      // 1. Discover posts (fetch wider window so hashtag discovery & active counts are real)
       const { data: posts, error: pErr } = await supabase
         .from("posts")
         .select(
           "id, content, image_url, media_url, media_type, created_at, author:profiles!posts_author_id_fkey (id, handle, display_name, avatar_url)"
         )
         .order("created_at", { ascending: false })
-        .limit(PAGE_SIZE);
+        .limit(80);
 
       if (pErr) throw pErr;
       const rows = ((posts || []) as unknown as PostRow[]).filter(
@@ -140,27 +177,57 @@ export default function ExplorePage() {
       );
       setDiscoverPosts(rows);
 
-      // 2. Suggested creators with "Why am I seeing this?"
-      const { data: profiles } = await supabase
-        .from("profiles")
-        .select("id, handle, display_name, avatar_url, bio")
-        .limit(8);
+      // Count recent posts per author for real discovery ranking
+      const postCountMap = new Map<string, number>();
+      for (const r of rows) {
+        if (r.author?.id) {
+          postCountMap.set(r.author.id, (postCountMap.get(r.author.id) || 0) + 1);
+        }
+      }
 
-      const whyReasons = [
-        "Mutual follow with creators you like",
-        "Popular creator in your campus circle",
-        "Posts frequently in #FlickVibes",
-        "Shared interest in creative tech drops",
-      ];
+      // 2. Real creators + follower counts from user_settings.theme.following
+      const [{ data: profiles }, { data: settingsRows }] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("id, handle, display_name, avatar_url, bio")
+          .limit(PAGE_SIZE),
+        supabase.from("user_settings").select("user_id, theme").limit(500),
+      ]);
 
-      const mapped = (profiles || [])
+      const followerMap = new Map<string, number>();
+      for (const row of (settingsRows || []) as { user_id: string; theme: unknown }[]) {
+        const themeObj = (row.theme as Record<string, unknown>) || {};
+        const list = Array.isArray(themeObj.following) ? (themeObj.following as string[]) : [];
+        for (const targetId of list) {
+          if (targetId && targetId !== row.user_id) {
+            followerMap.set(targetId, (followerMap.get(targetId) || 0) + 1);
+          }
+        }
+      }
+
+      const mapped: SuggestedAccount[] = (profiles || [])
         .filter((p) => p.id !== user?.id)
-        .map((p, idx) => ({
-          ...p,
-          why: whyReasons[idx % whyReasons.length],
-        }));
+        .map((p) => {
+          const postsCount = postCountMap.get(p.id) || 0;
+          const followersCount = followerMap.get(p.id) || 0;
+          const verified = isUserVerified(p.id);
+          let why = "Creator on Flick";
+          if (verified) why = "Verified creator";
+          else if (postsCount >= 3) why = `Active · ${postsCount} recent flicks`;
+          else if (followersCount > 0) why = `${followersCount} ${followersCount === 1 ? "flicker" : "flickers"}`;
+          else if (p.bio) why = p.bio.slice(0, 48);
+          return {
+            ...p,
+            followersCount,
+            postsCount,
+            verified,
+            why,
+          };
+        })
+        .sort((a, b) => (b.postsCount || 0) * 2 + (b.followersCount || 0) - ((a.postsCount || 0) * 2 + (a.followersCount || 0)));
+
       setSuggestedAccounts(mapped);
-    } catch (err: any) {
+    } catch {
       setError("Unable to load explore content. Please check your connection.");
     } finally {
       setLoading(false);
@@ -194,8 +261,14 @@ export default function ExplorePage() {
       void loadDiscover();
       void loadInstitutionalNews();
     };
+    const unsubLive = SpaceService.subscribeToLiveSessions((sessions) => {
+      setLiveNow(sessions.filter((s) => s.status === "live" || s.status === "starting"));
+    });
     window.addEventListener("flick:feed-refresh", onRefresh);
-    return () => window.removeEventListener("flick:feed-refresh", onRefresh);
+    return () => {
+      unsubLive();
+      window.removeEventListener("flick:feed-refresh", onRefresh);
+    };
   }, []);
 
   useEffect(() => {
@@ -264,7 +337,7 @@ export default function ExplorePage() {
           why: "Matches your search query",
         })));
         setPostResults((pst || []) as unknown as PostRow[]);
-      } catch (err: any) {
+      } catch {
         setError("Error performing search. Tap retry to try again.");
       } finally {
         setLoading(false);
@@ -272,7 +345,7 @@ export default function ExplorePage() {
     }, 250);
 
     return () => clearTimeout(t);
-  }, [query]);
+  }, [query, searchRetryKey]);
 
   // Filter out blocked and muted accounts
   const filteredPeople = useMemo(() => {
@@ -289,6 +362,37 @@ export default function ExplorePage() {
     const hidden = new Set([...blockedIds, ...mutedIds]);
     return discoverPosts.filter((p) => p.author && !hidden.has(p.author.id));
   }, [discoverPosts, blockedIds, mutedIds]);
+
+  const realTrendingTags = useMemo(
+    () => extractRealHashtags(filteredDiscover),
+    [filteredDiscover]
+  );
+
+  const filteredPhotoResults = useMemo(
+    () =>
+      filteredPosts.filter(
+        (p) => Boolean(p.image_url) || (Boolean(p.media_url) && p.media_type !== "video")
+      ),
+    [filteredPosts]
+  );
+
+  const filteredVideoResults = useMemo(
+    () => filteredPosts.filter((p) => Boolean(p.media_url) && p.media_type === "video"),
+    [filteredPosts]
+  );
+
+  const filteredCreators = useMemo(() => {
+    const hidden = new Set([...blockedIds, ...mutedIds]);
+    let list = suggestedAccounts.filter((acc) => !hidden.has(acc.id));
+    if (creatorFilter === "popular") {
+      list = [...list].sort((a, b) => (b.followersCount || 0) - (a.followersCount || 0));
+    } else if (creatorFilter === "active") {
+      list = [...list].sort((a, b) => (b.postsCount || 0) - (a.postsCount || 0));
+    } else if (creatorFilter === "verified") {
+      list = list.filter((a) => a.verified);
+    }
+    return list;
+  }, [suggestedAccounts, blockedIds, mutedIds, creatorFilter]);
 
   const parsedInstitutionalNews = useMemo(() => {
     const hidden = new Set([...blockedIds, ...mutedIds]);
@@ -388,20 +492,32 @@ export default function ExplorePage() {
           )}
         </div>
 
-        {/* Search Tabs: Top, People, Posts, Tags OR Explore View Switcher */}
+        {/* Search Tabs: Top, People, Posts, Photos, Videos, Tags OR Explore View Switcher */}
         {isSearching ? (
-          <div className="flex items-center gap-1 mt-2.5 overflow-x-auto no-scrollbar">
-            {(["top", "people", "posts", "tags"] as SearchTab[]).map((tab) => (
+          <div className="flex items-center gap-1.5 mt-2.5 overflow-x-auto no-scrollbar pb-0.5">
+            {(
+              [
+                { id: "top", label: "Top" },
+                { id: "people", label: "People", count: filteredPeople.length },
+                { id: "posts", label: "Posts", count: filteredPosts.length },
+                { id: "photos", label: "Photos", count: filteredPhotoResults.length },
+                { id: "videos", label: "Videos", count: filteredVideoResults.length },
+                { id: "tags", label: "Tags" },
+              ] as { id: SearchTab; label: string; count?: number }[]
+            ).map((tab) => (
               <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`px-4 py-1.5 rounded-full text-xs font-bold capitalize transition ${
-                  activeTab === tab
-                    ? "bg-snap text-snap-foreground shadow-md shadow-snap/20"
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition flex items-center gap-1.5 ${
+                  activeTab === tab.id
+                    ? "bg-snap text-snap-foreground shadow-sm"
                     : "bg-secondary/60 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/60"
                 }`}
               >
-                {tab}
+                <span>{tab.label}</span>
+                {tab.count !== undefined && tab.count > 0 && (
+                  <span className="text-[10px] font-mono opacity-80">{tab.count}</span>
+                )}
               </button>
             ))}
           </div>
@@ -460,7 +576,7 @@ export default function ExplorePage() {
             <span>{error}</span>
           </div>
           <button
-            onClick={() => (isSearching ? setQuery(query) : loadDiscover())}
+            onClick={() => (isSearching ? setSearchRetryKey((k) => k + 1) : void loadDiscover())}
             className="px-3 py-1 rounded-full bg-destructive text-white font-bold text-[11px] flex items-center gap-1 shrink-0"
           >
             <RefreshCw className="w-3 h-3" />
@@ -552,43 +668,113 @@ export default function ExplorePage() {
             </section>
           )}
 
-          {/* Tags Section */}
-          {(activeTab === "top" || activeTab === "tags") && (
+          {/* Photos Section */}
+          {activeTab === "photos" && filteredPhotoResults.length > 0 && (
             <section className="space-y-3">
-              <h3 className="font-display text-sm font-bold uppercase tracking-wider text-muted-foreground">
-                Matching Tags
+              <h3 className="font-display text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <ImageIcon className="w-4 h-4 text-snap" />
+                <span>Photos</span>
               </h3>
-              <div className="grid sm:grid-cols-2 gap-2">
-                {TRENDING_TAGS.filter((t) =>
-                  t.tag.toLowerCase().includes(query.toLowerCase().replace("#", ""))
-                ).map((t) => (
-                  <button
-                    key={t.tag}
-                    onClick={() => setQuery(t.tag)}
-                    className="p-3 rounded-2xl bg-secondary/50 hover:bg-secondary border border-border text-left transition flex items-center justify-between"
-                  >
-                    <div>
-                      <div className="font-bold text-sm text-foreground">{t.tag}</div>
-                      <div className="text-[11px] text-muted-foreground">{t.count} flicks</div>
-                    </div>
-                    <span className="text-[10px] text-snap font-mono font-bold bg-snap/15 px-2 py-0.5 rounded-full">
-                      {t.velocity}
-                    </span>
-                  </button>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {filteredPhotoResults.map((post) => {
+                  const src = post.media_url || post.image_url;
+                  if (!src) return null;
+                  return (
+                    <Link
+                      key={post.id}
+                      to={`/post/${post.id}`}
+                      className="group relative aspect-square rounded-2xl overflow-hidden bg-secondary border border-border"
+                    >
+                      <img
+                        src={src}
+                        alt={post.content?.slice(0, 60) || "Photo"}
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                        loading="lazy"
+                      />
+                      <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/80 via-black/30 to-transparent">
+                        <p className="text-[11px] text-white font-medium truncate">
+                          @{post.author?.handle}
+                        </p>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Videos Section */}
+          {activeTab === "videos" && filteredVideoResults.length > 0 && (
+            <section className="space-y-3">
+              <h3 className="font-display text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <Film className="w-4 h-4 text-snap" />
+                <span>Videos</span>
+              </h3>
+              <div className="space-y-4">
+                {filteredVideoResults.map((post) => (
+                  <PostCard key={post.id} post={post} />
                 ))}
               </div>
             </section>
           )}
 
+          {/* Tags Section */}
+          {(activeTab === "top" || activeTab === "tags") && (
+            <section className="space-y-3">
+              <h3 className="font-display text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <Hash className="w-4 h-4 text-snap" />
+                <span>Matching Tags</span>
+              </h3>
+              {realTrendingTags.filter((t) =>
+                t.tag.toLowerCase().includes(query.toLowerCase().replace("#", ""))
+              ).length > 0 ? (
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {realTrendingTags
+                    .filter((t) =>
+                      t.tag.toLowerCase().includes(query.toLowerCase().replace("#", ""))
+                    )
+                    .map((t) => (
+                      <button
+                        key={t.tag}
+                        onClick={() => setQuery(t.tag)}
+                        className="p-3 rounded-2xl bg-secondary/50 hover:bg-secondary border border-border text-left transition flex items-center justify-between"
+                      >
+                        <div className="font-bold text-sm text-foreground">{t.tag}</div>
+                        <span className="text-[11px] text-snap font-mono font-bold">
+                          {t.count} {t.count === 1 ? "post" : "posts"}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = query.trim().replace(/^#/, "");
+                    if (clean) setQuery(`#${clean}`);
+                  }}
+                  className="p-3 rounded-2xl bg-secondary/40 hover:bg-secondary border border-border text-xs text-muted-foreground hover:text-foreground transition inline-flex items-center gap-2"
+                >
+                  <Hash className="w-3.5 h-3.5 text-snap" />
+                  <span>Search hashtag #{query.trim().replace(/^[@#]/, "")}</span>
+                </button>
+              )}
+            </section>
+          )}
+
           {/* Empty State for Search */}
-          {filteredPeople.length === 0 && filteredPosts.length === 0 && (
-            <div className="text-center py-16 space-y-2">
-              <div className="w-12 h-12 rounded-full bg-secondary grid place-items-center mx-auto text-xl">
-                🔍
+          {((activeTab === "top" && filteredPeople.length === 0 && filteredPosts.length === 0) ||
+            (activeTab === "people" && filteredPeople.length === 0) ||
+            (activeTab === "posts" && filteredPosts.length === 0) ||
+            (activeTab === "photos" && filteredPhotoResults.length === 0) ||
+            (activeTab === "videos" && filteredVideoResults.length === 0)) && (
+            <div className="text-center py-14 space-y-2 rounded-3xl bg-card/50 border border-border">
+              <div className="w-11 h-11 rounded-full bg-secondary grid place-items-center mx-auto text-muted-foreground">
+                <Search className="w-5 h-5" />
               </div>
               <h4 className="font-bold text-foreground text-sm">No results for "{query}"</h4>
               <p className="text-xs text-muted-foreground max-w-xs mx-auto">
-                No results for "{query}". Try a different spelling or a tag.
+                Try a different keyword, @handle, or switch search tabs.
               </p>
             </div>
           )}
@@ -799,91 +985,189 @@ export default function ExplorePage() {
             </section>
           )}
 
-          {/* Real-Time Hashtag & Topic Trend Dashboard */}
+          {/* Live Now on Flick Space Strip */}
+          {liveNow.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                  <Radio className="w-4 h-4 text-rose-500 animate-pulse" />
+                  <span>Live now on Space</span>
+                </h3>
+                <Link
+                  to="/space?tab=live"
+                  className="text-xs font-semibold text-snap hover:underline flex items-center gap-1"
+                >
+                  <span>View all</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+              <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                {liveNow.slice(0, 8).map((s) => (
+                  <Link
+                    key={s.id}
+                    to={`/space?tab=live&session=${encodeURIComponent(s.id)}`}
+                    className="min-w-[230px] max-w-[260px] shrink-0 p-3.5 rounded-2xl bg-card border border-rose-500/35 hover:border-rose-500 transition space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase text-rose-500">
+                        <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                        Live · {s.category}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground inline-flex items-center gap-1">
+                        <Users className="w-3 h-3" />
+                        {s.viewerCount || 1}
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold text-foreground truncate">{s.title}</p>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Avatar url={s.hostAvatar} name={s.hostName} size={24} />
+                      <span className="text-xs text-muted-foreground truncate">
+                        {s.hostName}
+                      </span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Trend Activity Dashboard */}
           <TrendDashboard
             compact
             defaultWindow="24h"
             onSelectTag={(tag) => setQuery(tag)}
           />
 
-          {/* Trending Tags (Last 24h) */}
-          <section className="space-y-3">
-            <h3 className="font-display text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-              <TrendingUp className="w-4 h-4 text-snap" />
-              <span>Trending tags (last 24h)</span>
-            </h3>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {TRENDING_TAGS.map((t) => (
-                <button
-                  key={t.tag}
-                  onClick={() => setQuery(t.tag)}
-                  className="p-3.5 rounded-2xl bg-secondary/40 hover:bg-secondary border border-border/80 text-left transition flex items-center justify-between group"
-                >
-                  <div>
-                    <div className="font-bold text-sm text-foreground group-hover:text-snap transition">
-                      {t.tag}
+          {/* Real Hashtags from recent posts */}
+          {realTrendingTags.length > 0 && (
+            <section className="space-y-3">
+              <h3 className="font-display text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <TrendingUp className="w-4 h-4 text-snap" />
+                <span>Trending hashtags</span>
+              </h3>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {realTrendingTags.map((t) => (
+                  <button
+                    key={t.tag}
+                    onClick={() => setQuery(t.tag)}
+                    className="p-3.5 rounded-2xl bg-card hover:bg-secondary/70 border border-border text-left transition flex items-center justify-between group"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-foreground group-hover:text-snap transition truncate">
+                        {t.tag}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5">
+                        {t.count} {t.count === 1 ? "recent post" : "recent posts"}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-muted-foreground mt-0.5">{t.count} flicks</div>
-                  </div>
-                  <span className="text-[10px] text-snap font-mono font-bold bg-snap/15 px-2 py-0.5 rounded-full border border-snap/30">
-                    {t.velocity}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
+                    <Hash className="w-4 h-4 text-snap/80 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
-          {/* Suggested Accounts with "Why am I seeing this?" */}
+          {/* Creator Discovery with real filters & stats */}
           <section className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <h3 className="font-display text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-snap" />
-                <span>Suggested accounts</span>
+                <span>Discover creators</span>
               </h3>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-3">
-              {suggestedAccounts.slice(0, 4).map((acc) => {
-                const isFollowing = followingIds.includes(acc.id);
-                return (
-                  <div
-                    key={acc.id}
-                    className="p-4 rounded-3xl bg-card border border-border/80 flex flex-col justify-between space-y-3 hover:border-snap/40 transition"
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    { id: "popular", label: "Most Followed" },
+                    { id: "active", label: "Most Active" },
+                    { id: "verified", label: "Verified" },
+                  ] as { id: CreatorFilter; label: string }[]
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setCreatorFilter(chip.id)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 transition border ${
+                      creatorFilter === chip.id
+                        ? "bg-snap text-snap-foreground border-snap"
+                        : "bg-secondary/50 text-muted-foreground border-border hover:text-foreground"
+                    }`}
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <Link to={`/u/${acc.handle}`} className="flex items-center gap-2.5 min-w-0">
-                        <Avatar url={acc.avatar_url} name={acc.display_name} size={42} />
-                        <div className="min-w-0">
-                          <div className="font-bold text-sm text-foreground truncate flex items-center gap-1">
-                            <span>{acc.display_name}</span>
-                            {isUserVerified(acc.id) && <FlickVerifiedBadge size={14} />}
-                          </div>
-                          <div className="text-xs text-muted-foreground truncate">@{acc.handle}</div>
-                        </div>
-                      </Link>
-
-                      {user?.id !== acc.id && (
-                        <button
-                          onClick={() => handleFollow(acc.id, acc.handle)}
-                          className={`px-3 py-1.5 rounded-full text-xs font-bold transition shrink-0 ${
-                            isFollowing
-                              ? "bg-secondary text-muted-foreground hover:bg-secondary/80 border border-border"
-                              : "bg-snap text-snap-foreground hover:opacity-90 shadow-sm"
-                          }`}
-                        >
-                          {isFollowing ? "Following" : "+ Follow"}
-                        </button>
-                      )}
-                    </div>
-
-                    {/* "Why am I seeing this?" transparent badge */}
-                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground bg-secondary/50 rounded-xl px-2.5 py-1 border border-border/50">
-                      <Info className="w-3 h-3 text-snap shrink-0" />
-                      <span className="truncate">{acc.why}</span>
-                    </div>
-                  </div>
-                );
-              })}
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
             </div>
+
+            {filteredCreators.length === 0 ? (
+              <div className="p-6 rounded-2xl bg-card border border-border text-center text-xs text-muted-foreground">
+                No creators match this filter yet.
+              </div>
+            ) : (
+              <>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {(showAllCreators ? filteredCreators : filteredCreators.slice(0, 6)).map((acc) => {
+                    const isFollowing = followingIds.includes(acc.id);
+                    return (
+                      <div
+                        key={acc.id}
+                        className="p-4 rounded-2xl bg-card border border-border flex flex-col justify-between space-y-3 hover:border-snap/40 transition"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <Link to={`/u/${acc.handle}`} className="flex items-center gap-2.5 min-w-0">
+                            <Avatar url={acc.avatar_url} name={acc.display_name} size={42} />
+                            <div className="min-w-0">
+                              <div className="font-bold text-sm text-foreground truncate flex items-center gap-1">
+                                <span className="truncate">{acc.display_name}</span>
+                                {acc.verified && <FlickVerifiedBadge size={14} />}
+                              </div>
+                              <div className="text-xs text-muted-foreground truncate">@{acc.handle}</div>
+                            </div>
+                          </Link>
+
+                          {user?.id !== acc.id && (
+                            <button
+                              onClick={() => handleFollow(acc.id, acc.handle)}
+                              className={`px-3 py-1.5 rounded-full text-xs font-bold transition shrink-0 ${
+                                isFollowing
+                                  ? "bg-secondary text-muted-foreground hover:bg-secondary/80 border border-border"
+                                  : "bg-snap text-snap-foreground hover:opacity-90 shadow-sm"
+                              }`}
+                            >
+                              {isFollowing ? "Following" : "+ Follow"}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground bg-secondary/40 rounded-xl px-2.5 py-1.5 border border-border/50">
+                          <span className="flex items-center gap-1.5 truncate">
+                            <Info className="w-3 h-3 text-snap shrink-0" />
+                            <span className="truncate">{acc.why}</span>
+                          </span>
+                          <span className="font-mono tabular-nums shrink-0 text-foreground/75">
+                            {acc.followersCount || 0} · {acc.postsCount || 0} posts
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {filteredCreators.length > 6 && (
+                  <div className="flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCreators((s) => !s)}
+                      className="px-4 py-2 rounded-full bg-secondary hover:bg-secondary/80 border border-border text-xs font-bold text-foreground transition"
+                    >
+                      {showAllCreators
+                        ? "Show fewer creators"
+                        : `See all ${filteredCreators.length} creators`}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
           </section>
 
           {/* Discover Posts (Embodying Discover Feed) */}

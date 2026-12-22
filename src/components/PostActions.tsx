@@ -14,6 +14,8 @@ import {
   Trash2,
   UserX,
   VolumeX,
+  Pin,
+  PinOff,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
@@ -23,6 +25,7 @@ import { copyAppLink, getPostShareUrl } from "@/lib/appLinks";
 import { isPostBookmarked, toggleBookmark } from "@/lib/bookmarks/bookmarkService";
 import { blockUser, muteUser } from "@/lib/safety/safetyService";
 import { ReportModal } from "@/components/safety/ReportModal";
+import { getLocalPinnedPostId, getPinnedPostId, setPinnedPostId } from "@/lib/pinnedPost";
 
 export function PostActions({
   postId,
@@ -51,12 +54,32 @@ export function PostActions({
 }) {
   const { user } = useAuth();
   const [saved, setSaved] = useState(false);
+  const [isPinned, setIsPinned] = useState(false);
+  const [busyPin, setBusyPin] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
 
   useEffect(() => {
     if (!user || !open) return;
     isPostBookmarked(user.id, postId).then(setSaved);
-  }, [user, postId, open]);
+    if (isAuthor) {
+      setIsPinned(getLocalPinnedPostId(user.id) === postId);
+      getPinnedPostId(user.id).then((pinnedId) => setIsPinned(pinnedId === postId));
+    }
+  }, [user, postId, open, isAuthor]);
+
+  const handleTogglePin = async () => {
+    if (!user || !isAuthor || busyPin) return;
+    setBusyPin(true);
+    try {
+      const next = isPinned ? null : postId;
+      await setPinnedPostId(user.id, next);
+      setIsPinned(!isPinned);
+      toast.success(next ? "Pinned to top of your profile" : "Unpinned from your profile");
+      onClose();
+    } finally {
+      setBusyPin(false);
+    }
+  };
 
   const handleToggleSave = async () => {
     if (!user) {
@@ -201,6 +224,28 @@ export function PostActions({
                       </button>
                     </li>
                   </>
+                )}
+
+                {isAuthor && (
+                  <li>
+                    <button
+                      disabled={busyPin}
+                      className="flex items-center gap-3 py-3 w-full text-left hover:text-snap transition disabled:opacity-50"
+                      onClick={() => void handleTogglePin()}
+                    >
+                      {isPinned ? (
+                        <>
+                          <PinOff className="w-4 h-4 text-snap" />
+                          <span>Unpin from profile</span>
+                        </>
+                      ) : (
+                        <>
+                          <Pin className="w-4 h-4 text-muted-foreground" />
+                          <span>Pin to profile</span>
+                        </>
+                      )}
+                    </button>
+                  </li>
                 )}
 
                 {isAuthor && onDelete && (

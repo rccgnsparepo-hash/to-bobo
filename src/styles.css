@@ -106,6 +106,28 @@ html.light {
   --class-live: #e61f68;
 }
 
+.space-cinema {
+  color-scheme: dark;
+  --background: #070709;
+  --foreground: #f4f4f5;
+  --card: #111318;
+  --card-foreground: #f4f4f5;
+  --popover: #111318;
+  --popover-foreground: #f4f4f5;
+  --primary: oklch(0.88 0.18 130);
+  --primary-foreground: oklch(0.1 0 0);
+  --secondary: #1b1e26;
+  --secondary-foreground: #f4f4f5;
+  --muted: #181b22;
+  --muted-foreground: #a1a1aa;
+  --accent: #1b1e26;
+  --accent-foreground: #f4f4f5;
+  --border: rgba(255, 255, 255, 0.1);
+  --input: #1b1e26;
+  --snap: oklch(0.88 0.18 130);
+  --snap-foreground: oklch(0.1 0 0);
+}
+
 @layer base {
   * {
     border-color: var(--color-border);

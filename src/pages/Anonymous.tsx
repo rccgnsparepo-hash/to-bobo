@@ -404,18 +404,15 @@ export default function AnonymousPage() {
   const activePrompt = customPrompt.trim() || DEFAULT_PROMPTS[category];
 
   return (
-    <div className="min-h-full -mx-0 lg:-mx-8 xl:-mx-10 px-4 sm:px-6 lg:px-8 py-5 lg:py-8 bg-[#090a08] text-white">
+    <div className="min-h-full -mx-0 lg:-mx-8 xl:-mx-10 px-4 sm:px-6 lg:px-8 py-5 lg:py-8 bg-background text-foreground">
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Clean, Flick-y Top Bar */}
         <header className="flex items-center justify-between gap-3">
           <div className="flex flex-col leading-none">
-            <span
-              className="font-display text-2xl sm:text-3xl font-black tracking-tight text-white italic"
-              style={{ textShadow: "0 2px 0 rgba(0,0,0,0.6)" }}
-            >
+            <span className="font-display text-2xl sm:text-3xl font-black tracking-tight text-foreground italic">
               flick<span className="text-snap">.</span>anon
             </span>
-            <span className="text-[11px] font-medium text-white/55 tracking-wide mt-0.5">
+            <span className="text-[11px] font-medium text-muted-foreground tracking-wide mt-0.5">
               anonymous q&amp;a
             </span>
           </div>
@@ -424,7 +421,7 @@ export default function AnonymousPage() {
             <button
               type="button"
               onClick={() => void handleCopyMyLink()}
-              className="min-h-[42px] px-3.5 rounded-full bg-white/10 hover:bg-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+              className="min-h-[42px] px-3.5 rounded-full bg-secondary hover:bg-secondary/80 text-foreground border border-border/60 text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap"
             >
               {copiedLink ? <Check className="w-3.5 h-3.5 text-snap" /> : <Link2 className="w-3.5 h-3.5" />}
               <span>{copiedLink ? "Copied" : "My link"}</span>
@@ -442,7 +439,7 @@ export default function AnonymousPage() {
 
         {/* Simple Feed / Top Switcher + Short Vibe Filter */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.07]">
+          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-secondary border border-border/60">
             <button
               type="button"
               onClick={() => {
@@ -451,8 +448,8 @@ export default function AnonymousPage() {
               }}
               className={`min-h-[38px] px-4 rounded-full text-xs font-bold transition whitespace-nowrap ${
                 viewTab === "feed" && !onlyMyBox
-                  ? "bg-white text-[#111]"
-                  : "text-white/70 hover:text-white"
+                  ? "bg-foreground text-background shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
             >
               New
@@ -465,8 +462,8 @@ export default function AnonymousPage() {
               }}
               className={`min-h-[38px] px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap ${
                 viewTab === "top" && !onlyMyBox
-                  ? "bg-white text-[#111]"
-                  : "text-white/70 hover:text-white"
+                  ? "bg-foreground text-background shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
             >
               <Trophy className="w-3.5 h-3.5" />
@@ -477,7 +474,7 @@ export default function AnonymousPage() {
                 type="button"
                 onClick={() => setOnlyMyBox((prev) => !prev)}
                 className={`min-h-[38px] px-4 rounded-full text-xs font-bold transition whitespace-nowrap ${
-                  onlyMyBox ? "bg-snap text-snap-foreground" : "text-white/70 hover:text-white"
+                  onlyMyBox ? "bg-snap text-snap-foreground" : "text-muted-foreground hover:text-foreground"
                 }`}
               >
                 Inbox ({myBoxDropsCount})
@@ -491,8 +488,8 @@ export default function AnonymousPage() {
               onClick={() => setFilterCat("all")}
               className={`min-h-[34px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition ${
                 filterCat === "all"
-                  ? "bg-white/20 text-white"
-                  : "text-white/50 hover:text-white"
+                  ? "bg-foreground text-background"
+                  : "bg-secondary/70 text-muted-foreground hover:text-foreground"
               }`}
             >
               All
@@ -504,8 +501,8 @@ export default function AnonymousPage() {
                 onClick={() => setFilterCat(filterCat === cat.id ? "all" : cat.id)}
                 className={`min-h-[34px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition ${
                   filterCat === cat.id
-                    ? "bg-white/20 text-white"
-                    : "text-white/50 hover:text-white"
+                    ? "bg-foreground text-background"
+                    : "bg-secondary/70 text-muted-foreground hover:text-foreground"
                 }`}
               >
                 {SHORT_LABELS[cat.id]}
@@ -519,7 +516,7 @@ export default function AnonymousPage() {
           <button
             type="button"
             onClick={() => setComposerOpen(true)}
-            className="w-full max-w-[440px] mx-auto block rounded-[28px] overflow-hidden shadow-2xl shadow-black/50 hover:scale-[1.01] active:scale-[0.99] transition text-left"
+            className="w-full max-w-[440px] mx-auto block rounded-[28px] overflow-hidden shadow-xl shadow-black/10 dark:shadow-black/50 border border-border/60 hover:scale-[1.01] active:scale-[0.99] transition text-left"
           >
             <div className="bg-gradient-to-r from-[#9fe82e] via-[#c5e863] to-[#4ade80] px-6 py-4 text-center">
               <span className="font-display text-lg sm:text-xl font-black text-[#090a08] leading-tight tracking-tight block">
@@ -537,7 +534,7 @@ export default function AnonymousPage() {
         {/* Cards Grid — Pure NGL Sticker Vibes */}
         {error ? (
           <div className="py-16 text-center space-y-3">
-            <p className="text-sm text-white/70">{error}</p>
+            <p className="text-sm text-muted-foreground">{error}</p>
             <button
               type="button"
               onClick={() => void loadDrops()}
@@ -550,7 +547,7 @@ export default function AnonymousPage() {
           <AnonCardSkeleton count={3} />
         ) : visibleDrops.length === 0 ? (
           <div className="py-16 text-center space-y-3">
-            <p className="font-display text-lg font-bold text-white">Nothing dropped yet</p>
+            <p className="font-display text-lg font-bold text-foreground">Nothing dropped yet</p>
             <button
               type="button"
               onClick={() => setComposerOpen(true)}
@@ -584,11 +581,11 @@ export default function AnonymousPage() {
                     exit={{ opacity: 0, scale: 0.96 }}
                     transition={{ duration: 0.2 }}
                     className={`w-full max-w-[440px] mx-auto space-y-2.5 ${
-                      isFocused ? "ring-2 ring-white rounded-[32px] p-1" : ""
+                      isFocused ? "ring-2 ring-snap rounded-[32px] p-1" : ""
                     }`}
                   >
                     {/* The Signature Flick Sticker Card */}
-                    <div className="rounded-[28px] overflow-hidden shadow-[0_24px_60px_-20px_rgba(0,0,0,0.9)] border border-white/[0.06]">
+                    <div className="rounded-[28px] overflow-hidden shadow-xl shadow-black/10 dark:shadow-[0_24px_60px_-20px_rgba(0,0,0,0.9)] border border-border/70">
                       {/* Vibrant Flick Lime-Green Header */}
                       <div className={`bg-gradient-to-r ${gradient} px-6 py-4 relative`}>
                         {isTopRanked && drop.rank > 0 && drop.heatScore > 0 && (
@@ -621,18 +618,18 @@ export default function AnonymousPage() {
                       </div>
                     </div>
 
-                    {/* Snapchat / NGL Dark Caption Reply Bar */}
+                    {/* Caption Reply Bar */}
                     <button
                       type="button"
                       onClick={() => void toggleReplies(drop.id)}
-                      className="w-full rounded-xl bg-black/80 hover:bg-black px-4 py-2.5 text-center border border-white/[0.06] transition"
+                      className="w-full rounded-xl bg-card hover:bg-secondary px-4 py-2.5 text-center border border-border transition shadow-sm"
                     >
                       {previewReply ? (
-                        <span className="text-[14px] font-medium text-white leading-snug line-clamp-2">
+                        <span className="text-[14px] font-medium text-foreground leading-snug line-clamp-2">
                           {previewReply}
                         </span>
                       ) : (
-                        <span className="text-[13px] font-medium text-white/55">
+                        <span className="text-[13px] font-medium text-muted-foreground">
                           tap to reply anonymously
                         </span>
                       )}
@@ -656,7 +653,7 @@ export default function AnonymousPage() {
                               className={`min-h-[36px] px-2.5 rounded-full text-xs font-bold inline-flex items-center gap-1 transition ${
                                 active
                                   ? "bg-snap text-snap-foreground"
-                                  : "bg-white/[0.08] text-white/80 hover:bg-white/[0.15]"
+                                  : "bg-secondary text-foreground/80 hover:bg-secondary/70 border border-border/50"
                               }`}
                             >
                               <Icon className={`w-3.5 h-3.5 ${active ? "text-snap-foreground" : r.accentClass}`} />
@@ -670,7 +667,7 @@ export default function AnonymousPage() {
                         <button
                           type="button"
                           onClick={() => void toggleReplies(drop.id)}
-                          className="min-h-[36px] px-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white/80 text-xs font-bold inline-flex items-center gap-1 transition"
+                          className="min-h-[36px] px-2.5 rounded-full bg-secondary hover:bg-secondary/70 text-foreground/80 border border-border/50 text-xs font-bold inline-flex items-center gap-1 transition"
                           aria-label="Replies"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
@@ -679,7 +676,7 @@ export default function AnonymousPage() {
                         <button
                           type="button"
                           onClick={() => void handleShareDrop(drop)}
-                          className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white/80 grid place-items-center transition"
+                          className="w-9 h-9 rounded-full bg-secondary hover:bg-secondary/70 text-foreground/80 border border-border/50 grid place-items-center transition"
                           aria-label="Share"
                           title="Copy link"
                         >
@@ -697,11 +694,11 @@ export default function AnonymousPage() {
                           exit={{ opacity: 0, height: 0 }}
                           className="overflow-hidden"
                         >
-                          <div className="rounded-2xl bg-[#131511] border border-white/[0.06] p-3.5 space-y-3">
+                          <div className="rounded-2xl bg-card border border-border p-3.5 space-y-3 shadow-sm">
                             {loadingRepliesId === drop.id ? (
-                              <div className="text-xs text-white/50 text-center py-2">Loading…</div>
+                              <div className="text-xs text-muted-foreground text-center py-2">Loading…</div>
                             ) : replies.length === 0 ? (
-                              <div className="text-xs text-white/50 text-center py-1">
+                              <div className="text-xs text-muted-foreground text-center py-1">
                                 No replies yet
                               </div>
                             ) : (
@@ -709,7 +706,7 @@ export default function AnonymousPage() {
                                 {replies.map((rep) => (
                                   <div
                                     key={rep.id}
-                                    className="rounded-xl bg-black/55 px-3 py-2 text-xs text-white/95 leading-relaxed"
+                                    className="rounded-xl bg-secondary px-3 py-2 text-xs text-foreground leading-relaxed"
                                   >
                                     {rep.content}
                                   </div>
@@ -729,7 +726,7 @@ export default function AnonymousPage() {
                                 }}
                                 maxLength={260}
                                 placeholder="Reply anonymously…"
-                                className="flex-1 min-h-[40px] rounded-full bg-black/70 px-4 text-xs text-white placeholder:text-white/45 focus:outline-none focus:ring-1 focus:ring-snap/70"
+                                className="flex-1 min-h-[40px] rounded-full bg-secondary border border-border/60 px-4 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-snap/70"
                               />
                               <button
                                 type="button"
@@ -754,10 +751,10 @@ export default function AnonymousPage() {
 
         {/* Minimal Footer Wordmark */}
         <footer className="pt-8 pb-4 text-center space-y-0.5 select-none">
-          <div className="font-display text-2xl font-black italic tracking-tight text-white">
+          <div className="font-display text-2xl font-black italic tracking-tight text-foreground">
             FLICK
           </div>
-          <div className="text-xs font-medium text-white/60">anonymous q&amp;a</div>
+          <div className="text-xs font-medium text-muted-foreground">anonymous q&amp;a</div>
         </footer>
       </div>
 
@@ -873,14 +870,14 @@ export default function AnonymousPage() {
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-xs rounded-3xl bg-[#131511] border border-white/[0.08] p-5 space-y-3 shadow-2xl"
+              className="w-full max-w-xs rounded-3xl bg-card border border-border p-5 space-y-3 shadow-2xl"
             >
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-bold text-white">Report</h3>
+                <h3 className="font-display text-base font-bold text-foreground">Report</h3>
                 <button
                   type="button"
                   onClick={() => setReportingDrop(null)}
-                  className="text-white/60 hover:text-white"
+                  className="text-muted-foreground hover:text-foreground"
                   aria-label="Close"
                 >
                   <X className="w-4 h-4" />
@@ -899,8 +896,8 @@ export default function AnonymousPage() {
                     onClick={() => setReportReason(opt.id)}
                     className={`w-full min-h-[40px] px-4 rounded-full text-xs font-bold transition text-left ${
                       reportReason === opt.id
-                        ? "bg-white text-black"
-                        : "bg-white/10 text-white/80 hover:bg-white/15"
+                        ? "bg-foreground text-background"
+                        : "bg-secondary text-foreground/80 hover:bg-secondary/70"
                     }`}
                   >
                     {opt.label}

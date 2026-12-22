@@ -93,18 +93,18 @@ export default function AboutCreatorPage() {
   };
 
   return (
-    <div className="min-h-full -mx-0 lg:-mx-8 xl:-mx-10 px-4 sm:px-6 lg:px-8 xl:px-10 py-6 lg:py-10 bg-[#050505] text-[#f5f5f5]">
+    <div className="min-h-full -mx-0 lg:-mx-8 xl:-mx-10 px-4 sm:px-6 lg:px-8 xl:px-10 py-6 lg:py-10 bg-background text-foreground">
       <div className="max-w-5xl mx-auto space-y-10">
         {/* Back link */}
         <div className="flex items-center justify-between gap-4">
           <Link
             to="/"
-            className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-400 hover:text-white transition"
+            className="inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground transition"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back to Flick</span>
           </Link>
-          <span className="text-xs text-zinc-500">Faratech.inc</span>
+          <span className="text-xs text-muted-foreground">Faratech.inc</span>
         </div>
 
         {/* Hero Split — Editorial Identity & Uploaded Poster */}
@@ -114,15 +114,15 @@ export default function AboutCreatorPage() {
               <div className="text-xs text-snap font-medium">
                 About the creator · Faratech.inc
               </div>
-              <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-white leading-[1.05] [text-wrap:balance]">
+              <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-foreground leading-[1.05] [text-wrap:balance]">
                 Shadare Emmanuel
               </h1>
-              <div className="text-sm text-zinc-300 font-medium">
+              <div className="text-sm text-foreground/90 font-medium">
                 Founder &amp; CEO, Faratech.inc
-                <span aria-hidden="true" className="mx-2 text-zinc-600">·</span>
-                <span className="text-zinc-400">Tech Entrepreneur · Software Engineer · Innovator</span>
+                <span aria-hidden="true" className="mx-2 text-muted-foreground/60">·</span>
+                <span className="text-muted-foreground">Tech Entrepreneur · Software Engineer · Innovator</span>
               </div>
-              <p className="text-sm sm:text-[15px] text-zinc-300 leading-relaxed max-w-[62ch] pt-1">
+              <p className="text-sm sm:text-[15px] text-foreground/85 leading-relaxed max-w-[62ch] pt-1">
                 Shadare Emmanuel is a visionary technology entrepreneur, student founder, and Chief
                 Executive Officer of Faratech.inc, dedicated to solving real-world challenges
                 through innovation and technology. With expertise spanning full-stack development,
@@ -131,7 +131,7 @@ export default function AboutCreatorPage() {
                 scalable digital solutions that enhance education, business operations, and everyday
                 life.
               </p>
-              <p className="text-sm sm:text-[15px] text-zinc-400 leading-relaxed max-w-[62ch]">
+              <p className="text-sm sm:text-[15px] text-muted-foreground leading-relaxed max-w-[62ch]">
                 His technical background includes frontend and backend development, database
                 management, cloud infrastructure, web application security, ethical hacking, system
                 architecture, API integration, and modern software development practices. His
@@ -152,7 +152,7 @@ export default function AboutCreatorPage() {
               </a>
               <a
                 href={`tel:${CREATOR_PHONE}`}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold inline-flex items-center gap-2 transition whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-xs font-semibold inline-flex items-center gap-2 transition whitespace-nowrap"
               >
                 <Phone className="w-4 h-4 text-snap" />
                 <span>Call</span>
@@ -160,7 +160,7 @@ export default function AboutCreatorPage() {
               <a
                 href={POSTER_SRC}
                 download="Shadare_Emmanuel_Faratech.png"
-                className="min-h-[44px] px-4 py-2.5 rounded-xl border border-white/[0.12] hover:border-white/[0.25] text-zinc-200 text-xs font-semibold inline-flex items-center gap-2 transition whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl border border-border hover:border-foreground/30 text-foreground text-xs font-semibold inline-flex items-center gap-2 transition whitespace-nowrap"
               >
                 <Download className="w-4 h-4" />
                 <span>Save poster</span>
@@ -172,7 +172,7 @@ export default function AboutCreatorPage() {
           <button
             type="button"
             onClick={() => setLightboxOpen(true)}
-            className="group relative rounded-2xl overflow-hidden border border-white/[0.1] bg-[#0b0b0b] text-left focus-visible:ring-2 focus-visible:ring-snap focus:outline-none flex flex-col"
+            className="group relative rounded-2xl overflow-hidden border border-border bg-card text-left focus-visible:ring-2 focus-visible:ring-snap focus:outline-none flex flex-col shadow-sm"
             aria-label="View full-size creator poster"
           >
             <img
@@ -189,21 +189,21 @@ export default function AboutCreatorPage() {
         </section>
 
         {/* Contact & Core Competencies */}
-        <section className="grid md:grid-cols-[280px_minmax(0,1fr)] gap-8 pt-8 border-t border-white/[0.08]">
+        <section className="grid md:grid-cols-[280px_minmax(0,1fr)] gap-8 pt-8 border-t border-border">
           <div className="space-y-4">
-            <h2 className="font-display text-lg font-bold text-white">Contact</h2>
+            <h2 className="font-display text-lg font-bold text-foreground">Contact</h2>
             <div className="space-y-3 text-sm">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/70">
                 <a
                   href={`tel:${CREATOR_PHONE}`}
-                  className="text-zinc-200 hover:text-snap font-mono tabular-nums transition truncate"
+                  className="text-foreground/90 hover:text-snap font-mono tabular-nums transition truncate"
                 >
                   {CREATOR_PHONE}
                 </a>
                 <button
                   type="button"
                   onClick={() => void copyValue(CREATOR_PHONE, "phone", "Phone number")}
-                  className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition shrink-0"
+                  className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition shrink-0"
                   aria-label="Copy phone number"
                 >
                   {copiedKey === "phone" ? (
@@ -213,17 +213,17 @@ export default function AboutCreatorPage() {
                   )}
                 </button>
               </div>
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/70">
                 <a
                   href={`mailto:${CREATOR_EMAIL}`}
-                  className="text-zinc-200 hover:text-snap transition truncate"
+                  className="text-foreground/90 hover:text-snap transition truncate"
                 >
                   {CREATOR_EMAIL}
                 </a>
                 <button
                   type="button"
                   onClick={() => void copyValue(CREATOR_EMAIL, "email", "Email")}
-                  className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition shrink-0"
+                  className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition shrink-0"
                   aria-label="Copy email address"
                 >
                   {copiedKey === "email" ? (
@@ -233,19 +233,19 @@ export default function AboutCreatorPage() {
                   )}
                 </button>
               </div>
-              <div className="text-zinc-400 text-xs">
+              <div className="text-muted-foreground text-xs">
                 Shadare Emmanuel · Faratech.inc
               </div>
             </div>
           </div>
 
           <div className="space-y-4">
-            <h2 className="font-display text-lg font-bold text-white">Core Competencies</h2>
-            <ul className="grid sm:grid-cols-2 gap-x-8 gap-y-2.5 text-sm text-zinc-300">
+            <h2 className="font-display text-lg font-bold text-foreground">Core Competencies</h2>
+            <ul className="grid sm:grid-cols-2 gap-x-8 gap-y-2.5 text-sm text-foreground/90">
               {COMPETENCIES.map((item) => (
                 <li
                   key={item}
-                  className="py-1 border-b border-white/[0.05] text-zinc-200"
+                  className="py-1 border-b border-border/60 text-foreground/90"
                 >
                   {item}
                 </li>
@@ -255,15 +255,15 @@ export default function AboutCreatorPage() {
         </section>
 
         {/* Tools & Technologies Strip */}
-        <section className="space-y-4 pt-8 border-t border-white/[0.08]">
-          <h2 className="font-display text-lg font-bold text-white">Tools &amp; Technologies</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-y-4 divide-y sm:divide-y-0 border border-white/[0.08] rounded-2xl overflow-hidden bg-[#0a0a0a]">
+        <section className="space-y-4 pt-8 border-t border-border">
+          <h2 className="font-display text-lg font-bold text-foreground">Tools &amp; Technologies</h2>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-y-4 divide-y sm:divide-y-0 border border-border rounded-2xl overflow-hidden bg-card">
             {TOOLS.map((tool, idx) => (
               <div
                 key={tool}
-                className={`px-4 py-4 text-center font-mono text-xs sm:text-sm font-semibold text-zinc-200 ${
-                  idx % 5 !== 0 ? "sm:border-l sm:border-white/[0.07]" : ""
-                } ${idx >= 5 ? "sm:border-t sm:border-white/[0.07]" : ""}`}
+                className={`px-4 py-4 text-center font-mono text-xs sm:text-sm font-semibold text-foreground/90 ${
+                  idx % 5 !== 0 ? "sm:border-l sm:border-border/70" : ""
+                } ${idx >= 5 ? "sm:border-t sm:border-border/70" : ""}`}
               >
                 {tool}
               </div>
@@ -272,11 +272,11 @@ export default function AboutCreatorPage() {
         </section>
 
         {/* What Powering Flick Means */}
-        <section className="space-y-5 pt-8 border-t border-white/[0.08]">
+        <section className="space-y-5 pt-8 border-t border-border">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="space-y-1">
-              <h2 className="font-display text-xl font-bold text-white">Built into Flick</h2>
-              <p className="text-xs text-zinc-400">
+              <h2 className="font-display text-xl font-bold text-foreground">Built into Flick</h2>
+              <p className="text-xs text-muted-foreground">
                 Innovating today. Solving tomorrow. Empowering the future.
               </p>
             </div>
@@ -290,20 +290,20 @@ export default function AboutCreatorPage() {
           </div>
           <div className="grid md:grid-cols-3 gap-6">
             {BUILT_ON_FLICK.map((item) => (
-              <div key={item.index} className="space-y-1.5 pt-4 border-t border-white/[0.1]">
+              <div key={item.index} className="space-y-1.5 pt-4 border-t border-border">
                 <div className="font-mono text-xs font-bold text-snap tabular-nums">
                   {item.index}
                 </div>
-                <h3 className="font-display text-base font-bold text-white">{item.title}</h3>
-                <p className="text-xs text-zinc-400 leading-relaxed">{item.detail}</p>
+                <h3 className="font-display text-base font-bold text-foreground">{item.title}</h3>
+                <p className="text-xs text-muted-foreground leading-relaxed">{item.detail}</p>
               </div>
             ))}
           </div>
         </section>
 
         {/* Signature Footer */}
-        <footer className="pt-8 pb-4 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-zinc-500">
-          <span className="font-display text-lg font-semibold italic text-white">
+        <footer className="pt-8 pb-4 border-t border-border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-muted-foreground">
+          <span className="font-display text-lg font-semibold italic text-foreground">
             Build. Secure. Scale. Lead.
           </span>
           <span>Faratech.inc · Flick</span>

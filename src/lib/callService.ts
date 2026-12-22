@@ -1,7 +1,7 @@
 /**
  * Real-Time Call Service for Flick
- * Provides WebRTC calling signaling with instant cross-app push and popups
- * anywhere across mobile data and WiFi.
+ * Coordinates signaling, call history notifications, and inline DM call log messages.
+ * Media transport itself runs separately over WebRTC (STUN/TURN/ICE/DTLS-SRTP).
  */
 
 import { supabase } from "@/integrations/supabase/client";
@@ -10,6 +10,7 @@ import { notificationAudio } from "@/lib/notificationAudio";
 import { soundEngine } from "@/lib/soundEngine";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
 import { createLoopingAudio } from "@/lib/audioAssets";
+import { encodeCallMessage, type CallLogPayload } from "@/lib/callMessage";
 
 export type CallType = "audio" | "video";
 export type CallStatus = "ringing" | "accepted" | "declined" | "ended" | "busy";
@@ -27,17 +28,18 @@ export interface CallSignal {
 }
 
 /**
- * Subscribe to a temporary call channel, send a broadcast event, then remove it.
- * Supabase Realtime drops broadcasts sent on unsubscribed channels.
+ * Subscribe to a call signaling channel, send an event with ACK for lifecycle events,
+ * then remove the temporary channel. Supabase drops broadcasts on unsubscribed channels.
  */
 async function sendCallChannelEvent(
   callId: string,
   event: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  critical = false
 ): Promise<void> {
   if (!callId) return;
   const ch = supabase.channel(`space:call:${callId}`, {
-    config: { broadcast: { ack: false, self: false } },
+    config: { broadcast: { ack: critical, self: false } },
   });
   try {
     await new Promise<void>((resolve) => {
@@ -48,7 +50,7 @@ async function sendCallChannelEvent(
           resolve();
         }
       };
-      const timer = window.setTimeout(finish, 800);
+      const timer = window.setTimeout(finish, critical ? 2200 : 1200);
       ch.subscribe((status) => {
         if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           window.clearTimeout(timer);
@@ -56,11 +58,15 @@ async function sendCallChannelEvent(
         }
       });
     });
-    await ch.send({
+    const res = await ch.send({
       type: "broadcast",
       event,
       payload,
     });
+    if (critical && res !== "ok") {
+      await new Promise((r) => window.setTimeout(r, 200));
+      await ch.send({ type: "broadcast", event, payload });
+    }
   } catch (err) {
     console.warn(`[callService] Failed to send ${event} on call ${callId}:`, err);
   } finally {
@@ -73,9 +79,93 @@ class CallService {
   private ringInterval: number | null = null;
   private ringingActive = false;
   private incomingRingAudio = createLoopingAudio("incomingCall", 0.85);
+  private terminatedCallIds = new Set<string>();
+  private loggedChatCallIds = new Set<string>();
 
   public getActiveCall(): CallSignal | null {
     return this.activeCall;
+  }
+
+  public isCallTerminated(callId?: string): boolean {
+    if (!callId) return false;
+    return this.terminatedCallIds.has(callId);
+  }
+
+  public markCallTerminated(callId?: string): void {
+    if (!callId) return;
+    this.terminatedCallIds.add(callId);
+    if (this.terminatedCallIds.size > 150) {
+      const oldest = this.terminatedCallIds.values().next().value;
+      if (oldest) this.terminatedCallIds.delete(oldest);
+    }
+  }
+
+  /**
+   * Insert a single structured call-event message inside the pair's DM thread.
+   * Deduplicated per callId so both caller and callee never create duplicate entries.
+   */
+  public async recordCallChatMessage(params: {
+    callId: string;
+    callerId: string;
+    recipientId: string;
+    callType: CallType;
+    status: CallLogPayload["status"];
+    durationSec: number;
+  }): Promise<void> {
+    if (!params.callId || !params.callerId || !params.recipientId) return;
+    if (params.callerId === params.recipientId) return;
+    if (this.loggedChatCallIds.has(params.callId)) return;
+    this.loggedChatCallIds.add(params.callId);
+
+    const encoded = encodeCallMessage({
+      callId: params.callId,
+      callType: params.callType,
+      status: params.status,
+      durationSec: params.durationSec,
+      callerId: params.callerId,
+    });
+
+    try {
+      // Check if already logged in DB (guards against cross-device double-logging)
+      const { data: existing } = await supabase
+        .from("messages")
+        .select("id")
+        .or(
+          `and(sender_id.eq.${params.callerId},recipient_id.eq.${params.recipientId}),and(sender_id.eq.${params.recipientId},recipient_id.eq.${params.callerId})`
+        )
+        .ilike("content", `%${params.callId}%`)
+        .limit(1);
+
+      if (existing && existing.length > 0) return;
+
+      const { data: inserted, error } = await supabase
+        .from("messages")
+        .insert({
+          sender_id: params.callerId,
+          recipient_id: params.recipientId,
+          content: encoded,
+          media_type: null,
+          media_url: null,
+          expires_at: null,
+        })
+        .select("id, sender_id, recipient_id, content, created_at")
+        .maybeSingle();
+
+      if (error) {
+        console.warn("[callService] Could not insert call chat entry:", error.message);
+        this.loggedChatCallIds.delete(params.callId);
+        return;
+      }
+
+      if (inserted) {
+        // Notify both local UI and remote peer so the chat updates live
+        window.dispatchEvent(new CustomEvent("flick:dm-message-updated", { detail: inserted }));
+        void sendDmBroadcast(params.recipientId, "new-message", inserted as Record<string, unknown>);
+        void sendDmBroadcast(params.callerId, "new-message", inserted as Record<string, unknown>);
+      }
+    } catch {
+      this.loggedChatCallIds.delete(params.callId);
+    }
   }
 
   /**
@@ -86,7 +176,7 @@ class CallService {
     recipient: { id: string; name: string; handle: string; avatarUrl?: string | null },
     callType: CallType
   ): Promise<CallSignal> {
-    const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const signal: CallSignal = {
       callId,
       callerId: caller.id,
@@ -104,7 +194,7 @@ class CallService {
     // 1. Send instant real-time broadcast to recipient's personal dm-events channel
     await sendDmBroadcast(recipient.id, "incoming-call", { ...signal });
 
-    // 2. Also send to dedicated call channel (subscribed before send)
+    // 2. Also send to dedicated call channel
     void sendCallChannelEvent(callId, "call:signal", { ...signal });
 
     // Notify local caller UI
@@ -117,6 +207,7 @@ class CallService {
    * Recipient answers the incoming call
    */
   public async answerCall(signal: CallSignal): Promise<void> {
+    if (this.isCallTerminated(signal.callId)) return;
     this.stopRingtone();
     const accepted: CallSignal = { ...signal, status: "accepted" };
     this.activeCall = accepted;
@@ -126,10 +217,15 @@ class CallService {
         callId: accepted.callId,
         peerId: accepted.recipientId,
       }),
-      sendCallChannelEvent(accepted.callId, "call:accepted", {
-        callId: accepted.callId,
-        peerId: accepted.recipientId,
-      }),
+      sendCallChannelEvent(
+        accepted.callId,
+        "call:accepted",
+        {
+          callId: accepted.callId,
+          peerId: accepted.recipientId,
+        },
+        true
+      ),
     ]);
 
     window.dispatchEvent(new CustomEvent("flick:call-accepted", { detail: accepted }));
@@ -217,6 +313,8 @@ class CallService {
     actorUserId?: string
   ): Promise<void> {
     this.stopRingtone();
+    this.markCallTerminated(signal.callId);
+
     const declined: CallSignal = { ...signal, status: "declined" };
     if (this.activeCall?.callId === declined.callId) {
       this.activeCall = null;
@@ -233,10 +331,15 @@ class CallService {
             reason,
           })
         : Promise.resolve(),
-      sendCallChannelEvent(declined.callId, "call:declined", {
-        callId: declined.callId,
-        reason,
-      }),
+      sendCallChannelEvent(
+        declined.callId,
+        "call:declined",
+        {
+          callId: declined.callId,
+          reason,
+        },
+        true
+      ),
       // Missed-call alert for the recipient (unread in their notification bell)
       isMissed && declined.recipientId
         ? this.recordCallNotification({
@@ -263,6 +366,15 @@ class CallService {
             markRead: true,
           })
         : Promise.resolve(),
+      // Inline chat log entry inside the DM conversation
+      this.recordCallChatMessage({
+        callId: declined.callId,
+        callerId: declined.callerId,
+        recipientId: declined.recipientId,
+        callType: declined.callType,
+        status: isMissed ? "missed" : "declined",
+        durationSec: 0,
+      }),
     ]);
 
     window.dispatchEvent(new CustomEvent("flick:call-declined", { detail: declined }));
@@ -281,9 +393,12 @@ class CallService {
       isInitiator?: boolean;
       callerName?: string;
       callerHandle?: string;
+      reason?: string;
     }
   ): Promise<void> {
     this.stopRingtone();
+    this.markCallTerminated(callId);
+
     const prev = this.activeCall?.callId === callId ? this.activeCall : null;
     if (prev) {
       this.activeCall = null;
@@ -293,12 +408,27 @@ class CallService {
     const isCallerSide = Boolean(meta?.isInitiator);
     const wasNeverAnswered = durationSec <= 0 && (isCallerSide || prev?.status === "ringing");
     const myId = meta?.currentUserId;
+    const callerId = isCallerSide ? myId || prev?.callerId || "" : peerId || prev?.callerId || "";
+    const recipientId = isCallerSide ? peerId || prev?.recipientId || "" : myId || prev?.recipientId || "";
 
     await Promise.all([
       peerId
-        ? sendDmBroadcast(peerId, "call-ended", { callId, durationSec })
+        ? sendDmBroadcast(peerId, "call-ended", {
+            callId,
+            durationSec,
+            reason: meta?.reason || "ended",
+          })
         : Promise.resolve(),
-      sendCallChannelEvent(callId, "call:ended", { callId, durationSec }),
+      sendCallChannelEvent(
+        callId,
+        "call:ended",
+        {
+          callId,
+          durationSec,
+          reason: meta?.reason || "ended",
+        },
+        true
+      ),
       myId
         ? this.recordCallNotification({
             userId: myId,
@@ -324,6 +454,17 @@ class CallService {
             peerName: meta?.callerName || prev?.callerName,
             peerHandle: meta?.callerHandle || prev?.callerHandle,
             markRead: false,
+          })
+        : Promise.resolve(),
+      // Record inline call event inside the DM chat thread (deduplicated per callId)
+      callerId && recipientId
+        ? this.recordCallChatMessage({
+            callId,
+            callerId,
+            recipientId,
+            callType,
+            status: wasNeverAnswered ? "missed" : "ended",
+            durationSec,
           })
         : Promise.resolve(),
     ]);

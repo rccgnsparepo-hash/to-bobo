@@ -252,7 +252,7 @@ export default function FlickGamesPage() {
                   Official
                 </span>
                 {!isOnline && (
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30 flex items-center gap-1">
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold border border-amber-500/30 flex items-center gap-1">
                     <WifiOff className="w-3 h-3" />
                     <span>Offline</span>
                   </span>
@@ -300,17 +300,17 @@ export default function FlickGamesPage() {
 
       {/* Offline Alert Strip */}
       {!isOnline && (
-        <div className="bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs px-4 py-2 rounded-2xl flex items-center justify-between shadow-sm">
+        <div className="bg-amber-500/15 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs px-4 py-2 rounded-2xl flex items-center justify-between shadow-sm">
           <div className="flex items-center gap-2">
-            <WifiOff className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />
+            <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 animate-pulse" />
             <span>
-              <strong>Offline Move Active:</strong> Playing cached Level Devil. No internet required to jump & defeat trolls!
+              <strong>Offline Mode Active:</strong> Playing cached Level Devil. No internet required to jump & defeat trolls!
             </span>
           </div>
           <button
             type="button"
             onClick={handleReload}
-            className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-500/30 hover:bg-amber-500/40 text-amber-100"
+            className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/35 text-amber-950 dark:text-amber-100"
           >
             Refresh Frame
           </button>
@@ -332,11 +332,17 @@ export default function FlickGamesPage() {
             }`}
           >
             {/* Top Game Utility Toolbar */}
-            <div className="flex items-center justify-between px-3 py-2 bg-zinc-950/90 backdrop-blur border-b border-white/10 z-20 shrink-0 text-white text-xs">
+            <div className={`flex items-center justify-between px-3 py-2 backdrop-blur border-b z-20 shrink-0 text-xs ${
+              screenMode === "theatre"
+                ? "bg-zinc-950/90 border-white/10 text-white"
+                : "bg-card/95 border-border text-foreground"
+            }`}>
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                 <span className="font-bold hidden sm:inline">{currentSource.name}</span>
-                <span className="text-[11px] text-zinc-400 font-mono hidden md:inline">
+                <span className={`text-[11px] font-mono hidden md:inline ${
+                  screenMode === "theatre" ? "text-zinc-400" : "text-muted-foreground"
+                }`}>
                   (leveldevil.net)
                 </span>
               </div>
@@ -347,7 +353,11 @@ export default function FlickGamesPage() {
                 <select
                   value={activeMirror}
                   onChange={(e) => setActiveMirror(e.target.value)}
-                  className="bg-zinc-800 text-zinc-200 text-[11px] font-semibold px-2 py-1 rounded-lg border border-white/10 focus:outline-none cursor-pointer"
+                  className={`text-[11px] font-semibold px-2 py-1 rounded-lg border focus:outline-none cursor-pointer ${
+                    screenMode === "theatre"
+                      ? "bg-zinc-800 text-zinc-200 border-white/10"
+                      : "bg-secondary text-foreground border-border"
+                  }`}
                   title="Switch between direct clean engine or leveldevil.net"
                 >
                   {GAME_MIRRORS.map((m) => (
@@ -361,7 +371,11 @@ export default function FlickGamesPage() {
                 <button
                   type="button"
                   onClick={handleFocusGame}
-                  className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold text-[11px] transition flex items-center gap-1"
+                  className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition flex items-center gap-1 ${
+                    screenMode === "theatre"
+                      ? "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                      : "bg-secondary hover:bg-secondary/80 text-foreground"
+                  }`}
                   title="Focus game keys (prevent page scrolling)"
                 >
                   <Compass className="w-3.5 h-3.5 text-snap" />
@@ -372,7 +386,11 @@ export default function FlickGamesPage() {
                 <button
                   type="button"
                   onClick={handleReload}
-                  className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition"
+                  className={`p-1.5 rounded-lg transition ${
+                    screenMode === "theatre"
+                      ? "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                      : "bg-secondary hover:bg-secondary/80 text-foreground"
+                  }`}
                   title="Reload / Restart Level"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
@@ -388,7 +406,9 @@ export default function FlickGamesPage() {
                   className={`px-2 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 ${
                     musicOn
                       ? "bg-snap text-black"
-                      : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                      : screenMode === "theatre"
+                        ? "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                        : "bg-secondary hover:bg-secondary/80 text-foreground"
                   }`}
                   title={musicOn ? "Mute game music" : "Play game music"}
                   aria-label={musicOn ? "Mute game music" : "Play game music"}
@@ -404,7 +424,9 @@ export default function FlickGamesPage() {
                   className={`px-2 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 ${
                     screenMode === "big"
                       ? "bg-snap text-black"
-                      : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                      : screenMode === "theatre"
+                        ? "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                        : "bg-secondary hover:bg-secondary/80 text-foreground"
                   }`}
                   title="Toggle Big Screen Size"
                 >
@@ -419,7 +441,7 @@ export default function FlickGamesPage() {
                   className={`p-1.5 rounded-lg transition ${
                     screenMode === "theatre"
                       ? "bg-snap text-black"
-                      : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                      : "bg-secondary hover:bg-secondary/80 text-foreground"
                   }`}
                   title="Theatre Mode (Max Screen)"
                 >
@@ -430,10 +452,14 @@ export default function FlickGamesPage() {
                 <button
                   type="button"
                   onClick={toggleNativeFullscreen}
-                  className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition"
+                  className={`p-1.5 rounded-lg transition ${
+                    screenMode === "theatre"
+                      ? "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                      : "bg-secondary hover:bg-secondary/80 text-foreground"
+                  }`}
                   title="True Fullscreen"
                 >
-                  {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5 text-amber-400" />}
+                  {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5 text-amber-500" />}
                 </button>
               </div>
             </div>

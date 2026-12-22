@@ -20,6 +20,13 @@ import {
   Scan,
   Sparkles,
   X,
+  Hand,
+  Shield,
+  Lock,
+  Unlock,
+  Trash2,
+  UserX,
+  CheckCheck,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -63,6 +70,16 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
   const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [floatingReactions, setFloatingReactions] = useState<LiveReaction[]>([]);
+
+  // Hand-raise & Host Moderation state
+  const [sidebarTab, setSidebarTab] = useState<"chat" | "people">("chat");
+  const [raisedHands, setRaisedHands] = useState<
+    { userId: string; userName: string; userHandle: string; userAvatar?: string | null; at: number }[]
+  >([]);
+  const [participants, setParticipants] = useState<
+    { userId: string; name: string; handle?: string; avatar?: string | null; isHost?: boolean }[]
+  >([]);
+  const [chatLocked, setChatLocked] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
@@ -134,15 +151,65 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
           setLikesCount((prev) => prev + 1);
           setFloatingReactions((prev) => [...prev.slice(-15), payload as LiveReaction]);
         })
+        .on("broadcast", { event: "hand_raise" }, ({ payload }) => {
+          if (!payload?.userId) return;
+          const p = payload as {
+            userId: string;
+            userName: string;
+            userHandle: string;
+            userAvatar?: string | null;
+            raised: boolean;
+            timestamp?: number;
+          };
+          setRaisedHands((prev) => {
+            if (!p.raised) return prev.filter((h) => h.userId !== p.userId);
+            if (prev.some((h) => h.userId === p.userId)) return prev;
+            toast(`${p.userName} raised their hand`);
+            return [
+              ...prev,
+              {
+                userId: p.userId,
+                userName: p.userName,
+                userHandle: p.userHandle,
+                userAvatar: p.userAvatar,
+                at: p.timestamp || Date.now(),
+              },
+            ];
+          });
+        })
+        .on("broadcast", { event: "moderation:delete_msg" }, ({ payload }) => {
+          if (payload?.messageId) {
+            setChatMessages((prev) => prev.filter((m) => m.id !== payload.messageId));
+          }
+        })
+        .on("broadcast", { event: "moderation:clear_chat" }, () => {
+          setChatMessages([]);
+        })
         .on("presence", { event: "sync" }, () => {
-          const state = ch.presenceState();
-          setViewerCount(Math.max(1, Object.keys(state).length));
+          const state = ch.presenceState() as Record<
+            string,
+            { userId?: string; name?: string; handle?: string; avatar?: string | null; isHost?: boolean }[]
+          >;
+          const list = Object.entries(state).map(([key, metas]) => {
+            const m = metas?.[0] || {};
+            return {
+              userId: m.userId || key,
+              name: m.name || "Viewer",
+              handle: m.handle,
+              avatar: m.avatar,
+              isHost: Boolean(m.isHost),
+            };
+          });
+          setParticipants(list);
+          setViewerCount(Math.max(1, list.length));
         })
         .subscribe(async (status) => {
           if (status === "SUBSCRIBED") {
             await ch.track({
               userId: currentUserId,
               name: profile?.display_name || "Host",
+              handle: profile?.handle || "host",
+              avatar: profile?.avatar_url,
               isHost: true,
               onlineAt: Date.now(),
             });
@@ -181,6 +248,9 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
         });
 
         setChatMessages([]);
+        setRaisedHands([]);
+        setChatLocked(false);
+        setSidebarTab("chat");
         setUnreadChat(0);
         setLikesCount(0);
         setViewerCount(1);
@@ -352,7 +422,17 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
       setIsScreenSharing(false);
       setFitMode("contain");
       attachPreviewStream(camStream);
+      void channelRef.current?.send({
+        type: "broadcast",
+        event: "presenter:state",
+        payload: { isScreenSharing: false },
+      });
       toast("Returned to camera");
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      toast.error("Screen sharing isn't supported on this browser or device.");
       return;
     }
 
@@ -362,11 +442,21 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
           const restored = await rtcEngineRef.current?.stopScreenShare();
           setIsScreenSharing(false);
           attachPreviewStream(restored || null);
+          void channelRef.current?.send({
+            type: "broadcast",
+            event: "presenter:state",
+            payload: { isScreenSharing: false },
+          });
         })();
       });
       setIsScreenSharing(true);
       setFitMode("contain");
       attachPreviewStream(screenStream);
+      void channelRef.current?.send({
+        type: "broadcast",
+        event: "presenter:state",
+        payload: { isScreenSharing: true },
+      });
       toast.success("Sharing your screen");
     } catch (err) {
       const name = (err as DOMException)?.name;
@@ -374,6 +464,65 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
         toast.error((err as Error).message || "Could not start screen sharing");
       }
     }
+  };
+
+  const handleToggleChatLock = () => {
+    void triggerLightHaptic();
+    const next = !chatLocked;
+    setChatLocked(next);
+    void channelRef.current?.send({
+      type: "broadcast",
+      event: "moderation:chat_locked",
+      payload: { locked: next },
+    });
+    toast(next ? "Chat paused for viewers" : "Chat reopened for viewers");
+  };
+
+  const handleDeleteChatMessage = (messageId: string) => {
+    void triggerLightHaptic();
+    setChatMessages((prev) => prev.filter((m) => m.id !== messageId));
+    void channelRef.current?.send({
+      type: "broadcast",
+      event: "moderation:delete_msg",
+      payload: { messageId },
+    });
+  };
+
+  const handleClearChat = () => {
+    void triggerLightHaptic();
+    setChatMessages([]);
+    void channelRef.current?.send({
+      type: "broadcast",
+      event: "moderation:clear_chat",
+      payload: {},
+    });
+    toast("Chat cleared");
+  };
+
+  const handleLowerHand = (targetUserId: string | "all") => {
+    void triggerLightHaptic();
+    if (targetUserId === "all") {
+      setRaisedHands([]);
+    } else {
+      setRaisedHands((prev) => prev.filter((h) => h.userId !== targetUserId));
+    }
+    void channelRef.current?.send({
+      type: "broadcast",
+      event: "moderation:lower_hand",
+      payload: { userId: targetUserId },
+    });
+  };
+
+  const handleRemoveParticipant = (targetUserId: string, name: string) => {
+    void triggerMediumHaptic();
+    setRaisedHands((prev) => prev.filter((h) => h.userId !== targetUserId));
+    setParticipants((prev) => prev.filter((p) => p.userId !== targetUserId));
+    void channelRef.current?.send({
+      type: "broadcast",
+      event: "moderation:remove_user",
+      payload: { userId: targetUserId },
+    });
+    toast(`Removed ${name} from the room`);
   };
 
   const handleToggleFullscreen = async () => {
@@ -558,75 +707,239 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
                 transition={{ duration: 0.2, ease: "easeOut" }}
                 className="fixed md:relative right-0 top-14 bottom-[72px] md:top-0 md:bottom-0 w-full max-w-xs sm:w-80 lg:w-96 bg-[#0e0f12] border-l border-white/10 flex flex-col z-30 shrink-0"
               >
-                <div className="h-12 px-4 border-b border-white/10 flex items-center justify-between shrink-0">
-                  <span className="text-sm font-bold">Live Chat</span>
+                <div className="h-12 px-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                  <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setSidebarTab("chat")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                        sidebarTab === "chat"
+                          ? "bg-white/15 text-white"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      Chat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSidebarTab("people")}
+                      className={`relative px-2.5 py-1 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 ${
+                        sidebarTab === "people"
+                          ? "bg-white/15 text-white"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      <Shield className="w-3 h-3 text-emerald-400" />
+                      <span>Host ({viewerCount})</span>
+                      {raisedHands.length > 0 && (
+                        <span className="ml-0.5 px-1.5 rounded-full bg-amber-400 text-black text-[10px] font-black">
+                          {raisedHands.length}
+                        </span>
+                      )}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setChatOpen(false)}
                     className="w-7 h-7 rounded-lg hover:bg-white/10 grid place-items-center text-zinc-400 hover:text-white transition"
-                    aria-label="Close chat"
+                    aria-label="Close panel"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div
-                  ref={chatScrollRef}
-                  className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5"
-                >
-                  {chatMessages.length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center text-center px-6 text-zinc-500">
-                      <MessageSquare className="w-7 h-7 mb-2 opacity-60" />
-                      <p className="text-xs">Messages from viewers will appear here.</p>
+                {sidebarTab === "chat" ? (
+                  <>
+                    {/* Quick Host Chat Controls */}
+                    <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between gap-2 bg-white/[0.02] shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleToggleChatLock}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 transition ${
+                          chatLocked
+                            ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                            : "bg-white/5 text-zinc-300 hover:bg-white/10 border border-white/10"
+                        }`}
+                      >
+                        {chatLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                        <span>{chatLocked ? "Chat locked" : "Lock chat"}</span>
+                      </button>
+                      {chatMessages.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearChat}
+                          className="text-[11px] font-semibold text-zinc-400 hover:text-rose-400 transition inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Clear</span>
+                        </button>
+                      )}
                     </div>
-                  ) : (
-                    chatMessages.map((msg) => (
-                      <div key={msg.id} className="flex items-start gap-2 text-xs">
-                        <Avatar url={msg.userAvatar} name={msg.userName} size={26} />
-                        <div className="min-w-0 flex-1 bg-white/5 border border-white/5 rounded-xl px-2.5 py-1.5">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`font-bold truncate ${
-                                msg.isHost ? "text-emerald-400" : "text-zinc-200"
-                              }`}
+
+                    <div
+                      ref={chatScrollRef}
+                      className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5"
+                    >
+                      {chatMessages.length === 0 ? (
+                        <div className="h-full flex flex-col items-center justify-center text-center px-6 text-zinc-500">
+                          <MessageSquare className="w-7 h-7 mb-2 opacity-60" />
+                          <p className="text-xs">Messages from viewers will appear here.</p>
+                        </div>
+                      ) : (
+                        chatMessages.map((msg) => (
+                          <div key={msg.id} className="group flex items-start gap-2 text-xs">
+                            <Avatar url={msg.userAvatar} name={msg.userName} size={26} />
+                            <div className="min-w-0 flex-1 bg-white/5 border border-white/5 rounded-xl px-2.5 py-1.5">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    className={`font-bold truncate ${
+                                      msg.isHost ? "text-emerald-400" : "text-zinc-200"
+                                    }`}
+                                  >
+                                    {msg.userName}
+                                  </span>
+                                  {msg.isHost && (
+                                    <span className="text-[10px] font-semibold text-emerald-400">
+                                      Host
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteChatMessage(msg.id)}
+                                  className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-rose-500/20 text-zinc-500 hover:text-rose-400 transition shrink-0"
+                                  title="Delete message"
+                                  aria-label="Delete message"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <p className="text-zinc-200 break-words mt-0.5 leading-snug">
+                                {msg.message}
+                              </p>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="p-3 border-t border-white/10 flex items-center gap-2 shrink-0">
+                      <input
+                        type="text"
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleSendHostComment();
+                        }}
+                        placeholder="Send a message..."
+                        className="flex-1 bg-white/10 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSendHostComment}
+                        className="w-9 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black grid place-items-center transition shrink-0"
+                        aria-label="Send message"
+                      >
+                        <Send className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
+                    {/* Raised Hands Queue */}
+                    <section className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-[11px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                          <Hand className="w-3.5 h-3.5" />
+                          <span>Raised Hands ({raisedHands.length})</span>
+                        </h4>
+                        {raisedHands.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleLowerHand("all")}
+                            className="text-[10px] font-semibold text-zinc-400 hover:text-white inline-flex items-center gap-1"
+                          >
+                            <CheckCheck className="w-3 h-3" />
+                            <span>Lower all</span>
+                          </button>
+                        )}
+                      </div>
+                      {raisedHands.length === 0 ? (
+                        <p className="text-xs text-zinc-500 bg-white/[0.03] rounded-xl p-3 border border-white/5">
+                          No hands raised right now.
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {raisedHands.map((h) => (
+                            <div
+                              key={h.userId}
+                              className="flex items-center justify-between gap-2 p-2 rounded-xl bg-amber-500/10 border border-amber-500/25"
                             >
-                              {msg.userName}
-                            </span>
-                            {msg.isHost && (
-                              <span className="text-[10px] font-semibold text-emerald-400">
-                                Host
-                              </span>
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Avatar url={h.userAvatar} name={h.userName} size={28} />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-white truncate">
+                                    {h.userName}
+                                  </div>
+                                  <div className="text-[10px] text-amber-300 truncate">
+                                    @{h.userHandle}
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleLowerHand(h.userId)}
+                                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white shrink-0"
+                              >
+                                Lower
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Participants & Remove Controls */}
+                    <section className="space-y-2">
+                      <h4 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5" />
+                        <span>In Room ({participants.length || viewerCount})</span>
+                      </h4>
+                      <div className="space-y-1.5">
+                        {participants.map((p) => (
+                          <div
+                            key={p.userId}
+                            className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.04] border border-white/5"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Avatar url={p.avatar} name={p.name} size={28} />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white truncate">
+                                  {p.name}
+                                </div>
+                                <div className="text-[10px] text-zinc-400 truncate">
+                                  {p.isHost ? "Host" : p.handle ? `@${p.handle}` : "Viewer"}
+                                </div>
+                              </div>
+                            </div>
+                            {!p.isHost && p.userId !== user?.id && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveParticipant(p.userId, p.name)}
+                                className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white transition shrink-0"
+                                title={`Remove ${p.name}`}
+                                aria-label={`Remove ${p.name}`}
+                              >
+                                <UserX className="w-3.5 h-3.5" />
+                              </button>
                             )}
                           </div>
-                          <p className="text-zinc-200 break-words mt-0.5 leading-snug">
-                            {msg.message}
-                          </p>
-                        </div>
+                        ))}
                       </div>
-                    ))
-                  )}
-                </div>
-
-                <div className="p-3 border-t border-white/10 flex items-center gap-2 shrink-0">
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleSendHostComment();
-                    }}
-                    placeholder="Send a message..."
-                    className="flex-1 bg-white/10 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSendHostComment}
-                    className="w-9 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black grid place-items-center transition shrink-0"
-                    aria-label="Send message"
-                  >
-                    <Send className="w-4 h-4" />
-                  </button>
-                </div>
+                    </section>
+                  </div>
+                )}
               </motion.aside>
             )}
           </AnimatePresence>
@@ -667,8 +980,24 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
             label="Invite"
           />
           <ControlButton
-            onClick={() => setChatOpen((o) => !o)}
-            highlight={chatOpen}
+            onClick={() => {
+              setChatOpen(true);
+              setSidebarTab("people");
+            }}
+            highlight={chatOpen && sidebarTab === "people"}
+            badge={raisedHands.length > 0 ? raisedHands.length : undefined}
+            icon={<Hand className="w-5 h-5" />}
+            label="Hands"
+          />
+          <ControlButton
+            onClick={() => {
+              if (chatOpen && sidebarTab === "chat") setChatOpen(false);
+              else {
+                setChatOpen(true);
+                setSidebarTab("chat");
+              }
+            }}
+            highlight={chatOpen && sidebarTab === "chat"}
             badge={!chatOpen && unreadChat > 0 ? unreadChat : undefined}
             icon={<MessageSquare className="w-5 h-5" />}
             label="Chat"

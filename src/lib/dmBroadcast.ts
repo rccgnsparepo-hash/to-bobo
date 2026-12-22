@@ -50,50 +50,77 @@ export async function sendDmBroadcast(
   const channelName = `dm-events-${recipientId}`;
   let ch = activeSendChannels.get(channelName);
 
+  const isCriticalCallEvent =
+    event === "incoming-call" ||
+    event === "call-accepted" ||
+    event === "call-declined" ||
+    event === "call-ended";
+
   // If channel is missing or closed/errored, rebuild and subscribe
-  const isJoined = ch && (ch.state === "joined" || ch.state === "joining");
+  const isJoined = ch && ch.state === "joined";
+
+  const ensureSubscribed = async (target: RealtimeChannel): Promise<boolean> => {
+    if (target.state === "joined") return true;
+    return await new Promise<boolean>((resolve) => {
+      let resolved = false;
+      const done = (ok: boolean) => {
+        if (!resolved) {
+          resolved = true;
+          resolve(ok);
+        }
+      };
+
+      const timeoutMs = isCriticalCallEvent ? 1800 : 600;
+      const timer = setTimeout(() => done(target.state === "joined"), timeoutMs);
+
+      target.subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          clearTimeout(timer);
+          done(true);
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          clearTimeout(timer);
+          done(false);
+        }
+      });
+    });
+  };
 
   if (!ch || !isJoined) {
-    if (ch) {
+    if (ch && ch.state !== "joining") {
       try {
         void supabase.removeChannel(ch);
       } catch {}
       activeSendChannels.delete(channelName);
+      ch = undefined;
     }
 
-    ch = supabase.channel(channelName, {
-      config: {
-        broadcast: { ack: false, self: false },
-      },
-    });
-    activeSendChannels.set(channelName, ch);
-
-    await new Promise<void>((resolve) => {
-      let resolved = false;
-      const done = () => {
-        if (!resolved) {
-          resolved = true;
-          resolve();
-        }
-      };
-
-      ch!.subscribe((status) => {
-        if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          done();
-        }
+    if (!ch) {
+      ch = supabase.channel(channelName, {
+        config: {
+          broadcast: { ack: isCriticalCallEvent, self: false },
+        },
       });
+      activeSendChannels.set(channelName, ch);
+    }
 
-      // Quick timeout fallback so sending UI is never delayed
-      setTimeout(done, 400);
-    });
+    await ensureSubscribed(ch);
   }
 
   try {
-    await ch.send({
+    const res = await ch.send({
       type: "broadcast",
       event,
       payload,
     });
+    if (isCriticalCallEvent && res !== "ok") {
+      // One short retry after brief pause for transient mobile network hiccups
+      await new Promise((r) => setTimeout(r, 250));
+      await ch.send({
+        type: "broadcast",
+        event,
+        payload,
+      });
+    }
   } catch (err) {
     console.warn(`[dmBroadcast] Broadcast send error for ${event} to ${recipientId}:`, err);
   }

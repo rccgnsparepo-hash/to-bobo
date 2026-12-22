@@ -1,5 +1,6 @@
 // WebRTC & Media Stream Engine for Flick Space (Live Broadcasts, Audio Rooms & Calls)
 import { supabase } from "@/integrations/supabase/client";
+import { getRtcConfiguration } from "@/lib/webrtcConfig";
 
 export interface MediaDeviceState {
   hasCam: boolean;
@@ -10,10 +11,6 @@ export interface MediaDeviceState {
   isScreenSharing: boolean;
 }
 
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
-];
-
 export class WebRtcEngine {
   private peerConnection: RTCPeerConnection | null = null;
   private localStream: MediaStream | null = null;
@@ -21,6 +18,7 @@ export class WebRtcEngine {
   private remoteStream: MediaStream | null = null;
   private channelName: string | null = null;
   private signalingChannel: ReturnType<typeof supabase.channel> | null = null;
+  private pendingCandidates: RTCIceCandidateInit[] = [];
   private currentUserId: string = "";
   private onRemoteStreamCallback?: (stream: MediaStream) => void;
   private onConnectionStateChangeCallback?: (state: RTCPeerConnectionState) => void;
@@ -266,8 +264,9 @@ export class WebRtcEngine {
       this.peerConnection.close();
     }
 
-    this.peerConnection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    this.peerConnection = new RTCPeerConnection(getRtcConfiguration());
     this.remoteStream = new MediaStream();
+    this.pendingCandidates = [];
 
     if (this.localStream) {
       this.localStream.getTracks().forEach((track) => {
@@ -320,10 +319,22 @@ export class WebRtcEngine {
     }
   }
 
+  private async flushCandidates(): Promise<void> {
+    if (!this.peerConnection || !this.peerConnection.remoteDescription) return;
+    const queued = this.pendingCandidates;
+    this.pendingCandidates = [];
+    for (const c of queued) {
+      try {
+        await this.peerConnection.addIceCandidate(new RTCIceCandidate(c));
+      } catch {}
+    }
+  }
+
   private async handleOffer(sdp: RTCSessionDescriptionInit, broadcasterId?: string): Promise<void> {
     if (!this.peerConnection || !this.signalingChannel) return;
     try {
       await this.peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
+      await this.flushCandidates();
       const answer = await this.peerConnection.createAnswer();
       await this.peerConnection.setLocalDescription(answer);
 
@@ -340,10 +351,15 @@ export class WebRtcEngine {
   private async handleAnswer(sdp: RTCSessionDescriptionInit): Promise<void> {
     if (!this.peerConnection) return;
     await this.peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
+    await this.flushCandidates();
   }
 
   private async handleCandidate(candidateInit: RTCIceCandidateInit): Promise<void> {
     if (!this.peerConnection) return;
+    if (!this.peerConnection.remoteDescription) {
+      this.pendingCandidates.push(candidateInit);
+      return;
+    }
     try {
       await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidateInit));
     } catch (e) {

@@ -99,6 +99,26 @@ export async function getFlickerUserIds(targetUserId: string): Promise<string[]>
 }
 
 /**
+ * Get real mutual follower IDs: accounts that `viewerUserId` follows
+ * who also follow `targetUserId`. Computed strictly from user_settings records.
+ */
+export async function getMutualFollowerIds(
+  viewerUserId: string,
+  targetUserId: string
+): Promise<string[]> {
+  if (!viewerUserId || !targetUserId || viewerUserId === targetUserId) return [];
+
+  const [viewerFollowing, targetFollowers] = await Promise.all([
+    getFlickingUserIds(viewerUserId),
+    getFlickerUserIds(targetUserId),
+  ]);
+
+  if (!viewerFollowing.length || !targetFollowers.length) return [];
+  const followerSet = new Set(targetFollowers);
+  return viewerFollowing.filter((id) => id !== targetUserId && id !== viewerUserId && followerSet.has(id));
+}
+
+/**
  * Fetches accurate social counts for a user from real database records:
  * - Flickers: Number of users who follow this user
  * - Flicking: Number of accounts this user follows
