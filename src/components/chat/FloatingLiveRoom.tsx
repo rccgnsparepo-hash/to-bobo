@@ -48,11 +48,11 @@ export function FloatingLiveRoom() {
   };
 
   return (
-    <div className="fixed bottom-20 lg:bottom-6 right-4 z-40">
+    <div className="fixed bottom-28 lg:bottom-6 right-4 z-[55]">
       <motion.div
         layout
         transition={{ type: "spring", stiffness: 420, damping: 28 }}
-        className="bg-[#0e1017]/95 border border-white/20 rounded-3xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] backdrop-blur-2xl text-white max-w-xs overflow-hidden"
+        className="bg-card/95 border border-border rounded-3xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.35)] backdrop-blur-2xl text-foreground max-w-xs overflow-hidden"
       >
         {/* Header bar / Mini trigger */}
         <div

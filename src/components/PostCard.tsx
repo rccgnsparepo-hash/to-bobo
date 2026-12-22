@@ -25,6 +25,7 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { formatDistanceToNowStrict } from "date-fns";
@@ -904,53 +905,57 @@ export function PostCard({
       </motion.article>
 
       {/* Delete Reconfirmation Modal */}
-      <AnimatePresence>
-        {confirmDeleteOpen && (
-          <div
-            className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={(e) => {
-              e.stopPropagation();
-              setConfirmDeleteOpen(false);
-            }}
-          >
-            <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm bg-card border border-border rounded-3xl p-6 shadow-2xl space-y-4"
-            >
-              <div className="w-12 h-12 rounded-2xl bg-destructive/15 text-destructive grid place-items-center mx-auto">
-                <Trash2 className="w-6 h-6" />
-              </div>
-              <div className="text-center space-y-1">
-                <h3 className="font-display text-lg font-bold">Delete this flick?</h3>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  This flick and all of its comments and reactions will be permanently deleted. This action cannot be undone.
-                </p>
-              </div>
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() => setConfirmDeleteOpen(false)}
-                  className="flex-1 py-2.5 rounded-xl bg-secondary text-foreground text-xs font-semibold hover:bg-secondary/70 transition"
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {confirmDeleteOpen && (
+              <div
+                className="fixed inset-0 z-[160] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setConfirmDeleteOpen(false);
+                }}
+              >
+                <motion.div
+                  initial={{ scale: 0.94, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.94, opacity: 0 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-sm bg-card border border-border rounded-3xl p-6 shadow-2xl space-y-4"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={handleDeletePost}
-                  className="flex-1 py-2.5 rounded-xl bg-destructive text-destructive-foreground text-xs font-bold hover:brightness-110 transition disabled:opacity-50"
-                >
-                  {deleting ? "Deleting…" : "Delete"}
-                </button>
+                  <div className="w-12 h-12 rounded-2xl bg-destructive/15 text-destructive grid place-items-center mx-auto">
+                    <Trash2 className="w-6 h-6" />
+                  </div>
+                  <div className="text-center space-y-1">
+                    <h3 className="font-display text-lg font-bold">Delete this flick?</h3>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      This flick and all of its comments and reactions will be permanently deleted. This action cannot be undone.
+                    </p>
+                  </div>
+                  <div className="flex gap-2 pt-2">
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() => setConfirmDeleteOpen(false)}
+                      className="flex-1 py-2.5 rounded-xl bg-secondary text-foreground text-xs font-semibold hover:bg-secondary/70 transition"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={handleDeletePost}
+                      className="flex-1 py-2.5 rounded-xl bg-destructive text-destructive-foreground text-xs font-bold hover:brightness-110 transition disabled:opacity-50"
+                    >
+                      {deleting ? "Deleting…" : "Delete"}
+                    </button>
+                  </div>
+                </motion.div>
               </div>
-            </motion.div>
-          </div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
 
       <AnimatePresence>
         {showComments && (
@@ -1050,13 +1055,15 @@ function CommentSheet({
     inputRef.current?.focus();
   };
 
-  return (
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-6"
+      className="fixed inset-0 z-[150] bg-black/75 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <motion.div
         initial={{ y: 40, opacity: 0 }}
@@ -1064,10 +1071,10 @@ function CommentSheet({
         exit={{ y: 40, opacity: 0 }}
         transition={{ type: "spring", stiffness: 300, damping: 30 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full md:max-w-lg bg-card rounded-t-3xl md:rounded-3xl border border-border max-h-[85vh] h-[600px] flex flex-col shadow-2xl overflow-hidden"
+        className="w-full md:max-w-lg bg-card rounded-t-3xl md:rounded-3xl border border-border max-h-[85dvh] h-[600px] min-h-0 flex flex-col shadow-2xl overflow-hidden isolate"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-card/60 backdrop-blur">
+        <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-border bg-card/95 backdrop-blur">
           <div>
             <h3 className="font-display font-bold text-base flex items-center gap-2">
               <span>Comments</span>
@@ -1093,7 +1100,7 @@ function CommentSheet({
         </div>
 
         {/* Comments Feed */}
-        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-4">
           {loading && comments.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3 text-muted-foreground">
               <Loader2 className="w-6 h-6 animate-spin text-snap" />
@@ -1214,7 +1221,7 @@ function CommentSheet({
         </div>
 
         {/* Quick Reactions & Laugh Emojis Bar with More Button */}
-        <div className="px-4 py-2 bg-card/90 border-t border-border/60 flex items-center gap-1.5 overflow-x-auto no-scrollbar relative">
+        <div className="shrink-0 px-4 py-2 bg-card border-t border-border/60 flex items-center gap-1.5 overflow-x-auto no-scrollbar relative">
           <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider shrink-0 mr-1">
             React:
           </span>
@@ -1271,7 +1278,7 @@ function CommentSheet({
             e.preventDefault();
             onSend();
           }}
-          className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-border bg-card flex items-center gap-2"
+          className="shrink-0 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-border bg-card flex items-center gap-2"
         >
           <input
             ref={inputRef}
@@ -1294,6 +1301,7 @@ function CommentSheet({
           </button>
         </form>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body
   );
 }

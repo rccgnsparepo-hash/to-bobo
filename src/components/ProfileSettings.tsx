@@ -25,6 +25,8 @@ import {
   RefreshCw,
   Film,
   VolumeX,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { useEffect } from "react";
 import { useAuth } from "@/lib/auth";
@@ -35,6 +37,7 @@ import { SettingsDetail, type SettingsPanel } from "./settings/SettingsDetail";
 import { useAppPrefs } from "@/lib/appPrefs";
 import { soundEngine } from "@/lib/soundEngine";
 import { notificationAudio } from "@/lib/notificationAudio";
+import { useThemeMode } from "@/lib/themeMode";
 
 type Item = {
   icon: React.ComponentType<{ className?: string }>;
@@ -49,6 +52,7 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
   const { signOut } = useAuth();
   const { isPremium } = usePremium();
   const { prefs } = useAppPrefs();
+  const { mode, setMode } = useThemeMode();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [panel, setPanel] = useState<SettingsPanel | null>(null);
   const [search, setSearch] = useState("");
@@ -72,6 +76,12 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
     {
       title: "How you use Flick",
       items: [
+        {
+          icon: mode === "light" ? Sun : Moon,
+          label: "Appearance",
+          sub: mode === "light" ? "Light mode" : "Dark mode",
+          onClick: () => setPanel("appearance"),
+        },
         { icon: RefreshCw, label: "App Refresh", sub: "Refresh files & clear cache", onClick: () => setPanel("updates") },
         { icon: Film, label: "Welcome Screen", sub: "View launch screen", onClick: () => { onClose(); navigate("/intro"); } },
         { icon: Bookmark, label: "Saved", sub: "View collection", onClick: () => setPanel("saved") },
@@ -190,7 +200,48 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
 
             {/* Scrollable list */}
             <div className="flex-1 overflow-y-auto pb-10">
-              <div className="p-3">
+              <div className="p-3 space-y-2.5">
+                <div className="rounded-2xl border border-border bg-card/70 p-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {mode === "light" ? (
+                      <Sun className="w-4 h-4 text-snap shrink-0" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-snap shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-foreground">Theme</div>
+                      <div className="text-[11px] text-muted-foreground truncate">
+                        Saved to your account across devices
+                      </div>
+                    </div>
+                  </div>
+                  <div className="inline-flex items-center p-1 rounded-xl bg-secondary border border-border shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setMode("dark")}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                        mode === "dark"
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                      aria-pressed={mode === "dark"}
+                    >
+                      <Moon className="w-3 h-3" /> Dark
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMode("light")}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                        mode === "light"
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                      aria-pressed={mode === "light"}
+                    >
+                      <Sun className="w-3 h-3" /> Light
+                    </button>
+                  </div>
+                </div>
                 <PushStatusCard />
               </div>
 

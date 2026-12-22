@@ -45,6 +45,8 @@ import { InteractiveMorphToast } from "@/components/ui/InteractiveMorphToast";
 import { DuelChallengeReceiver } from "@/components/duel/DuelChallengeReceiver";
 import { NotificationSoundPrompt } from "@/components/notifications/NotificationSoundPrompt";
 import { GlobalIncomingCallOverlay } from "@/components/chat/GlobalIncomingCallOverlay";
+import { FullPageSkeleton } from "@/components/ui/flick-skeletons";
+import { useThemeMode } from "@/lib/themeMode";
 
 const queryClient = new QueryClient();
 
@@ -67,9 +69,7 @@ function IntroGate() {
 function Protected({ children }: { children: React.ReactNode }) {
   const { session, loading } = useAuth();
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center text-muted-foreground">…</div>
-    );
+    return <FullPageSkeleton />;
   }
   if (!session) return <Navigate to="/auth" replace />;
   return <>{children}</>;
@@ -175,7 +175,7 @@ function AnimatedRoutes() {
           <Route
             path="/explore"
             element={
-              <Suspense fallback={<div className="min-h-screen bg-background" />}>
+              <Suspense fallback={<FullPageSkeleton />}>
                 <PageTransition>
                   <ExplorePage />
                 </PageTransition>
@@ -185,7 +185,7 @@ function AnimatedRoutes() {
           <Route
             path="/settings/privacy"
             element={
-              <Suspense fallback={<div className="min-h-screen bg-background" />}>
+              <Suspense fallback={<FullPageSkeleton />}>
                 <PageTransition>
                   <PrivacyCenterPage />
                 </PageTransition>
@@ -196,7 +196,7 @@ function AnimatedRoutes() {
           <Route
             path="/bookmarks"
             element={
-              <Suspense fallback={<div className="min-h-screen bg-background" />}>
+              <Suspense fallback={<FullPageSkeleton />}>
                 <PageTransition>
                   <BookmarksPage />
                 </PageTransition>
@@ -206,7 +206,7 @@ function AnimatedRoutes() {
           <Route
             path="/admin/moderation"
             element={
-              <Suspense fallback={<div className="min-h-screen bg-background" />}>
+              <Suspense fallback={<FullPageSkeleton />}>
                 <PageTransition>
                   <AdminModerationPage />
                 </PageTransition>
@@ -261,7 +261,7 @@ function AnimatedRoutes() {
           <Route
             path="/anonymous"
             element={
-              <Suspense fallback={<div className="min-h-screen bg-[#070709]" />}>
+              <Suspense fallback={<FullPageSkeleton />}>
                 <PageTransition>
                   <AnonymousPage />
                 </PageTransition>
@@ -272,7 +272,7 @@ function AnimatedRoutes() {
           <Route
             path="/creator"
             element={
-              <Suspense fallback={<div className="min-h-screen bg-[#050505]" />}>
+              <Suspense fallback={<FullPageSkeleton />}>
                 <PageTransition>
                   <AboutCreatorPage />
                 </PageTransition>
@@ -313,6 +313,7 @@ function AnimatedRoutes() {
 }
 
 export default function App() {
+  const { mode } = useThemeMode();
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
@@ -329,7 +330,7 @@ export default function App() {
                 <NotificationSoundPrompt />
                 <GlobalIncomingCallOverlay />
                 <AnimatedRoutes />
-                <Toaster theme="dark" />
+                <Toaster theme={mode} />
               </InstitutionalNewsProvider>
             </TenantProvider>
           </Auth3DToastProvider>

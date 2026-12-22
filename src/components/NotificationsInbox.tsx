@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X,
@@ -14,7 +15,7 @@ import {
   Settings2,
   Archive,
   ChevronDown,
-  BellOff,
+  PhoneMissed,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -65,9 +66,11 @@ const iconFor = (k: string) =>
         ? Camera
         : k === "post"
           ? FileText
-          : k === "comment" || k === "message"
-            ? MessageCircle
-            : Bell;
+          : k === "call"
+            ? PhoneMissed
+            : k === "comment" || k === "message"
+              ? MessageCircle
+              : Bell;
 
 const PRIORITY_STYLE: Record<string, string> = {
   high: "bg-snap/20 text-snap border-snap/40",
@@ -201,13 +204,16 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
 
       const meta = (n as { data?: Record<string, unknown> | null }).data;
       if (n.kind === "news" || Boolean(meta?.news_category)) return false;
+      // Outgoing call logs live in Space -> Calls history, never in the notification bell
+      if (n.kind === "call" && meta?.direction === "outgoing") return false;
+      if (n.kind === "call" && meta?.status === "ended") return false;
 
       // Filter out notification categories turned off in user settings
       if (!isNotificationCategoryEnabled(n.kind)) return false;
 
-      // Filter: Only see notifications from people you follow (unless system, message, or follow alert)
+      // Filter: Only see notifications from people you follow (unless system, message, follow, or incoming call)
       if (n.actor_id && n.actor_id !== user?.id) {
-        if (!["system", "message", "follow"].includes(n.kind)) {
+        if (!["system", "message", "follow", "call"].includes(n.kind)) {
           if (!flickingIds.includes(n.actor_id)) {
             return false;
           }
@@ -310,7 +316,9 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
 
   const selecting = selected.size > 0;
 
-  return (
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
@@ -318,7 +326,7 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-[65] bg-black/70 backdrop-blur-sm flex justify-end"
+          className="fixed inset-0 z-[110] bg-black/70 backdrop-blur-sm flex justify-end"
         >
           <motion.aside
             initial={{ x: 440 }}
@@ -326,7 +334,7 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
             exit={{ x: 440 }}
             transition={{ type: "spring", stiffness: 320, damping: 34 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md h-[100dvh] bg-card border-l-2 border-border flex flex-col overflow-hidden"
+            className="w-full max-w-md h-[100dvh] bg-card border-l border-border flex flex-col overflow-hidden shadow-2xl"
           >
             {/* Header */}
             <header
@@ -544,7 +552,8 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
           </motion.aside>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }
 

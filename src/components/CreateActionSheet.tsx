@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Plus, Camera, Radio, GraduationCap, X, Sparkles } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -22,7 +23,9 @@ export function CreateActionSheet({ open, onClose, onOpenPost }: CreateActionShe
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, onClose]);
 
-  return (
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
         <div
@@ -30,7 +33,7 @@ export function CreateActionSheet({ open, onClose, onOpenPost }: CreateActionShe
           aria-modal="true"
           aria-label="Create menu"
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end lg:items-center justify-center p-0 lg:p-4"
+          className="fixed inset-0 z-[95] bg-black/75 backdrop-blur-sm flex items-end lg:items-center justify-center p-0 lg:p-4"
         >
           <motion.div
             initial={{ y: "100%", opacity: 0 }}
@@ -38,7 +41,7 @@ export function CreateActionSheet({ open, onClose, onOpenPost }: CreateActionShe
             exit={{ y: "100%", opacity: 0 }}
             transition={{ type: "spring", damping: 28, stiffness: 320 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full lg:max-w-md bg-card border-t lg:border border-border rounded-t-[32px] lg:rounded-3xl p-6 shadow-2xl space-y-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+            className="w-full lg:max-w-md max-h-[88dvh] overflow-y-auto overscroll-contain bg-card border-t lg:border border-border rounded-t-[32px] lg:rounded-3xl p-6 shadow-2xl space-y-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
           >
             {/* Grab handle for mobile */}
             <div className="w-12 h-1.5 rounded-full bg-muted-foreground/30 mx-auto -mt-2 mb-2 lg:hidden" />
@@ -152,6 +155,7 @@ export function CreateActionSheet({ open, onClose, onOpenPost }: CreateActionShe
           </motion.div>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }

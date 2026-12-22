@@ -9,6 +9,7 @@ import { sendDmBroadcast } from "@/lib/dmBroadcast";
 import { notificationAudio } from "@/lib/notificationAudio";
 import { soundEngine } from "@/lib/soundEngine";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
+import { createLoopingAudio } from "@/lib/audioAssets";
 
 export type CallType = "audio" | "video";
 export type CallStatus = "ringing" | "accepted" | "declined" | "ended" | "busy";
@@ -71,6 +72,7 @@ class CallService {
   private activeCall: CallSignal | null = null;
   private ringInterval: number | null = null;
   private ringingActive = false;
+  private incomingRingAudio = createLoopingAudio("incomingCall", 0.85);
 
   public getActiveCall(): CallSignal | null {
     return this.activeCall;
@@ -163,13 +165,21 @@ class CallService {
     const secs = dur % 60;
     const durText = dur > 0 ? `${mins > 0 ? `${mins}m ` : ""}${secs}s` : "";
     const body =
-      params.status === "missed"
-        ? `${params.peerName || "Someone"} tried to reach you`
-        : params.status === "declined"
-          ? `${params.direction === "outgoing" ? "No answer" : "Declined"}`
-          : durText
-            ? `Duration · ${durText}`
-            : "Call ended";
+      params.direction === "outgoing"
+        ? params.status === "missed"
+          ? "No answer"
+          : params.status === "declined"
+            ? "Declined"
+            : durText
+              ? `Duration · ${durText}`
+              : "Call ended"
+        : params.status === "missed"
+          ? `${params.peerName || "Someone"} tried to reach you`
+          : params.status === "declined"
+            ? "Missed call"
+            : durText
+              ? `Duration · ${durText}`
+              : "Call ended";
 
     try {
       await supabase.from("notifications").insert({
@@ -241,7 +251,7 @@ class CallService {
             markRead: false,
           })
         : Promise.resolve(),
-      // History entry for the caller
+      // History entry for the caller (always read, outgoing — never triggers an alert)
       declined.callerId
         ? this.recordCallNotification({
             userId: declined.callerId,
@@ -265,7 +275,13 @@ class CallService {
     callId: string,
     peerId: string,
     durationSec = 0,
-    meta?: { callType?: CallType; currentUserId?: string; isInitiator?: boolean }
+    meta?: {
+      callType?: CallType;
+      currentUserId?: string;
+      isInitiator?: boolean;
+      callerName?: string;
+      callerHandle?: string;
+    }
   ): Promise<void> {
     this.stopRingtone();
     const prev = this.activeCall?.callId === callId ? this.activeCall : null;
@@ -274,7 +290,8 @@ class CallService {
     }
 
     const callType: CallType = meta?.callType ?? prev?.callType ?? "audio";
-    const wasNeverAnswered = durationSec <= 0 && (meta?.isInitiator || prev?.status === "ringing");
+    const isCallerSide = Boolean(meta?.isInitiator);
+    const wasNeverAnswered = durationSec <= 0 && (isCallerSide || prev?.status === "ringing");
     const myId = meta?.currentUserId;
 
     await Promise.all([
@@ -289,12 +306,13 @@ class CallService {
             callId,
             callType,
             status: wasNeverAnswered ? "missed" : "ended",
-            direction: meta?.isInitiator ? "outgoing" : "incoming",
+            direction: isCallerSide ? "outgoing" : "incoming",
             durationSec,
             markRead: true,
           })
         : Promise.resolve(),
-      peerId && wasNeverAnswered
+      // Only send an unread missed-call alert to the RECIPIENT when the caller hung up before answer
+      peerId && isCallerSide && wasNeverAnswered
         ? this.recordCallNotification({
             userId: peerId,
             actorId: myId || "",
@@ -303,8 +321,8 @@ class CallService {
             status: "missed",
             direction: "incoming",
             durationSec: 0,
-            peerName: prev?.callerName,
-            peerHandle: prev?.callerHandle,
+            peerName: meta?.callerName || prev?.callerName,
+            peerHandle: meta?.callerHandle || prev?.callerHandle,
             markRead: false,
           })
         : Promise.resolve(),
@@ -328,27 +346,25 @@ class CallService {
 
     this.ringingActive = true;
 
-    const triggerPulse = () => {
+    const buzz = () => {
       if (!this.ringingActive) return;
-      if (!soundEngine.isSoundEnabled() && !notificationAudio.isVoiceEnabled()) {
-        return;
-      }
-
-      if (notificationAudio.isVoiceEnabled()) {
-        void notificationAudio.playOptimusVoice("message", 0.9);
-      } else if (soundEngine.isSoundEnabled()) {
-        soundEngine.play("message_received");
-      }
-
       if ("vibrate" in navigator) {
         try {
-          navigator.vibrate([400, 200, 400]);
+          navigator.vibrate([400, 250, 400]);
         } catch {}
       }
     };
 
-    triggerPulse();
-    this.ringInterval = window.setInterval(triggerPulse, 3800);
+    if (soundEngine.isSoundEnabled()) {
+      void this.incomingRingAudio.start(0.85).then((ok) => {
+        if (!ok && this.ringingActive && soundEngine.isSoundEnabled()) {
+          soundEngine.play("message_received");
+        }
+      });
+    }
+
+    buzz();
+    this.ringInterval = window.setInterval(buzz, 2800);
   }
 
   public stopRingtone(): void {
@@ -357,6 +373,7 @@ class CallService {
       window.clearInterval(this.ringInterval);
       this.ringInterval = null;
     }
+    this.incomingRingAudio.stop();
     try {
       notificationAudio.stopVoice();
     } catch {}

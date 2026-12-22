@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Phone, PhoneOff, Video, VolumeX } from "lucide-react";
+import { Phone, Video, VolumeX, X } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
@@ -23,7 +24,6 @@ export function GlobalIncomingCallOverlay() {
   const timeoutTimerRef = useRef<number | null>(null);
   const mutedRef = useRef<Set<string>>(new Set());
 
-  // Keep a lightweight set of muted peers so incoming calls from muted chats don't ring audibly
   useEffect(() => {
     if (!user) return;
     let alive = true;
@@ -57,15 +57,12 @@ export function GlobalIncomingCallOverlay() {
     };
   }, [user]);
 
-  // Listen to incoming call events bridged from the single dm-events-${userId} channel in realtimeNotifications.ts
   useEffect(() => {
     if (!user) return;
 
     const onIncomingCall = (evt: Event) => {
       const signal = (evt as CustomEvent<CallSignal>).detail;
       if (!signal || signal.callerId === user.id) return;
-
-      // Ignore stale call signals (> 35 seconds old)
       if (Date.now() - signal.createdAt > 35000) return;
 
       const isPeerMuted = mutedRef.current.has(signal.callerId);
@@ -98,7 +95,6 @@ export function GlobalIncomingCallOverlay() {
     };
 
     const onMutePrefChanged = () => {
-      // Immediately stop ringtone if the user mutes sound/voice while ringing
       callService.stopRingtone();
       setRingMuted(true);
     };
@@ -160,97 +156,101 @@ export function GlobalIncomingCallOverlay() {
 
   return (
     <>
-      <AnimatePresence>
-        {incomingCall && (
-          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
-            <motion.div
-              initial={{ scale: 0.85, opacity: 0, y: 30 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.85, opacity: 0, y: 30 }}
-              transition={{ type: "spring", damping: 25, stiffness: 350 }}
-              className="w-full max-w-sm rounded-[32px] bg-gradient-to-b from-zinc-900 via-zinc-950 to-black border border-white/15 p-6 shadow-2xl flex flex-col items-center text-center relative overflow-hidden"
-            >
-              <div className="absolute -top-24 -left-24 w-48 h-48 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none" />
-              <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-rose-500/20 rounded-full blur-3xl pointer-events-none" />
-
-              {!ringMuted && (
-                <button
-                  type="button"
-                  onClick={toggleSilenceRingtone}
-                  className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-zinc-300 grid place-items-center transition"
-                  title="Silence ringtone"
-                  aria-label="Silence ringtone"
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {incomingCall && (
+              <div className="fixed top-0 inset-x-0 pt-[max(0.9rem,env(safe-area-inset-top))] md:pt-6 z-[9999] pointer-events-none flex justify-center px-3 md:px-4">
+                <motion.div
+                  initial={{ opacity: 0, y: -40, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -32, scale: 0.94 }}
+                  transition={{ type: "spring", damping: 28, stiffness: 360 }}
+                  className="pointer-events-auto w-full max-w-md rounded-[22px] bg-[#0e0f11]/98 border border-white/10 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] backdrop-blur-2xl overflow-hidden text-white"
                 >
-                  <VolumeX className="w-4 h-4" />
-                </button>
-              )}
+                  {/* Reference-inspired clean header */}
+                  <div className="px-5 py-3 border-b border-white/[0.08] flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span className="text-sm font-medium text-white/95">
+                        {incomingCall.callType === "video" ? "Video Call" : "Audio Call"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {!ringMuted && (
+                        <button
+                          type="button"
+                          onClick={toggleSilenceRingtone}
+                          className="w-7 h-7 rounded-lg hover:bg-white/10 text-white/60 hover:text-white grid place-items-center transition"
+                          title="Silence ringtone"
+                          aria-label="Silence ringtone"
+                        >
+                          <VolumeX className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleDecline}
+                        className="w-7 h-7 rounded-lg hover:bg-white/10 text-white/60 hover:text-white grid place-items-center transition"
+                        aria-label="Dismiss call"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
 
-              <div className="relative mb-5 mt-2">
-                <span className="absolute inset-0 rounded-full bg-emerald-500/25 animate-ping duration-1000" />
-                <span className="absolute -inset-2 rounded-full border border-emerald-500/40 animate-pulse" />
-                <Avatar
-                  url={incomingCall.callerAvatar}
-                  name={incomingCall.callerName}
-                  size={88}
-                  ring
-                />
+                  {/* Reference-inspired horizontal caller row with rounded-square Red / Green actions */}
+                  <div className="px-5 py-4 flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="relative shrink-0">
+                        <span className="absolute -inset-1 rounded-full bg-emerald-500/20 animate-ping" />
+                        <Avatar
+                          url={incomingCall.callerAvatar}
+                          name={incomingCall.callerName}
+                          size={48}
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-base font-semibold text-white truncate leading-snug">
+                          {incomingCall.callerName}
+                        </h3>
+                        <p className="text-xs text-white/60 truncate">
+                          is calling you{ringMuted ? " · Silent" : ""}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleDecline}
+                        className="w-11 h-11 rounded-xl bg-[#f43f5e] hover:bg-[#e11d48] active:scale-95 text-white grid place-items-center shadow-lg shadow-rose-500/25 transition cursor-pointer"
+                        aria-label="Decline call"
+                        title="Decline"
+                      >
+                        <X className="w-5 h-5 stroke-[2.5]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAccept}
+                        className="w-11 h-11 rounded-xl bg-[#10b981] hover:bg-[#059669] active:scale-95 text-white grid place-items-center shadow-lg shadow-emerald-500/25 transition cursor-pointer"
+                        aria-label="Accept call"
+                        title="Accept"
+                      >
+                        {incomingCall.callType === "video" ? (
+                          <Video className="w-5 h-5" />
+                        ) : (
+                          <Phone className="w-5 h-5 fill-white" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
               </div>
-
-              <div className="space-y-1 mb-6">
-                <h3 className="text-xl font-extrabold text-white tracking-tight">
-                  {incomingCall.callerName}
-                </h3>
-                <p className="text-xs text-muted-foreground font-mono">
-                  @{incomingCall.callerHandle}
-                </p>
-                <div className="pt-2 flex items-center justify-center gap-1.5">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                    {incomingCall.callType === "video" ? (
-                      <Video className="w-3.5 h-3.5 animate-pulse" />
-                    ) : (
-                      <Phone className="w-3.5 h-3.5 animate-pulse" />
-                    )}
-                    <span>
-                      Incoming {incomingCall.callType === "video" ? "Video" : "Voice"} Call
-                      {ringMuted ? " (Silent)" : "…"}
-                    </span>
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-center gap-6 w-full pt-2">
-                <div className="flex flex-col items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleDecline}
-                    className="w-16 h-16 rounded-full bg-rose-600 hover:bg-rose-500 active:scale-95 text-white grid place-items-center shadow-lg shadow-rose-600/30 transition cursor-pointer"
-                    aria-label="Decline Call"
-                  >
-                    <PhoneOff className="w-7 h-7" />
-                  </button>
-                  <span className="text-[11px] font-bold text-zinc-400">Decline</span>
-                </div>
-
-                <div className="flex flex-col items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleAccept}
-                    className="w-16 h-16 rounded-full bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-white grid place-items-center shadow-lg shadow-emerald-500/30 transition cursor-pointer animate-bounce"
-                    aria-label="Accept Call"
-                  >
-                    {incomingCall.callType === "video" ? (
-                      <Video className="w-7 h-7" />
-                    ) : (
-                      <Phone className="w-7 h-7" />
-                    )}
-                  </button>
-                  <span className="text-[11px] font-bold text-emerald-400">Accept</span>
-                </div>
-              </div>
-            </motion.div>
-          </div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
 
       {activeCallModal && (
         <ActiveCallModal

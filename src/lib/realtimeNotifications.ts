@@ -455,11 +455,17 @@ export function initRealtimePushEngine({
           title: string;
           body: string | null;
           url: string | null;
+          read_at?: string | null;
           data?: Record<string, unknown>;
         };
 
-        const metaSender = (n.data as { senderId?: string; actorId?: string } | undefined);
-        if (!n || !n.id || n.actor_id === userId || metaSender?.senderId === userId || metaSender?.actorId === userId) return;
+        const meta = n?.data as
+          | { senderId?: string; actorId?: string; direction?: string; status?: string }
+          | undefined;
+        if (!n || !n.id || n.actor_id === userId || meta?.senderId === userId || meta?.actorId === userId) return;
+        // Never push alerts for already-read rows or a caller's own outgoing call-history records
+        if (n.read_at) return;
+        if (n.kind === "call" && meta?.direction === "outgoing") return;
         if (isDuplicate(`notif-${n.id}`)) return;
 
         // Fetch actor info

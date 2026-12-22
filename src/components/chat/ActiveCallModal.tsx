@@ -14,6 +14,9 @@ import {
   Sparkles,
   Wifi,
   RefreshCw,
+  Pause,
+  Square,
+  GripHorizontal,
 } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { toast } from "sonner";
@@ -22,6 +25,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { callService } from "@/lib/callService";
 import { soundEngine } from "@/lib/soundEngine";
+import { createLoopingAudio } from "@/lib/audioAssets";
 
 export type CallType = "audio" | "video";
 
@@ -54,7 +58,7 @@ export function ActiveCallModal({
   isInitiator = true,
   onClose,
 }: ActiveCallModalProps) {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const [callType, setCallType] = useState<CallType>(initialType);
   const [status, setStatus] = useState<"ringing" | "connecting" | "connected">(() =>
     isInitiator ? "ringing" : "connecting"
@@ -66,6 +70,8 @@ export function ActiveCallModal({
   const [videoOff, setVideoOff] = useState(initialType === "audio");
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [minimized, setMinimized] = useState(false);
+  const [islandExpanded, setIslandExpanded] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [peerMicMuted, setPeerMicMuted] = useState(false);
   const [peerVideoOff, setPeerVideoOff] = useState(initialType === "audio");
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
@@ -89,6 +95,8 @@ export function ActiveCallModal({
   const speakerMutedRef = useRef(speakerMuted);
   const callTypeRef = useRef(callType);
   const userIdRef = useRef(user?.id);
+  const callerNameRef = useRef(profile?.display_name || "");
+  const callerHandleRef = useRef(profile?.handle || "");
   const isInitiatorRef = useRef(isInitiator);
   const reconnectTimerRef = useRef<number | null>(null);
 
@@ -99,6 +107,11 @@ export function ActiveCallModal({
   useEffect(() => {
     userIdRef.current = user?.id;
   }, [user?.id]);
+
+  useEffect(() => {
+    callerNameRef.current = profile?.display_name || profile?.handle || "";
+    callerHandleRef.current = profile?.handle || "";
+  }, [profile?.display_name, profile?.handle]);
 
   useEffect(() => {
     isInitiatorRef.current = isInitiator;
@@ -129,6 +142,24 @@ export function ActiveCallModal({
       remoteAudioRef.current.muted = speakerMuted;
     }
   }, [speakerMuted]);
+
+  // Re-attach live streams whenever the video element remounts between expanded & Dynamic Island modes
+  useEffect(() => {
+    if (!open) return;
+    if (remoteVideoRef.current && remoteStreamRef.current) {
+      if (remoteVideoRef.current.srcObject !== remoteStreamRef.current) {
+        remoteVideoRef.current.srcObject = remoteStreamRef.current;
+      }
+      remoteVideoRef.current.muted = speakerMutedRef.current;
+      void remoteVideoRef.current.play().catch(() => {});
+    }
+    if (localVideoRef.current && localStreamRef.current && !videoOff) {
+      if (localVideoRef.current.srcObject !== localStreamRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+      }
+      void localVideoRef.current.play().catch(() => {});
+    }
+  }, [open, minimized, islandExpanded, callType, hasRemoteVideo, peerVideoOff, videoOff]);
 
   const stopMediaAndPeer = useCallback(() => {
     if (localStreamRef.current) {
@@ -168,6 +199,8 @@ export function ActiveCallModal({
           callType: callTypeRef.current,
           currentUserId: userIdRef.current,
           isInitiator: isInitiatorRef.current,
+          callerName: callerNameRef.current || undefined,
+          callerHandle: callerHandleRef.current || undefined,
         });
       } else {
         callService.stopRingtone();
@@ -195,6 +228,8 @@ export function ActiveCallModal({
       setDuration(0);
       durationRef.current = 0;
       setMinimized(false);
+      setIslandExpanded(false);
+      setIsFullscreen(false);
       setHasRemoteVideo(false);
     }
   }, [open, initialType, isInitiator, callId]);
@@ -313,54 +348,16 @@ export function ActiveCallModal({
     }
   }, [ensurePeerConnection, sendOnCallChannel]);
 
-  // Outgoing Web Audio ringback tone (respects mute setting)
+  // Outgoing ringback tone using the uploaded ringtone MP3 (respects mute setting)
   useEffect(() => {
     if (!open || status !== "ringing" || !isInitiator) return;
+    if (!soundEngine.isSoundEnabled()) return;
 
-    let cancelled = false;
-    let ctx: AudioContext | null = null;
-    let ringInterval: number | null = null;
-
-    const startRingback = () => {
-      if (!soundEngine.isSoundEnabled()) return;
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
-        ctx = new AudioCtx();
-
-        const playRing = () => {
-          if (cancelled || !ctx || ctx.state === "closed" || !soundEngine.isSoundEnabled()) return;
-          try {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = "sine";
-            osc.frequency.setValueAtTime(440, ctx.currentTime);
-            gain.gain.setValueAtTime(0.04, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.1);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start();
-            osc.stop(ctx.currentTime + 1.1);
-          } catch {}
-        };
-
-        playRing();
-        ringInterval = window.setInterval(playRing, 3000);
-      } catch {}
-    };
-
-    startRingback();
+    const ringback = createLoopingAudio("outgoingRingback", 0.45);
+    void ringback.start(0.45);
 
     return () => {
-      cancelled = true;
-      if (ringInterval !== null) window.clearInterval(ringInterval);
-      if (ctx) {
-        try {
-          void ctx.close();
-        } catch {}
-      }
+      ringback.stop();
     };
   }, [open, status, isInitiator]);
 
@@ -711,112 +708,233 @@ export function ActiveCallModal({
 
   return createPortal(
     <AnimatePresence>
-      <div className="fixed inset-0 z-[10000] pointer-events-none flex items-center justify-center p-3 md:p-6 select-none font-sans">
-        {/* Hidden remote audio element ensures voice plays even in audio-only or minimized mode */}
+      <div
+        className={`fixed inset-0 z-[10000] pointer-events-none flex select-none font-sans ${
+          minimized
+            ? "items-start justify-center pt-[max(0.75rem,env(safe-area-inset-top))] px-3"
+            : isFullscreen
+              ? "items-stretch justify-stretch p-0"
+              : "items-center justify-center p-3 md:p-6"
+        }`}
+      >
+        {/* Persistent remote audio so voice stays live across audio, video, and Dynamic Island modes */}
         <audio ref={remoteAudioRef} autoPlay playsInline muted={speakerMuted} />
 
-        {!minimized && (
+        {!minimized && !isFullscreen && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/90 backdrop-blur-2xl pointer-events-auto"
+            className="fixed inset-0 bg-black/75 backdrop-blur-xl pointer-events-auto"
           />
         )}
 
-        <motion.div
-          layout
-          initial={{ scale: 0.9, opacity: 0, y: 20 }}
-          animate={{
-            scale: 1,
-            opacity: 1,
-            y: 0,
-            width: minimized ? 280 : "100%",
-            maxWidth: minimized ? 280 : 540,
-            height: minimized ? 140 : 660,
-          }}
-          exit={{ scale: 0.85, opacity: 0, y: 30 }}
-          transition={{ type: "spring", stiffness: 350, damping: 30 }}
-          className={`pointer-events-auto relative rounded-3xl overflow-hidden shadow-2xl border border-white/10 flex flex-col ${
-            minimized
-              ? "fixed bottom-5 right-5 bg-card/95 border-snap/40 z-[10001]"
-              : "bg-gradient-to-b from-neutral-900 via-neutral-950 to-black max-h-[92vh] w-full"
-          }`}
-        >
-          {/* Top Bar */}
-          <div className="px-5 pt-4 pb-2 flex items-center justify-between z-20">
-            <div className="flex items-center gap-2">
-              <span className={`w-2.5 h-2.5 rounded-full ${reconnecting ? "bg-amber-400 animate-ping" : "bg-snap animate-pulse"}`} />
-              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {reconnecting
-                  ? "Reconnecting…"
-                  : callType === "video"
-                    ? "Flick Video"
-                    : "Flick Voice"}
-              </span>
-              {!reconnecting && quality && (
-                <span
-                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-lg border ${
-                    quality.level === "good"
-                      ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
-                      : quality.level === "fair"
-                        ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
-                        : "bg-rose-500/15 text-rose-400 border-rose-500/30"
-                  }`}
-                  title="Live connection quality"
-                >
-                  <Wifi className="w-3 h-3" />
-                  <span className="capitalize">{quality.level}</span>
-                  {quality.rttMs !== null && <span className="font-mono">{quality.rttMs}ms</span>}
-                </span>
-              )}
-              {reconnecting && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-400">
-                  <RefreshCw className="w-3 h-3 animate-spin" />
-                </span>
-              )}
-              {peerMicMuted && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-400 ml-1">
-                  <MicOff className="w-3 h-3" /> Muted
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setMinimized((m) => !m)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 grid place-items-center text-white transition"
-                title={minimized ? "Expand" : "Minimize"}
-              >
-                {minimized ? <Maximize2 className="w-4 h-4" /> : <Minimize2 className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          {minimized ? (
-            <div className="flex-1 p-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <Avatar url={peer.avatar_url} name={peer.display_name} size={42} ring />
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-white truncate">{peer.display_name}</div>
-                  <div className="text-xs text-snap font-medium tabular-nums">
-                    {status === "connected" ? formatCallDuration(duration) : status}
+        {/* ===== MINIMIZED DYNAMIC ISLAND PILL / COMPACT CARD ===== */}
+        {minimized ? (
+          islandExpanded ? (
+            <motion.div
+              key="island-expanded"
+              layout
+              initial={{ scale: 0.9, opacity: 0, y: -12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.9, opacity: 0, y: -12 }}
+              transition={{ type: "spring", stiffness: 420, damping: 32 }}
+              className="pointer-events-auto w-full max-w-[360px] rounded-[34px] bg-black border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.85)] p-4 flex items-center justify-between gap-4 text-white"
+            >
+              <div className="flex flex-col justify-between min-w-0 flex-1 space-y-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-white/90">
+                    <span className={`w-2.5 h-2.5 rounded-full ${reconnecting ? "bg-amber-400 animate-ping" : "bg-rose-500 animate-pulse"}`} />
+                    <span>{status === "connected" ? formatCallDuration(duration) : status === "ringing" ? "Ringing" : "Joining"}</span>
                   </div>
+                  <div className="text-xl font-bold tracking-tight truncate">{peer.display_name}</div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleEndCall}
+                    className="w-10 h-10 rounded-full bg-rose-500/20 hover:bg-rose-500/35 text-rose-500 grid place-items-center transition"
+                    aria-label="End call"
+                    title="End call"
+                  >
+                    <Square className="w-4 h-4 fill-rose-500 rounded-[3px]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIslandExpanded(false)}
+                    className="w-10 h-10 rounded-full bg-white/12 hover:bg-white/20 text-white grid place-items-center transition"
+                    aria-label="Collapse pill"
+                    title="Collapse"
+                  >
+                    <Pause className="w-4 h-4 fill-white" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleMic}
+                    className={`w-10 h-10 rounded-full grid place-items-center transition ${
+                      micMuted ? "bg-rose-500/25 text-rose-400" : "bg-white/12 hover:bg-white/20 text-white"
+                    }`}
+                    aria-label={micMuted ? "Unmute" : "Mute"}
+                    title={micMuted ? "Unmute" : "Mute"}
+                  >
+                    {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void toggleVideo()}
+                    className={`w-10 h-10 rounded-full grid place-items-center transition ${
+                      videoOff ? "bg-white/12 hover:bg-white/20 text-white" : "bg-white text-black"
+                    }`}
+                    aria-label={videoOff ? "Turn video on" : "Turn video off"}
+                    title={videoOff ? "Video on" : "Video off"}
+                  >
+                    {videoOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
+
               <button
-                onClick={handleEndCall}
-                className="w-10 h-10 rounded-full bg-red-600 hover:bg-red-700 text-white grid place-items-center shadow-lg shrink-0"
-                aria-label="End call"
+                type="button"
+                onClick={() => {
+                  setIslandExpanded(false);
+                  setMinimized(false);
+                }}
+                title="Open full call"
+                className="relative w-24 h-24 rounded-[22px] overflow-hidden bg-zinc-900 border border-white/15 shrink-0 grid place-items-center"
               >
-                <PhoneOff className="w-4 h-4" />
+                {hasRemoteVideo && !peerVideoOff ? (
+                  <video
+                    ref={remoteVideoRef}
+                    autoPlay
+                    playsInline
+                    muted={speakerMuted}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Avatar url={peer.avatar_url} name={peer.display_name} size={64} />
+                )}
               </button>
-            </div>
+            </motion.div>
           ) : (
-            <>
-              <div className="flex-1 relative flex flex-col items-center justify-center p-6 text-center z-10 overflow-hidden">
-                {callType === "video" && !videoOff ? (
-                  <div className="absolute inset-0 bg-neutral-950 flex items-center justify-center">
-                    {/* Remote peer video when live, avatar fallback otherwise */}
+            <motion.button
+              key="island-pill"
+              type="button"
+              layout
+              initial={{ scale: 0.9, opacity: 0, y: -12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.9, opacity: 0, y: -12 }}
+              transition={{ type: "spring", stiffness: 420, damping: 32 }}
+              onClick={() => setIslandExpanded(true)}
+              className="pointer-events-auto h-11 px-3.5 rounded-full bg-black border border-white/15 shadow-[0_14px_38px_rgba(0,0,0,0.75)] flex items-center gap-3 text-white min-w-[190px] justify-between cursor-pointer hover:border-white/30 transition"
+              aria-label="Expand call controls"
+            >
+              <div className="flex items-center gap-2 font-mono text-sm font-semibold tabular-nums">
+                <span className={`w-2.5 h-2.5 rounded-full ${reconnecting ? "bg-amber-400 animate-ping" : "bg-rose-500 animate-pulse"}`} />
+                <span>{status === "connected" ? formatCallDuration(duration) : status === "ringing" ? "00:00" : "..."}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {micMuted ? (
+                  <MicOff className="w-4 h-4 text-rose-400" />
+                ) : (
+                  <Mic className="w-4 h-4 text-white/85" />
+                )}
+                <Avatar url={peer.avatar_url} name={peer.display_name} size={26} />
+              </div>
+            </motion.button>
+          )
+        ) : (
+          /* ===== EXPANDED CALL CARD (Reference-matched Video & Audio Grid) ===== */
+          <motion.div
+            key="call-expanded"
+            layout
+            initial={{ scale: 0.92, opacity: 0, y: 18 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.92, opacity: 0, y: 24 }}
+            transition={{ type: "spring", stiffness: 360, damping: 30 }}
+            className={`pointer-events-auto relative bg-[#0e0f11] text-white border border-white/10 shadow-[0_32px_90px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden ${
+              isFullscreen
+                ? "w-full h-[100dvh] rounded-none border-0"
+                : "w-full max-w-[600px] max-h-[90dvh] rounded-[24px]"
+            }`}
+          >
+            {/* Subtle grip dots */}
+            <div className="flex justify-center pt-2 text-white/25 shrink-0">
+              <GripHorizontal className="w-5 h-4" />
+            </div>
+
+            {/* Header row */}
+            <div className="px-5 pt-1 pb-3 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <h2 className="text-sm font-semibold text-white truncate">
+                  {callType === "video" ? "Video Call" : "Audio Call"}
+                </h2>
+                <span className="text-xs font-mono tabular-nums text-white/55">
+                  {status === "connected"
+                    ? formatCallDuration(duration)
+                    : status === "connecting"
+                      ? "Connecting…"
+                      : "Calling…"}
+                </span>
+                {reconnecting && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-400">
+                    <RefreshCw className="w-3 h-3 animate-spin" /> Reconnecting
+                  </span>
+                )}
+                {!reconnecting && quality && (
+                  <span
+                    className={`hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                      quality.level === "good"
+                        ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                        : quality.level === "fair"
+                          ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
+                          : "bg-rose-500/15 text-rose-400 border-rose-500/30"
+                    }`}
+                  >
+                    <Wifi className="w-2.5 h-2.5" />
+                    <span className="capitalize">{quality.level}</span>
+                    {quality.rttMs !== null && <span className="font-mono">{quality.rttMs}ms</span>}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {status === "connected" && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-white/80 mr-1">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="hidden sm:inline">Live</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFullscreen(false);
+                    setMinimized(true);
+                  }}
+                  className="w-8 h-8 rounded-lg bg-white/[0.07] hover:bg-white/15 grid place-items-center text-white/80 hover:text-white transition"
+                  title="Minimize to floating pill"
+                  aria-label="Minimize call"
+                >
+                  <Minimize2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreen((f) => !f)}
+                  className="w-8 h-8 rounded-lg bg-white/[0.07] hover:bg-white/15 grid place-items-center text-white/80 hover:text-white transition"
+                  title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+                  aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                >
+                  <Maximize2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Participant Tile Grid */}
+            <div className="flex-1 min-h-0 px-4 pb-4 overflow-hidden flex flex-col justify-center">
+              {callType === "video" ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 h-full min-h-[300px] sm:min-h-[320px]">
+                  {/* Remote Peer Tile */}
+                  <div className="relative rounded-2xl overflow-hidden bg-[#1e2024] border border-white/[0.08] flex items-center justify-center min-h-[180px]">
                     <video
                       ref={remoteVideoRef}
                       autoPlay
@@ -824,133 +942,178 @@ export function ActiveCallModal({
                       muted={speakerMuted}
                       className={`w-full h-full object-cover ${hasRemoteVideo && !peerVideoOff ? "block" : "hidden"}`}
                     />
-
                     {(!hasRemoteVideo || peerVideoOff) && (
-                      <div className="relative w-full h-full flex flex-col items-center justify-center">
-                        <Avatar url={peer.avatar_url} name={peer.display_name} size={110} ring />
-                        <div className="mt-4 text-white font-bold text-lg">{peer.display_name}</div>
-                        <div className="text-xs text-snap font-medium mt-1 tabular-nums">
-                          {status === "connected"
-                            ? peerVideoOff
-                              ? `Camera off · ${formatCallDuration(duration)}`
-                              : formatCallDuration(duration)
-                            : status === "connecting"
-                              ? "Connecting…"
-                              : "Calling…"}
-                        </div>
+                      <div className="flex flex-col items-center justify-center gap-3 p-4">
+                        <Avatar url={peer.avatar_url} name={peer.display_name} size={76} ring={status === "connected"} />
+                        {status === "ringing" && (
+                          <span className="text-xs text-white/60 flex items-center gap-1.5">
+                            <Sparkles className="w-3 h-3 text-snap animate-spin" /> Ringing…
+                          </span>
+                        )}
                       </div>
                     )}
-
-                    {/* Local Camera Self-View */}
-                    <div className="absolute top-4 right-4 w-28 h-40 rounded-2xl overflow-hidden shadow-2xl border-2 border-white/20 bg-black z-30">
-                      <video
-                        ref={localVideoRef}
-                        autoPlay
-                        playsInline
-                        muted
-                        onError={(e) => e.preventDefault()}
-                        className="w-full h-full object-cover"
-                        style={{ transform: "scaleX(-1)" }}
-                      />
-                      {videoOff && (
-                        <div className="absolute inset-0 bg-neutral-900 grid place-items-center text-xs text-muted-foreground">
-                          Video off
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-center space-y-6">
-                    <div className="relative">
-                      {status === "connected" && (
-                        <>
-                          <motion.div
-                            animate={{ scale: [1, 1.4, 1], opacity: [0.4, 0, 0.4] }}
-                            transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
-                            className="absolute -inset-4 rounded-full bg-snap/20"
-                          />
-                          <motion.div
-                            animate={{ scale: [1, 1.7, 1], opacity: [0.2, 0, 0.2] }}
-                            transition={{ duration: 2, repeat: Infinity, ease: "easeInOut", delay: 0.4 }}
-                            className="absolute -inset-8 rounded-full bg-snap/10"
-                          />
-                        </>
-                      )}
-                      <Avatar url={peer.avatar_url} name={peer.display_name} size={128} ring />
-                    </div>
-
-                    <div>
-                      <h2 className="text-2xl font-bold text-white tracking-tight">{peer.display_name}</h2>
-                      <p className="text-sm text-neutral-400 mt-1">@{peer.handle}</p>
-                    </div>
-
-                    <div className="px-4 py-1.5 rounded-full bg-white/10 backdrop-blur border border-white/10">
-                      {status === "ringing" ? (
-                        <span className="text-sm font-semibold text-snap flex items-center gap-2">
-                          <Sparkles className="w-3.5 h-3.5 animate-spin" /> Calling…
-                        </span>
-                      ) : status === "connecting" ? (
-                        <span className="text-sm font-semibold text-neutral-300">Connecting…</span>
+                    <div className="absolute bottom-2.5 left-2.5 max-w-[calc(100%-20px)] px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-md flex items-center gap-1.5 text-xs font-medium text-white">
+                      {peerMicMuted ? (
+                        <MicOff className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                       ) : (
-                        <span className="text-sm font-mono font-bold text-white tracking-wider tabular-nums">
-                          {formatCallDuration(duration)}
-                        </span>
+                        <Mic className="w-3.5 h-3.5 text-white/90 shrink-0" />
                       )}
+                      <span className="truncate">{peer.display_name}</span>
                     </div>
                   </div>
-                )}
-              </div>
 
-              <div className="p-6 pb-8 bg-neutral-950/80 backdrop-blur border-t border-white/10 flex items-center justify-center gap-4 z-20">
-                <button
-                  onClick={toggleMic}
-                  className={`w-14 h-14 rounded-full grid place-items-center transition ${
-                    micMuted
-                      ? "bg-red-500/20 text-red-400 border border-red-500/40"
-                      : "bg-white/10 text-white hover:bg-white/20"
-                  }`}
-                  title={micMuted ? "Unmute" : "Mute"}
-                  aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
-                >
-                  {micMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
-                </button>
+                  {/* Self Tile */}
+                  <div className="relative rounded-2xl overflow-hidden bg-[#26282c] border border-white/[0.08] flex items-center justify-center min-h-[140px]">
+                    <video
+                      ref={localVideoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      onError={(e) => e.preventDefault()}
+                      className={`w-full h-full object-cover ${!videoOff ? "block" : "hidden"}`}
+                      style={{ transform: "scaleX(-1)" }}
+                    />
+                    {videoOff && (
+                      <div className="flex flex-col items-center justify-center gap-2 p-4">
+                        <Avatar url={profile?.avatar_url} name={profile?.display_name || "You"} size={72} />
+                        <span className="text-[11px] text-white/55">Camera off</span>
+                      </div>
+                    )}
+                    <div className="absolute bottom-2.5 left-2.5 max-w-[calc(100%-20px)] px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-md flex items-center gap-1.5 text-xs font-medium text-white">
+                      {micMuted ? (
+                        <MicOff className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      ) : (
+                        <Mic className="w-3.5 h-3.5 text-white/90 shrink-0" />
+                      )}
+                      <span className="truncate">{profile?.display_name || "You"} (You)</span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Clean 2-participant Audio Call Grid matching the reference */
+                <div className="flex flex-col items-center justify-center py-6 space-y-6">
+                  <div className="grid grid-cols-2 gap-3 w-full max-w-md">
+                    <div className="relative rounded-2xl bg-[#1f2125] border border-white/[0.08] p-6 flex flex-col items-center justify-center gap-3">
+                      <div className="relative">
+                        {status === "connected" && !peerMicMuted && (
+                          <motion.div
+                            animate={{ scale: [1, 1.32, 1], opacity: [0.4, 0, 0.4] }}
+                            transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
+                            className="absolute -inset-2 rounded-full bg-emerald-400/25"
+                          />
+                        )}
+                        <Avatar url={peer.avatar_url} name={peer.display_name} size={74} />
+                      </div>
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/45 text-xs font-medium max-w-full">
+                        {peerMicMuted ? (
+                          <MicOff className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        ) : (
+                          <Mic className="w-3.5 h-3.5 text-white/85 shrink-0" />
+                        )}
+                        <span className="truncate">{peer.display_name}</span>
+                      </div>
+                    </div>
 
-                <button
-                  onClick={() => void toggleVideo()}
-                  className={`w-14 h-14 rounded-full grid place-items-center transition ${
-                    videoOff || callType === "audio"
-                      ? "bg-white/10 text-white hover:bg-white/20"
-                      : "bg-snap text-snap-foreground"
-                  }`}
-                  title={videoOff || callType === "audio" ? "Start video" : "Stop video"}
-                  aria-label={videoOff || callType === "audio" ? "Start video" : "Stop video"}
-                >
-                  {videoOff || callType === "audio" ? <Video className="w-6 h-6" /> : <VideoOff className="w-6 h-6" />}
-                </button>
+                    <div className="relative rounded-2xl bg-[#26282c] border border-white/[0.08] p-6 flex flex-col items-center justify-center gap-3">
+                      <Avatar url={profile?.avatar_url} name={profile?.display_name || "You"} size={74} />
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/45 text-xs font-medium max-w-full">
+                        {micMuted ? (
+                          <MicOff className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        ) : (
+                          <Mic className="w-3.5 h-3.5 text-white/85 shrink-0" />
+                        )}
+                        <span className="truncate">You</span>
+                      </div>
+                    </div>
+                  </div>
 
-                <button
-                  onClick={toggleSpeaker}
-                  className={`w-14 h-14 rounded-full grid place-items-center transition ${
-                    speakerMuted ? "bg-red-500/20 text-red-400 border border-red-500/40" : "bg-white/10 text-white hover:bg-white/20"
-                  }`}
-                  title={speakerMuted ? "Unmute speaker" : "Mute speaker"}
-                  aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"}
-                >
-                  {speakerMuted ? <VolumeX className="w-6 h-6" /> : <Volume2 className="w-6 h-6" />}
-                </button>
+                  <div className="text-xs font-medium text-white/60 flex items-center gap-2">
+                    {status === "ringing" ? (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5 text-snap animate-spin" />
+                        <span>Calling @{peer.handle}…</span>
+                      </>
+                    ) : status === "connecting" ? (
+                      <span>Connecting…</span>
+                    ) : (
+                      <span className="font-mono text-white/90 font-semibold tabular-nums">
+                        {formatCallDuration(duration)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
-                <button
-                  onClick={handleEndCall}
-                  className="w-16 h-16 rounded-full bg-red-600 hover:bg-red-700 active:scale-95 text-white grid place-items-center shadow-xl shadow-red-600/30 transition ml-2"
-                  title="End call"
-                  aria-label="End call"
-                >
-                  <PhoneOff className="w-7 h-7" />
-                </button>
-              </div>
-            </>
-          )}
-        </motion.div>
+            {/* Bottom Control Bar — Rounded squares matching reference */}
+            <div className="shrink-0 px-4 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex items-center justify-center gap-2.5 sm:gap-3">
+              <button
+                type="button"
+                onClick={toggleMic}
+                className={`w-12 h-12 rounded-xl grid place-items-center transition active:scale-95 ${
+                  micMuted
+                    ? "bg-white/12 text-rose-400 hover:bg-white/20"
+                    : "bg-white text-black hover:bg-white/90"
+                }`}
+                title={micMuted ? "Unmute" : "Mute"}
+                aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
+              >
+                {micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void toggleVideo()}
+                className={`w-12 h-12 rounded-xl grid place-items-center transition active:scale-95 ${
+                  videoOff || callType === "audio"
+                    ? "bg-white/12 text-white hover:bg-white/20"
+                    : "bg-white text-black hover:bg-white/90"
+                }`}
+                title={videoOff || callType === "audio" ? "Start video" : "Stop video"}
+                aria-label={videoOff || callType === "audio" ? "Start video" : "Stop video"}
+              >
+                {videoOff || callType === "audio" ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleSpeaker}
+                className={`w-12 h-12 rounded-xl grid place-items-center transition active:scale-95 ${
+                  speakerMuted
+                    ? "bg-white/12 text-rose-400 hover:bg-white/20"
+                    : "bg-white/12 text-white hover:bg-white/20"
+                }`}
+                title={speakerMuted ? "Unmute speaker" : "Mute speaker"}
+                aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"}
+              >
+                {speakerMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsFullscreen(false);
+                  setMinimized(true);
+                }}
+                className="w-12 h-12 rounded-xl bg-white/12 text-white hover:bg-white/20 grid place-items-center transition active:scale-95"
+                title="Minimize to pill"
+                aria-label="Minimize call"
+              >
+                <Minimize2 className="w-5 h-5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleEndCall}
+                className="w-12 h-12 rounded-xl bg-[#f43f5e] hover:bg-[#e11d48] text-white grid place-items-center shadow-lg shadow-rose-500/25 transition active:scale-95"
+                title="End call"
+                aria-label="End call"
+              >
+                <PhoneOff className="w-5 h-5" />
+              </button>
+            </div>
+          </motion.div>
+        )}
       </div>
     </AnimatePresence>,
     document.body

@@ -5,6 +5,8 @@
  * Provides a master toggle, volume control, and debounced playback.
  */
 
+import { playAudioCue } from "./audioAssets";
+
 export type SoundEffectType =
   | "message_sent"
   | "message_received"
@@ -17,6 +19,10 @@ export type SoundEffectType =
   | "pop"
   | "like"
   | "message"
+  | "tap"
+  | "button_tap"
+  | "startup"
+  | "intro"
   | "call_connect"
   | "call_disconnect";
 
@@ -118,6 +124,34 @@ class SoundManager {
     }
     this.lastPlayed[type] = now;
 
+    // Play uploaded studio audio cues first (with silent fallback to Web Audio synth)
+    const cueMap: Partial<Record<SoundEffectType, Parameters<typeof playAudioCue>[0]>> = {
+      message_received: "messageNotification",
+      message: "messageNotification",
+      notification_chime: "notification",
+      flick_reaction: "uiNotification",
+      like: "uiNotification",
+      pop: "uiNotification",
+      tap: "buttonTap",
+      button_tap: "buttonTap",
+      startup: "startup",
+      intro: "intro",
+      auth_success: "startup",
+    };
+
+    const mappedCue = cueMap[type];
+    if (mappedCue) {
+      const vol = mappedCue === "buttonTap" ? this.volume * 0.45 : this.volume;
+      void playAudioCue(mappedCue, vol).then((ok) => {
+        if (!ok) this.playSynth(type);
+      });
+      return;
+    }
+
+    this.playSynth(type);
+  }
+
+  private playSynth(type: SoundEffectType): void {
     try {
       const ctx = this.getAudioContext();
       if (!ctx) return;

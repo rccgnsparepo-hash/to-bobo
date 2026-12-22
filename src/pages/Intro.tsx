@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { useAuth } from "@/lib/auth";
 import { ArrowRight } from "lucide-react";
+import { playAudioCue } from "@/lib/audioAssets";
+import { soundEngine } from "@/lib/soundEngine";
 
 export default function IntroPage() {
   const nav = useNavigate();
@@ -12,11 +14,21 @@ export default function IntroPage() {
   const proceed = useCallback(() => {
     if (loading || exiting) return;
     setExiting(true);
+    if (soundEngine.isSoundEnabled()) {
+      void playAudioCue("startup", 0.55);
+    }
     sessionStorage.setItem("flick:intro", "1");
     window.setTimeout(() => {
       nav(session ? "/" : "/auth", { replace: true });
     }, 240);
   }, [loading, exiting, nav, session]);
+
+  // Play soft intro cue on entry (gracefully ignored if browser blocks autoplay)
+  useEffect(() => {
+    if (soundEngine.isSoundEnabled()) {
+      void playAudioCue("intro", 0.45);
+    }
+  }, []);
 
   // Brief, clean auto-launch (no countdown)
   useEffect(() => {

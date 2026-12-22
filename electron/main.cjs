@@ -133,6 +133,7 @@ function createWindow() {
     minWidth: 420,
     minHeight: 600,
     title: "Flick",
+    backgroundColor: "#0a0a0a",
     icon: path.join(__dirname, "../public/icon-512.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),

@@ -32,12 +32,15 @@ import {
   Loader2,
   FileCheck,
   Share2,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { ListRowSkeleton, ProfilePostsSkeleton } from "@/components/ui/flick-skeletons";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { Avatar } from "@/components/Avatar";
 import { useAppPrefs } from "@/lib/appPrefs";
+import { useThemeMode } from "@/lib/themeMode";
 import {
   formatDuration,
   readUsage,
@@ -64,6 +67,7 @@ import { MediaStoragePanel } from "./MediaStoragePanel";
 import { AppUpdatesPanel } from "./AppUpdatesPanel";
 
 export type SettingsPanel =
+  | "appearance"
   | "saved"
   | "archive"
   | "activity"
@@ -82,6 +86,7 @@ export type SettingsPanel =
   | "tools";
 
 const TITLES: Record<SettingsPanel, string> = {
+  appearance: "Appearance",
   saved: "Saved Flicks",
   archive: "Archived Flicks",
   activity: "Your Activity",
@@ -132,6 +137,7 @@ export function SettingsDetail({
   const navigate = useNavigate();
   const { user, profile, signOut } = useAuth();
   const { prefs, update } = useAppPrefs();
+  const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
   const [posts, setPosts] = useState<RichPost[]>([]);
   const [people, setPeople] = useState<MiniProfile[]>([]);
   const [mutedChats, setMutedChats] = useState<MiniProfile[]>([]);
@@ -532,6 +538,76 @@ export function SettingsDetail({
                 <ListRowSkeleton count={5} />
               ))}
 
+            {/* ===== 0. APPEARANCE (DARK & LIGHT THEME) ===== */}
+            {panel === "appearance" && (
+              <div className="p-4 space-y-4">
+                <p className="text-xs text-muted-foreground">
+                  Choose how Flick looks on Web, Android, and Desktop. Your choice is saved to your account and applied every time you sign in.
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setThemeMode("dark");
+                      toast.success("Dark mode enabled");
+                    }}
+                    className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                      themeMode === "dark"
+                        ? "border-snap ring-2 ring-snap/30 bg-card"
+                        : "border-border bg-card/40 hover:bg-card/70"
+                    }`}
+                  >
+                    <div className="h-24 rounded-xl bg-[#09090b] border border-white/10 p-2.5 flex flex-col justify-between mb-3">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-[#c5e863]" />
+                        <span className="h-1.5 w-10 rounded bg-white/25" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="h-2 w-full rounded bg-white/15" />
+                        <div className="h-2 w-2/3 rounded bg-white/10" />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                        <Moon className="w-4 h-4 text-snap" /> Dark
+                      </span>
+                      {themeMode === "dark" && <Check className="w-4 h-4 text-snap" />}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setThemeMode("light");
+                      toast.success("Light mode enabled");
+                    }}
+                    className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                      themeMode === "light"
+                        ? "border-snap ring-2 ring-snap/30 bg-card"
+                        : "border-border bg-card/40 hover:bg-card/70"
+                    }`}
+                  >
+                    <div className="h-24 rounded-xl bg-white border border-slate-200 p-2.5 flex flex-col justify-between mb-3 shadow-sm">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-[#65a30d]" />
+                        <span className="h-1.5 w-10 rounded bg-slate-300" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="h-2 w-full rounded bg-slate-200" />
+                        <div className="h-2 w-2/3 rounded bg-slate-100" />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                        <Sun className="w-4 h-4 text-snap" /> Light
+                      </span>
+                      {themeMode === "light" && <Check className="w-4 h-4 text-snap" />}
+                    </div>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* ===== 1. SAVED FLICKS ===== */}
             {panel === "saved" && !loading && (
               <div>
@@ -843,7 +919,7 @@ export function SettingsDetail({
                         setSoundEffectEnabled(val);
                         soundEngine.setSoundEnabled(val);
                         toast.success(
-                          val ? "Notification 'Faaaaah' sound turned ON" : "Notification 'Faaaaah' sound turned OFF"
+                          val ? "Sound effects turned on" : "Sound effects turned off"
                         );
                       }}
                       className="w-5 h-5 accent-[hsl(var(--snap))] rounded cursor-pointer"

@@ -13,7 +13,7 @@ export function UploadProgress({ stages, onDismiss }: { stages: UploadStage[]; o
           initial={{ opacity: 0, y: 20, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 20, scale: 0.96 }}
-          className="fixed bottom-24 md:bottom-6 right-4 md:right-6 z-50 card-glass rounded-2xl shadow-2xl w-[300px] p-4"
+          className="fixed bottom-28 lg:bottom-6 right-4 lg:right-6 z-[55] card-glass rounded-2xl shadow-2xl w-[min(300px,calc(100vw-2rem))] p-4"
         >
           <div className="flex items-center gap-2 mb-3">
             {allDone ? <CheckCircle2 className="w-4 h-4 text-snap" /> : <Upload className="w-4 h-4 text-snap animate-pulse" />}

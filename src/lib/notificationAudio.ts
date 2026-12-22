@@ -5,8 +5,9 @@
  */
 
 import { playSound, soundEngine } from "./soundEngine";
+import { AUDIO_ASSETS } from "./audioAssets";
 
-export type NotificationKind = "message" | "like" | "comment" | "story" | "post" | "mention" | "system" | "news" | "guardian";
+export type NotificationKind = "message" | "like" | "comment" | "story" | "post" | "mention" | "call" | "system" | "news" | "guardian";
 
 export interface CallerInfo {
   id?: string | null;
@@ -28,17 +29,21 @@ export const OPTIMUS_SOUNDS = {
 
 export type OptimusClipKey = keyof typeof OPTIMUS_SOUNDS;
 
-// Known audio files mapped to Optimus Prime voice clips
+// Primary notification & app audio cues (uploaded studio assets)
 export const SOUND_FILE_MAP: Record<string, string> = {
-  welcome: OPTIMUS_SOUNDS.welcome,
-  chat: OPTIMUS_SOUNDS.message,
-  message: OPTIMUS_SOUNDS.message,
-  like: OPTIMUS_SOUNDS.sentFlick,
-  comment: OPTIMUS_SOUNDS.sentFlick,
-  story: OPTIMUS_SOUNDS.sentFlick,
-  post: OPTIMUS_SOUNDS.sentFlick,
-  general: OPTIMUS_SOUNDS.sentFlick,
-  news: OPTIMUS_SOUNDS.news,
+  welcome: AUDIO_ASSETS.intro,
+  startup: AUDIO_ASSETS.startup,
+  chat: AUDIO_ASSETS.messageNotification,
+  message: AUDIO_ASSETS.messageNotification,
+  like: AUDIO_ASSETS.uiNotification,
+  comment: AUDIO_ASSETS.notification,
+  story: AUDIO_ASSETS.notification,
+  post: AUDIO_ASSETS.notification,
+  mention: AUDIO_ASSETS.notification,
+  call: AUDIO_ASSETS.notification,
+  system: AUDIO_ASSETS.uiNotification,
+  general: AUDIO_ASSETS.notification,
+  news: AUDIO_ASSETS.uiNotification,
   guardian: OPTIMUS_SOUNDS.guardian,
 };
 
@@ -276,24 +281,23 @@ class NotificationAudioEngine {
   }
 
   /**
-   * Plays the Optimus Prime "Welcome to Flick" audio at app launch.
+   * Plays the soft Flick intro/startup audio at app launch.
    */
   public async playWelcomeToFlickAudio(): Promise<void> {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !soundEngine.isSoundEnabled()) return;
 
-    const played = await this.playCustomAudioFile(OPTIMUS_SOUNDS.welcome, 0.95);
+    const played = await this.playCustomAudioFile(AUDIO_ASSETS.startup, 0.75);
     if (!played) {
       playSound("auth_success");
     }
   }
 
   /**
-   * Dedicated sound effect for Flick News Wire pushes:
-   * Plays Optimus Prime "News from the wire".
+   * Dedicated sound effect for Flick News Wire pushes.
    */
-  public async playNewsWirePushSound(volume = 0.95): Promise<boolean> {
-    if (typeof window === "undefined" || !this.voiceEnabled) return false;
-    const played = await this.playCustomAudioFile(OPTIMUS_SOUNDS.news, volume);
+  public async playNewsWirePushSound(volume = 0.85): Promise<boolean> {
+    if (typeof window === "undefined" || (!this.voiceEnabled && !soundEngine.isSoundEnabled())) return false;
+    const played = await this.playCustomAudioFile(AUDIO_ASSETS.uiNotification, volume);
     if (!played) {
       playSound("notification_chime");
       return false;

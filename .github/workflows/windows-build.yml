@@ -3,8 +3,6 @@ name: Windows EXE Build & Release
 on:
   push:
     branches: [main, master]
-    tags:
-      - "v*"
   pull_request:
     branches: [main, master]
   workflow_dispatch:
@@ -34,10 +32,15 @@ jobs:
         run: |
           rm -f package-lock.json
           npm install --legacy-peer-deps
-          npm install --no-save @rollup/rollup-win32-x64-msvc@4.64.6
+          ROLLUP_VER=$(node -p "require('./node_modules/rollup/package.json').version" 2>/dev/null || echo "")
+          if [ -n "$ROLLUP_VER" ]; then
+            echo "Installing @rollup/rollup-win32-x64-msvc@$ROLLUP_VER"
+            npm install --no-save "@rollup/rollup-win32-x64-msvc@$ROLLUP_VER" || npm install --no-save @rollup/rollup-win32-x64-msvc
+          fi
 
       - name: Build Web SPA
         env:
+          NODE_OPTIONS: --max-old-space-size=4096
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://lyuwkxfqgknaddmmigek.supabase.co' }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx5dXdreGZxZ2tuYWRkbW1pZ2VrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3MDc0MjcsImV4cCI6MjA5NDI4MzQyN30.kn51u7xeL8MLJgxdvi4-dmvmFXss8Je9ASgp595ESio' }}
           VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID || 'lyuwkxfqgknaddmmigek' }}
@@ -64,10 +67,10 @@ jobs:
 
       - name: Publish Windows EXEs to GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch')
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('windows-v1.0.{0}', github.run_number) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Flick {0}', github.ref_name) || format('Flick Windows v1.0.{0}', github.run_number) }}
+          tag_name: windows-v1.0.${{ github.run_number }}
+          name: Flick Windows v1.0.${{ github.run_number }}
           draft: false
           prerelease: false
           generate_release_notes: true

@@ -3,6 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <script>
+      // Apply saved theme immediately before first paint (zero flash on Web, APK, and EXE)
+      try {
+        var savedTheme = window.localStorage.getItem("flick:theme-mode") === "light" ? "light" : "dark";
+        document.documentElement.classList.remove("dark", "light");
+        document.documentElement.classList.add(savedTheme);
+        document.documentElement.style.colorScheme = savedTheme;
+      } catch (e) {
+        document.documentElement.classList.add("dark");
+      }
       // Gracefully suppress Vite HMR / WebSocket transport warnings in sandboxed iframe environment
       window.addEventListener(
         "error",

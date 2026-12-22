@@ -35,9 +35,11 @@
   --font-headline: "Monkisa", "Righteous", "Dela Gothic One", "Syne", sans-serif;
 }
 
-:root {
+:root,
+html.dark {
   --radius: 1rem;
-  /* X-style true black + snap yellow */
+  color-scheme: dark;
+  /* X-style true black + snap lime */
   --background: oklch(0 0 0);
   --foreground: oklch(0.98 0 0);
   --card: oklch(0.16 0.005 250);
@@ -45,7 +47,7 @@
   --popover: oklch(0.16 0.005 250);
   --popover-foreground: oklch(0.98 0 0);
   --primary: oklch(0.88 0.18 130); /* lime accent */
-  --primary-foreground: oklch(0.98 0 0);
+  --primary-foreground: oklch(0.1 0 0);
   --secondary: oklch(0.22 0.01 250);
   --secondary-foreground: oklch(0.98 0 0);
   --muted: oklch(0.18 0.005 250);
@@ -70,6 +72,38 @@
   /* Warm gold/sand accent used in split-screen surfaces */
   --warm: oklch(0.86 0.07 80);
   --warm-deep: oklch(0.72 0.12 70);
+}
+
+html.light {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #0f172a;
+  --card: #f8fafc;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+  --primary: #65a30d;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #0f172a;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --accent: #f1f5f9;
+  --accent-foreground: #0f172a;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e2e8f0;
+  --input: #f1f5f9;
+  --ring: #65a30d;
+  --snap: #65a30d;
+  --snap-foreground: #ffffff;
+  --shadow-glow: 0 0 28px rgba(101, 163, 13, 0.22);
+  --shadow-snap: 0 0 22px rgba(101, 163, 13, 0.28);
+  --class-bg: #f8f9fa;
+  --class-surface: #ffffff;
+  --class-line: #e2e4e9;
+  --class-accent: #384bff;
+  --class-live: #e61f68;
 }
 
 @layer base {
@@ -243,6 +277,9 @@ video.no-controls::-webkit-media-controls-enclosure {
 .story-ring--seen {
   background: oklch(0.3 0.005 250);
 }
+html.light .story-ring--seen {
+  background: #cbd5e1;
+}
 
 /* Hide scrollbars on horizontal scrollers */
 .no-scrollbar::-webkit-scrollbar {
@@ -291,6 +328,24 @@ html {
   backdrop-filter: blur(20px);
   border: 1px solid oklch(1 0 0 / 0.06);
 }
+html.light .card-glass {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.94), rgba(248, 250, 252, 0.92));
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.12);
+}
+
+/* Mobile bottom dock surface */
+.mobile-dock-surface {
+  background: linear-gradient(160deg, rgba(20, 22, 28, 0.92), rgba(8, 9, 12, 0.9));
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 20px 50px -15px rgba(0, 0, 0, 0.8);
+}
+html.light .mobile-dock-surface {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.95), rgba(248, 250, 252, 0.94));
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 18px 40px -16px rgba(15, 23, 42, 0.22);
+}
 
 /* Bento grid dark luxury cyber-matte surface (Homepage rebrand) */
 .bento-surface {
@@ -302,6 +357,14 @@ html {
 .bento-surface:hover {
   border-color: rgba(255, 255, 255, 0.14);
 }
+html.light .bento-surface {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.95) 100%);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 12px 30px -14px rgba(15, 23, 42, 0.14), inset 0 1px 0 0 rgba(255, 255, 255, 0.8);
+}
+html.light .bento-surface:hover {
+  border-color: rgba(15, 23, 42, 0.16);
+}
 
 /* Curved DM bubble styling (DM rebrand) */
 .dm-bubble-incoming {
@@ -310,6 +373,11 @@ html {
   border-radius: 26px;
   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
 }
+html.light .dm-bubble-incoming {
+  background: #f1f5f9;
+  color: #0f172a;
+  box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.08);
+}
 
 .dm-bubble-outgoing {
   background: #1c1d24;
@@ -317,6 +385,12 @@ html {
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 26px;
   box-shadow: 0 12px 30px -8px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+html.light .dm-bubble-outgoing {
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 6px 18px -6px rgba(15, 23, 42, 0.22);
 }
 
 /* Lime tape highlight from AIWA reference */

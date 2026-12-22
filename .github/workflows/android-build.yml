@@ -3,8 +3,6 @@ name: Android APK Build & Release
 on:
   push:
     branches: [main, master]
-    tags:
-      - "v*"
   workflow_dispatch:
 
 concurrency:
@@ -40,6 +38,12 @@ jobs:
       - name: Install dependencies
         run: npm ci || npm install --legacy-peer-deps
 
+      - name: Compute version name
+        id: meta
+        run: |
+          RAW_VER="1.0.${{ github.run_number }}"
+          echo "version_name=${RAW_VER#v}" >> "$GITHUB_OUTPUT"
+
       - name: Configure optional Firebase push config (google-services.json)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -53,6 +57,7 @@ jobs:
 
       - name: Build web application
         env:
+          NODE_OPTIONS: --max-old-space-size=4096
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://lyuwkxfqgknaddmmigek.supabase.co' }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx5dXdreGZxZ2tuYWRkbW1pZ2VrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3MDc0MjcsImV4cCI6MjA5NDI4MzQyN30.kn51u7xeL8MLJgxdvi4-dmvmFXss8Je9ASgp595ESio' }}
           VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID || 'lyuwkxfqgknaddmmigek' }}
@@ -74,7 +79,7 @@ jobs:
             echo "has_keystore=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build signed installable APK
+      - name: Build installable APK
         working-directory: android
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.has_keystore == 'true' && 'release.keystore' || '' }}
@@ -82,7 +87,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_VERSION_CODE: ${{ github.run_number }}
-          ANDROID_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('1.0.{0}', github.run_number) }}
+          ANDROID_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
           chmod +x ./gradlew
           if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
@@ -100,7 +105,7 @@ jobs:
             SRC_APK="android/app/build/outputs/apk/debug/app-debug.apk"
           fi
           cp "$SRC_APK" "release-assets/Flick-Android-latest.apk"
-          cp "$SRC_APK" "release-assets/Flick-v1.0.${{ github.run_number }}.apk"
+          cp "$SRC_APK" "release-assets/Flick-v${{ steps.meta.outputs.version_name }}.apk"
           ls -lh release-assets/
 
       - name: Upload APK artifact
@@ -113,10 +118,10 @@ jobs:
 
       - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('android-v1.0.{0}', github.run_number) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Flick {0}', github.ref_name) || format('Flick Android v1.0.{0}', github.run_number) }}
+          tag_name: android-v${{ steps.meta.outputs.version_name }}
+          name: Flick Android v${{ steps.meta.outputs.version_name }}
           draft: false
           prerelease: false
           generate_release_notes: true

@@ -42,9 +42,9 @@ export function GlobalAudioOverlay() {
         animate={{ y: 0, opacity: 1, scale: 1 }}
         exit={{ y: 80, opacity: 0, scale: 0.95 }}
         transition={{ type: "spring", stiffness: 380, damping: 28 }}
-        className="fixed bottom-20 lg:bottom-6 inset-x-4 max-w-md mx-auto z-50 pointer-events-auto"
+        className="fixed bottom-28 lg:bottom-6 inset-x-4 max-w-md mx-auto z-[55] pointer-events-auto"
       >
-        <div className="bg-[#121318]/95 border border-white/20 rounded-2xl p-3 shadow-2xl backdrop-blur-2xl flex items-center gap-3 text-white">
+        <div className="bg-card/95 border border-border rounded-2xl p-3 shadow-2xl backdrop-blur-2xl flex items-center gap-3 text-foreground">
           {/* Avatar or Mic Icon */}
           <div className="relative shrink-0">
             {audio.senderAvatar ? (
@@ -55,17 +55,17 @@ export function GlobalAudioOverlay() {
               </div>
             )}
             {audio.isPlaying && (
-              <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-snap border-2 border-black animate-pulse" />
+              <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-snap border-2 border-card animate-pulse" />
             )}
           </div>
 
           {/* Title, Scrubber, Time */}
           <div className="flex-1 min-w-0 pr-1">
             <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-bold truncate text-white leading-tight">
+              <span className="font-bold truncate text-foreground leading-tight">
                 {audio.senderName}
               </span>
-              <span className="text-[10px] tabular-nums font-mono text-white/70">
+              <span className="text-[10px] tabular-nums font-mono text-muted-foreground">
                 {fmt(audio.currentTime)} / {fmt(audio.duration)}
               </span>
             </div>
@@ -73,7 +73,7 @@ export function GlobalAudioOverlay() {
             {/* Clickable waveform scrubber */}
             <div
               onClick={handleSeek}
-              className="h-2 rounded-full bg-white/15 overflow-hidden cursor-pointer relative"
+              className="h-2 rounded-full bg-secondary overflow-hidden cursor-pointer relative"
               title="Seek audio position"
             >
               <div
@@ -88,20 +88,20 @@ export function GlobalAudioOverlay() {
             <button
               type="button"
               onClick={toggleGlobalAudio}
-              className="w-8 h-8 rounded-full bg-snap text-black grid place-items-center hover:opacity-90 active:scale-95 transition shadow-md"
+              className="w-8 h-8 rounded-full bg-snap text-snap-foreground grid place-items-center hover:opacity-90 active:scale-95 transition shadow-md"
               aria-label={audio.isPlaying ? "Pause audio" : "Play audio"}
             >
               {audio.isPlaying ? (
-                <Pause className="w-4 h-4 fill-black" />
+                <Pause className="w-4 h-4 fill-current" />
               ) : (
-                <Play className="w-4 h-4 fill-black translate-x-0.5" />
+                <Play className="w-4 h-4 fill-current translate-x-0.5" />
               )}
             </button>
 
             <button
               type="button"
               onClick={closeGlobalAudio}
-              className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-white/60 hover:text-white grid place-items-center transition"
+              className="w-7 h-7 rounded-full bg-secondary hover:bg-secondary/80 text-muted-foreground hover:text-foreground grid place-items-center transition"
               aria-label="Dismiss audio player"
               title="Close player"
             >

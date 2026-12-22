@@ -34,6 +34,7 @@ import { useAuth } from "@/lib/auth";
 import { Avatar } from "@/components/Avatar";
 import { toast } from "sonner";
 import { soundEngine } from "@/lib/soundEngine";
+import { createLoopingAudio } from "@/lib/audioAssets";
 import { supabase } from "@/integrations/supabase/client";
 import { triggerLightHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import {
@@ -78,9 +79,26 @@ export default function FlickGamesPage() {
   const [broadcastDeaths, setBroadcastDeaths] = useState<number>(3);
   const [broadcastSeconds, setBroadcastSeconds] = useState<number>(45);
   const [broadcastNote, setBroadcastNote] = useState<string>("Survived the falling floor and runaway door! 😈");
+  const [musicOn, setMusicOn] = useState<boolean>(false);
 
   const gameStageRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const bgMusicRef = useRef<ReturnType<typeof createLoopingAudio> | null>(null);
+
+  useEffect(() => {
+    if (!bgMusicRef.current) {
+      bgMusicRef.current = createLoopingAudio("gameSoundtrack", 0.22);
+    }
+    const ctrl = bgMusicRef.current;
+    if (musicOn && soundEngine.isSoundEnabled()) {
+      void ctrl.start(0.22);
+    } else {
+      ctrl.stop();
+    }
+    return () => {
+      ctrl.stop();
+    };
+  }, [musicOn]);
 
   // Load real dynamic leaderboard from Supabase and persistent storage
   const loadLeaderboard = useCallback(async () => {
@@ -358,6 +376,25 @@ export default function FlickGamesPage() {
                   title="Reload / Restart Level"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+
+                {/* Game Soundtrack Toggle */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.play("tap");
+                    setMusicOn((on) => !on);
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 ${
+                    musicOn
+                      ? "bg-snap text-black"
+                      : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                  }`}
+                  title={musicOn ? "Mute game music" : "Play game music"}
+                  aria-label={musicOn ? "Mute game music" : "Play game music"}
+                >
+                  {musicOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{musicOn ? "Music On" : "Music"}</span>
                 </button>
 
                 {/* Big Screen / Fit Screen Toggle */}

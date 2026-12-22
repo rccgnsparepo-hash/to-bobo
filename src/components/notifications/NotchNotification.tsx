@@ -14,7 +14,7 @@ import {
   Send,
   CornerDownRight,
   CheckCheck,
-  Undo2,
+  PhoneMissed,
 } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { notificationAudio } from "@/lib/notificationAudio";
@@ -26,7 +26,6 @@ import {
   type NotchStyle,
   type NotchNotificationItem,
   getStoredNotchStyle,
-  playNotificationChime,
 } from "@/lib/notchNotification";
 
 export function NotchNotification() {
@@ -65,12 +64,9 @@ export function NotchNotification() {
       setReplySent(false);
       setProgress(100);
 
-      if (notificationAudio.isVoiceEnabled()) {
-        const headlineOrContent = item.kind === "news" ? (item.message || item.title) : (item.message || item.title);
+      if (notificationAudio.isVoiceEnabled() || soundEngine.isSoundEnabled()) {
+        const headlineOrContent = item.message || item.title;
         void notificationAudio.playNotificationAudio(item.kind, item.actor, undefined, headlineOrContent);
-      }
-      if (soundEngine.isSoundEnabled()) {
-        playNotificationChime();
       }
 
       try {
@@ -167,6 +163,8 @@ export function NotchNotification() {
         return <AtSign className="w-4 h-4 text-yellow-400" />;
       case "post":
         return <FileText className="w-4 h-4 text-snap" />;
+      case "call":
+        return <PhoneMissed className="w-4 h-4 text-rose-400" />;
       case "news":
         return <Radio className="w-4 h-4 text-amber-400 animate-pulse" />;
       default:
@@ -182,6 +180,8 @@ export function NotchNotification() {
         return "New Reaction";
       case "story":
         return "Story Mention";
+      case "call":
+        return "Missed Call";
       case "news":
         return "Breaking News Wire";
       case "post":
@@ -192,7 +192,7 @@ export function NotchNotification() {
   };
 
   return (
-    <div className="fixed top-3 md:top-5 inset-x-0 z-[99999] pointer-events-none flex justify-center px-3 md:px-4">
+    <div className="fixed top-0 inset-x-0 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-5 z-[99999] pointer-events-none flex justify-center px-3 md:px-4">
       <AnimatePresence mode="wait">
         {current && (
           <motion.div
@@ -214,39 +214,39 @@ export function NotchNotification() {
             className="pointer-events-auto cursor-pointer w-full max-w-lg select-none"
             style={{ perspective: 1000 }}
           >
-            {/* BIG PROMINENT IN-APP PUSH NOTIFICATION CARD */}
+            {/* PROMINENT IN-APP PUSH NOTIFICATION CARD */}
             <div
               onClick={() => {
                 if (!isReplying) handleClick();
               }}
-              className="bg-[#0b0d14]/95 text-white rounded-3xl p-4 md:p-5 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.9)] border border-white/20 backdrop-blur-3xl relative overflow-hidden group transition-all hover:border-white/30"
+              className="bg-card/95 text-foreground rounded-3xl p-4 md:p-5 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.45)] border border-border backdrop-blur-3xl relative overflow-hidden group transition-all hover:border-snap/50"
             >
               {/* Top ambient lighting sweep */}
               <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-snap to-transparent opacity-80" />
               <div className="absolute -top-16 -right-16 w-36 h-36 bg-snap/15 rounded-full blur-3xl pointer-events-none" />
 
               {/* Header row: Branding, Category & Dismiss */}
-              <div className="flex items-center justify-between gap-2 mb-3 pb-2 border-b border-white/10">
+              <div className="flex items-center justify-between gap-2 mb-3 pb-2 border-b border-border">
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-snap animate-ping" />
                   <span className="text-[11px] font-extrabold uppercase tracking-widest text-snap">
-                    FLICK PUSH
+                    FLICK
                   </span>
-                  <span className="text-white/30">·</span>
-                  <span className="text-[11px] font-semibold text-white/70">
+                  <span className="text-muted-foreground/50">·</span>
+                  <span className="text-[11px] font-semibold text-muted-foreground">
                     {getCategoryLabel(current.kind)}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-white/40 font-mono">Just now</span>
+                  <span className="text-[11px] text-muted-foreground font-mono">Just now</span>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       dismiss();
                     }}
-                    className="p-1 rounded-full text-white/50 hover:text-white hover:bg-white/15 transition"
+                    className="p-1 rounded-full text-muted-foreground hover:text-foreground hover:bg-secondary transition"
                     aria-label="Dismiss"
                   >
                     <X className="w-4 h-4" />
@@ -262,25 +262,25 @@ export function NotchNotification() {
                     name={current.actor?.display_name || current.actor?.handle || "User"}
                     size={48}
                   />
-                  <div className="absolute -bottom-1 -right-1 bg-[#0b0d14] rounded-full p-1 border border-white/20 shadow-md">
+                  <div className="absolute -bottom-1 -right-1 bg-card rounded-full p-1 border border-border shadow-md">
                     {getKindIcon(current.kind)}
                   </div>
                 </div>
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <h4 className="font-display font-bold text-base md:text-lg text-white leading-tight truncate">
+                    <h4 className="font-display font-bold text-base md:text-lg text-foreground leading-tight truncate">
                       {current.title}
                     </h4>
                     {current.actor?.handle && (
-                      <span className="text-xs text-white/50 truncate shrink-0">
+                      <span className="text-xs text-muted-foreground truncate shrink-0">
                         @{current.actor.handle}
                       </span>
                     )}
                   </div>
 
                   {current.message && (
-                    <p className="text-sm text-white/90 leading-snug mt-1 line-clamp-3 font-normal">
+                    <p className="text-sm text-foreground/85 leading-snug mt-1 line-clamp-3 font-normal">
                       {current.message}
                     </p>
                   )}
@@ -288,7 +288,7 @@ export function NotchNotification() {
               </div>
 
               {/* Action Bar / Morphing Inline Reply Box */}
-              <div className="mt-4 pt-3 border-t border-white/10">
+              <div className="mt-4 pt-3 border-t border-border">
                 {replySent ? (
                   <motion.div
                     initial={{ opacity: 0, scale: 0.95 }}
@@ -312,7 +312,7 @@ export function NotchNotification() {
                       value={quickReplyText}
                       onChange={(e) => setQuickReplyText(e.target.value)}
                       placeholder="Type quick reply..."
-                      className="flex-1 px-3.5 py-2 rounded-2xl bg-white/10 border border-white/20 text-white placeholder:text-white/40 text-xs focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap"
+                      className="flex-1 px-3.5 py-2 rounded-2xl bg-secondary border border-border text-foreground placeholder:text-muted-foreground text-xs focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap"
                     />
                     <button
                       type="submit"
@@ -325,7 +325,7 @@ export function NotchNotification() {
                     <button
                       type="button"
                       onClick={() => setIsReplying(false)}
-                      className="p-2 rounded-xl bg-white/10 text-white/60 hover:text-white transition text-xs"
+                      className="p-2 rounded-xl bg-secondary text-muted-foreground hover:text-foreground transition text-xs"
                     >
                       Cancel
                     </button>
@@ -340,7 +340,7 @@ export function NotchNotification() {
                       }}
                       className="flex-1 py-2 px-4 rounded-2xl bg-snap text-snap-foreground font-bold text-xs flex items-center justify-center gap-1.5 shadow-md hover:brightness-105 active:scale-[0.98] transition"
                     >
-                      <span>Open & View</span>
+                      <span>Open</span>
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
 
@@ -351,10 +351,10 @@ export function NotchNotification() {
                           e.stopPropagation();
                           setIsReplying(true);
                         }}
-                        className="py-2 px-3.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs flex items-center gap-1.5 transition active:scale-[0.98]"
+                        className="py-2 px-3.5 rounded-2xl bg-secondary hover:bg-secondary/80 text-foreground font-semibold text-xs flex items-center gap-1.5 transition active:scale-[0.98]"
                       >
                         <CornerDownRight className="w-3.5 h-3.5 text-snap" />
-                        <span>Quick Reply</span>
+                        <span>Reply</span>
                       </button>
                     )}
 
@@ -364,7 +364,7 @@ export function NotchNotification() {
                         e.stopPropagation();
                         dismiss();
                       }}
-                      className="py-2 px-3 rounded-2xl bg-white/5 hover:bg-white/10 text-white/70 hover:text-white text-xs font-medium transition"
+                      className="py-2 px-3 rounded-2xl bg-secondary/70 hover:bg-secondary text-muted-foreground hover:text-foreground text-xs font-medium transition"
                     >
                       Dismiss
                     </button>
@@ -373,7 +373,7 @@ export function NotchNotification() {
               </div>
 
               {/* Auto-dismiss countdown bar */}
-              <div className="absolute inset-x-0 bottom-0 h-1 bg-white/10 overflow-hidden">
+              <div className="absolute inset-x-0 bottom-0 h-1 bg-secondary overflow-hidden">
                 <div
                   className="h-full bg-snap transition-all duration-100 ease-linear"
                   style={{ width: `${progress}%` }}

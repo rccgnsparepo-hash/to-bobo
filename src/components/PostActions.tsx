@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Bookmark,
@@ -87,22 +88,24 @@ export function PostActions({
 
   return (
     <>
-      <AnimatePresence>
-        {open && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Post actions"
-            onClick={onClose}
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
-          >
-            <motion.div
-              initial={{ y: 40, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 40, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full md:max-w-sm card-glass rounded-t-[32px] md:rounded-3xl p-5 pb-8 space-y-4"
-            >
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {open && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Post actions"
+                onClick={onClose}
+                className="fixed inset-0 z-[95] bg-black/75 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
+              >
+                <motion.div
+                  initial={{ y: 40, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={{ y: 40, opacity: 0 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full md:max-w-sm max-h-[85dvh] overflow-y-auto overscroll-contain bg-card/95 backdrop-blur-xl border-t md:border border-border rounded-t-[32px] md:rounded-3xl p-5 pb-[max(2rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl"
+                >
               <div className="flex items-center justify-between pb-1">
                 <span className="font-bold text-sm text-muted-foreground uppercase tracking-wider">
                   Flick Options
@@ -218,7 +221,9 @@ export function PostActions({
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+          document.body
+        )}
 
       {/* Report Modal */}
       <ReportModal

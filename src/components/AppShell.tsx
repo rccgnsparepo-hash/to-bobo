@@ -49,6 +49,7 @@ import { RightRail } from "./layout/RightRail";
 import { PeepingFlickerMascot } from "./mascot/PeepingFlickerMascot";
 import { setNotchActiveUserId } from "@/lib/notchNotification";
 import { PWAInstallButton } from "./pwa/PWAInstallButton";
+import { clearThemeModeCloudUser, syncThemeModeFromCloud } from "@/lib/themeMode";
 
 export const formatNavBadge = (count: number): string | null => {
   if (!count || count <= 0) return null;
@@ -128,6 +129,7 @@ export function AppShell() {
   useEffect(() => {
     if (!user) return;
     void syncAppPrefsFromCloud(user.id);
+    void syncThemeModeFromCloud(user.id);
     // Proactive standard browser push notification permission prompt
     if (typeof Notification !== "undefined" && Notification.permission === "default") {
       const askKey = `flick:push-prompted:${user.id}`;
@@ -276,6 +278,7 @@ export function AppShell() {
     if (user) return;
     setNotchActiveUserId(null);
     clearAppPrefsCloudUser();
+    clearThemeModeCloudUser();
     setGlobalBadge(0);
     void unlinkWebPushUser();
     void logoutPushUser();
@@ -510,7 +513,7 @@ export function AppShell() {
       <main
         ref={viewportRef}
         data-app-viewport
-        className={`flex-1 min-w-0 min-h-0 relative z-10 overflow-x-hidden no-scrollbar ${
+        className={`flex-1 min-w-0 min-h-0 relative overflow-x-hidden no-scrollbar ${
           isAnonymousRoute ? "bg-[#090a08]" : isCreatorRoute ? "bg-[#050505]" : "bg-background"
         } ${
           fullBleed ? "overflow-y-hidden h-full flex flex-col" : "overflow-y-auto"
@@ -617,10 +620,7 @@ export function AppShell() {
             initial={{ y: 100, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ delay: 0.1, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-auto mx-auto max-w-md card-glass rounded-[28px] px-2 py-1.5 grid grid-cols-5 items-center shadow-[0_20px_50px_-15px_rgba(0,0,0,0.8)]"
-            style={{
-              background: "linear-gradient(160deg, rgba(20,22,28,0.92), rgba(8,9,12,0.88))",
-            }}
+            className="pointer-events-auto mx-auto max-w-md mobile-dock-surface rounded-[28px] px-2 py-1.5 grid grid-cols-5 items-center"
           >
             {mobileTabs.map((t) => {
               const active =
