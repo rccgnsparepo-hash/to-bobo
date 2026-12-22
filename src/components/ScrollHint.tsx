@@ -44,7 +44,7 @@ export function ScrollHint() {
         exit={{ opacity: 0, y: 8 }}
         whileHover={{ scale: 1.04 }}
         whileTap={{ scale: 0.95 }}
-        className="hidden lg:flex fixed bottom-6 left-1/2 -translate-x-1/2 z-20 items-center gap-2 rounded-full card-glass px-4 py-2 text-xs font-medium text-muted-foreground transition-all hover:text-foreground hover:border-snap/40 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="hidden xl:flex fixed bottom-6 left-1/2 -translate-x-1/2 z-20 items-center gap-2 rounded-full card-glass px-4 py-2 text-xs font-medium text-muted-foreground transition-all hover:text-foreground hover:border-snap/40 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {isAtTop ? (
           <>

@@ -36,6 +36,9 @@ import {
   Radio,
   ChevronUp,
   ChevronDown,
+  Bell,
+  BellOff,
+  MoreVertical,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -141,6 +144,8 @@ export default function ThreadPage() {
   const [blocked, setBlocked] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showTimerMenu, setShowTimerMenu] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [chatMuted, setChatMuted] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
   const [recording, setRecording] = useState(false);
@@ -177,6 +182,67 @@ export default function ThreadPage() {
     window.addEventListener("flick:privacy-updated", onPrivacy);
     return () => window.removeEventListener("flick:privacy-updated", onPrivacy);
   }, [user?.id]);
+
+  // Load and stay in sync with cloud mute status for this chat peer
+  useEffect(() => {
+    if (!user || !userId) {
+      setChatMuted(false);
+      return;
+    }
+    let alive = true;
+    void supabase
+      .from("muted_chats")
+      .select("peer_id")
+      .eq("owner_id", user.id)
+      .eq("peer_id", userId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (alive) setChatMuted(Boolean(data));
+      });
+    const onMuteChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ peerId?: string; muted?: boolean }>).detail;
+      if (detail?.peerId === userId && typeof detail.muted === "boolean") {
+        setChatMuted(detail.muted);
+      }
+    };
+    window.addEventListener("flick:chat-mute-changed", onMuteChanged);
+    return () => {
+      alive = false;
+      window.removeEventListener("flick:chat-mute-changed", onMuteChanged);
+    };
+  }, [user?.id, userId]);
+
+  const toggleMuteChat = async () => {
+    if (!user || !userId) return;
+    const nextMuted = !chatMuted;
+    setChatMuted(nextMuted);
+    if (nextMuted) {
+      const { error } = await supabase
+        .from("muted_chats")
+        .upsert({ owner_id: user.id, peer_id: userId }, { onConflict: "owner_id,peer_id" });
+      if (error) {
+        setChatMuted(false);
+        toast.error("Failed to mute chat");
+        return;
+      }
+      toast.success("Chat muted");
+    } else {
+      const { error } = await supabase
+        .from("muted_chats")
+        .delete()
+        .eq("owner_id", user.id)
+        .eq("peer_id", userId);
+      if (error) {
+        setChatMuted(true);
+        toast.error("Failed to unmute chat");
+        return;
+      }
+      toast.success("Chat unmuted");
+    }
+    window.dispatchEvent(
+      new CustomEvent("flick:chat-mute-changed", { detail: { peerId: userId, muted: nextMuted } })
+    );
+  };
 
   useEffect(() => {
     if (!user || !userId) {
@@ -346,10 +412,23 @@ export default function ThreadPage() {
 
   const scrollToBottom = (instant = false) => {
     requestAnimationFrame(() => {
-      if (endRef.current) {
-        endRef.current.scrollIntoView({ behavior: instant ? "auto" : "smooth" });
-      }
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: instant ? "auto" : "smooth",
+      });
     });
+  };
+
+  const scrollElementIntoStreamCenter = (el: HTMLElement) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const cRect = container.getBoundingClientRect();
+    const eRect = el.getBoundingClientRect();
+    const targetTop =
+      container.scrollTop + (eRect.top - cRect.top) - container.clientHeight / 2 + eRect.height / 2;
+    container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
   };
 
   const load = async (shouldScroll = true) => {
@@ -568,7 +647,7 @@ export default function ThreadPage() {
     const el = scrollContainerRef.current;
     const isAtBottom = el ? el.scrollHeight - el.scrollTop - el.clientHeight <= 120 : true;
     if (isAtBottom && !searchParams.get("msg")) {
-      endRef.current?.scrollIntoView({ behavior: "smooth" });
+      scrollToBottom(false);
     }
   }, [msgs.length, isAnyPeerTyping, searchParams]);
 
@@ -579,7 +658,7 @@ export default function ThreadPage() {
     const t = window.setTimeout(() => {
       const el = document.getElementById(`msg-${targetMsgParam}`);
       if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        scrollElementIntoStreamCenter(el);
         el.classList.add("ring-2", "ring-snap", "rounded-2xl");
         window.setTimeout(() => {
           el.classList.remove("ring-2", "ring-snap", "rounded-2xl");
@@ -610,7 +689,7 @@ export default function ThreadPage() {
     const match = searchMatches[wrapped];
     const el = document.getElementById(`msg-${match.id}`);
     if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollElementIntoStreamCenter(el);
       el.classList.add("ring-2", "ring-snap", "rounded-2xl");
       window.setTimeout(() => {
         el.classList.remove("ring-2", "ring-snap", "rounded-2xl");
@@ -1314,8 +1393,8 @@ export default function ThreadPage() {
         <div className="absolute inset-0 bg-black/45 backdrop-blur-[0.5px] pointer-events-none z-0" />
       )}
 
-      {/* Modern iOS Top Navigation Header */}
-      <header className="shrink-0 sticky top-0 z-20 bg-background/85 backdrop-blur-xl border-b border-border/80 px-3 py-2.5 flex items-center justify-between min-w-0 shadow-sm relative">
+      {/* Pinned Top Navigation Header — sits structurally above the scrolling message stream so it never disappears or twitches */}
+      <header className="shrink-0 relative z-30 bg-background/95 border-b border-border/80 px-2.5 sm:px-4 py-2 flex items-center justify-between gap-2 min-w-0 shadow-sm">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <Link
             to="/messages"
@@ -1386,18 +1465,60 @@ export default function ThreadPage() {
           </button>
         </div>
 
-        {/* Top Header Actions */}
-        <div className="flex items-center gap-1 shrink-0">
-          {/* Disappearing Timer Menu Toggle */}
-          <div className="relative">
+        {/* Top Header Actions — Call, Video, Mute & More always visible; extra quick icons on sm+ */}
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          {/* Audio Call */}
+          <button
+            type="button"
+            onClick={() => handleStartCall("audio")}
+            className="p-2 text-muted-foreground hover:text-snap hover:bg-secondary rounded-full transition cursor-pointer"
+            title="Start voice call"
+            aria-label="Voice call"
+          >
+            <Phone className="w-[18px] h-[18px]" />
+          </button>
+
+          {/* Video Call */}
+          <button
+            type="button"
+            onClick={() => handleStartCall("video")}
+            className="p-2 text-muted-foreground hover:text-snap hover:bg-secondary rounded-full transition cursor-pointer"
+            title="Start video call"
+            aria-label="Video call"
+          >
+            <Video className="w-[18px] h-[18px]" />
+          </button>
+
+          {/* Mute / Unmute Chat Notifications */}
+          <button
+            type="button"
+            onClick={() => void toggleMuteChat()}
+            className={`p-2 rounded-full border transition cursor-pointer ${
+              chatMuted
+                ? "text-amber-400 bg-amber-500/15 border-amber-500/30"
+                : "text-muted-foreground border-transparent hover:text-foreground hover:bg-secondary"
+            }`}
+            title={chatMuted ? "Unmute chat notifications" : "Mute chat notifications"}
+            aria-label={chatMuted ? "Unmute chat" : "Mute chat"}
+          >
+            {chatMuted ? <BellOff className="w-[18px] h-[18px]" /> : <Bell className="w-[18px] h-[18px]" />}
+          </button>
+
+          {/* Disappearing Timer (shown directly on sm+ screens; also inside More menu) */}
+          <div className="relative hidden sm:block">
             <button
-              onClick={() => setShowTimerMenu((v) => !v)}
-              className={`p-2 rounded-full transition flex items-center gap-1 text-xs font-semibold ${
+              type="button"
+              onClick={() => {
+                setShowMoreMenu(false);
+                setShowTimerMenu((v) => !v);
+              }}
+              className={`p-2 rounded-full border transition flex items-center gap-1 text-xs font-semibold cursor-pointer ${
                 disappearSec
-                  ? "bg-snap/20 text-snap border border-snap/40"
-                  : "text-muted-foreground hover:text-foreground hover:bg-secondary"
+                  ? "bg-snap/20 text-snap border-snap/40"
+                  : "text-muted-foreground border-transparent hover:text-foreground hover:bg-secondary"
               }`}
               title="Disappearing timer"
+              aria-label="Disappearing timer"
             >
               <Timer className="w-4 h-4" />
               {disappearSec && (
@@ -1414,21 +1535,22 @@ export default function ThreadPage() {
             <AnimatePresence>
               {showTimerMenu && (
                 <motion.div
-                  initial={{ opacity: 0, scale: 0.9, y: 5 }}
+                  initial={{ opacity: 0, scale: 0.94, y: 4 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.9, y: 5 }}
-                  className="absolute right-0 mt-2 w-40 card-glass rounded-2xl p-1.5 z-40 shadow-2xl border border-white/20"
+                  exit={{ opacity: 0, scale: 0.94, y: 4 }}
+                  className="absolute right-0 mt-2 w-40 bg-popover border border-border rounded-2xl p-1.5 z-50 shadow-2xl"
                 >
-                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground border-b border-border/50">
+                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground border-b border-border/60">
                     Disappear timer
                   </div>
                   {DISAPPEAR_PRESETS.map((p) => (
                     <button
                       key={p.label}
+                      type="button"
                       onClick={() => updateDisappearing(p.sec)}
-                      className={`w-full text-left px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-between transition ${
+                      className={`w-full text-left px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
                         disappearSec === p.sec
-                          ? "bg-snap text-black font-bold"
+                          ? "bg-snap text-snap-foreground font-bold"
                           : "text-muted-foreground hover:bg-secondary hover:text-foreground"
                       }`}
                     >
@@ -1441,34 +1563,34 @@ export default function ThreadPage() {
             </AnimatePresence>
           </div>
 
-          {/* Audio Call */}
-          <button
-            onClick={() => handleStartCall("audio")}
-            className="p-2 text-muted-foreground hover:text-snap hover:bg-secondary rounded-full transition"
-            title="Start voice call"
-            aria-label="Voice call"
-          >
-            <Phone className="w-4 h-4" />
-          </button>
+          {/* Chat Background Wallpaper Picker (shown directly on sm+; also inside More menu) */}
+          <div className="relative hidden sm:flex items-center">
+            <button
+              type="button"
+              onClick={() => bgInputRef.current?.click()}
+              className={`p-2 rounded-full border transition cursor-pointer ${
+                bg
+                  ? "text-snap bg-snap/20 border-snap/40"
+                  : "text-muted-foreground border-transparent hover:text-foreground hover:bg-secondary"
+              }`}
+              title={bg ? "Change chat wallpaper (Active)" : "Set chat wallpaper"}
+              aria-label="Set chat background image"
+            >
+              <ImageIcon className="w-4 h-4" />
+            </button>
+          </div>
 
-          {/* Video Call */}
+          {/* In-chat Search toggle (shown directly on md+; also inside More menu) */}
           <button
-            onClick={() => handleStartCall("video")}
-            className="p-2 text-muted-foreground hover:text-snap hover:bg-secondary rounded-full transition"
-            title="Start video call"
-            aria-label="Video call"
-          >
-            <Video className="w-4 h-4" />
-          </button>
-
-          {/* In-chat Search toggle */}
-          <button
+            type="button"
             onClick={() => {
               setShowSearch((v) => !v);
               if (showSearch) setSearchQuery("");
             }}
-            className={`p-2 rounded-full transition ${
-              showSearch ? "bg-snap text-black" : "text-muted-foreground hover:text-foreground hover:bg-secondary"
+            className={`hidden md:grid place-items-center p-2 rounded-full border transition cursor-pointer ${
+              showSearch
+                ? "bg-snap text-snap-foreground border-snap/40"
+                : "text-muted-foreground border-transparent hover:text-foreground hover:bg-secondary"
             }`}
             title="Search in chat"
             aria-label="Search messages"
@@ -1476,53 +1598,150 @@ export default function ThreadPage() {
             <Search className="w-4 h-4" />
           </button>
 
-          {/* Contact Info / Profile Sheet */}
-          <button
-            onClick={() => setProfileOpen(true)}
-            className="p-2 text-muted-foreground hover:text-foreground hover:bg-secondary rounded-full transition"
-            title="Contact Info & Media"
-            aria-label="Contact info"
-          >
-            <Info className="w-4 h-4" />
-          </button>
-
-          {/* Chat Background Wallpaper Picker */}
-          <div className="relative flex items-center">
+          {/* More Menu — guarantees Wallpaper, Search, Timer, Contact Info, and Settings are always reachable */}
+          <div className="relative">
             <button
-              onClick={() => bgInputRef.current?.click()}
-              className={`p-2 rounded-full transition ${
-                bg
-                  ? "text-snap bg-snap/20 border border-snap/40"
-                  : "text-muted-foreground hover:text-foreground hover:bg-secondary"
+              type="button"
+              onClick={() => {
+                setShowTimerMenu(false);
+                setShowMoreMenu((v) => !v);
+              }}
+              className={`p-2 rounded-full border transition cursor-pointer ${
+                showMoreMenu
+                  ? "bg-secondary text-foreground border-border"
+                  : "text-muted-foreground border-transparent hover:text-foreground hover:bg-secondary"
               }`}
-              title={bg ? "Change chat wallpaper (Active)" : "Set chat wallpaper"}
-              aria-label="Set chat background image"
+              title="More options"
+              aria-label="More chat options"
             >
-              <ImageIcon className="w-4 h-4" />
+              <MoreVertical className="w-[18px] h-[18px]" />
             </button>
-            {bg && (
-              <button
-                type="button"
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  setBg(null);
-                  localStorage.removeItem(`flick:chat_bg:${userId}`);
-                  if (user && userId) {
-                    await supabase.from("chat_settings").upsert(
-                      { owner_id: user.id, peer_id: userId, bg_url: null, updated_at: new Date().toISOString() },
-                      { onConflict: "owner_id,peer_id" },
-                    );
-                  }
-                  toast.success("Wallpaper reset to default");
-                }}
-                className="w-4 h-4 -ml-2 -mt-3 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center transition shadow-sm z-10 cursor-pointer"
-                title="Remove wallpaper (Reset default)"
-                aria-label="Remove custom wallpaper"
-              >
-                <X className="w-2.5 h-2.5 stroke-[3]" />
-              </button>
-            )}
+
+            <AnimatePresence>
+              {showMoreMenu && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setShowMoreMenu(false)}
+                    aria-hidden="true"
+                  />
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.94, y: 4 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.94, y: 4 }}
+                    className="absolute right-0 mt-2 w-56 bg-popover border border-border rounded-2xl p-1.5 z-50 shadow-2xl space-y-0.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        bgInputRef.current?.click();
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 text-foreground hover:bg-secondary transition cursor-pointer"
+                    >
+                      <ImageIcon className="w-4 h-4 text-snap shrink-0" />
+                      <span>{bg ? "Change wallpaper" : "Set wallpaper"}</span>
+                    </button>
+                    {bg && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setShowMoreMenu(false);
+                          setBg(null);
+                          localStorage.removeItem(`flick:chat_bg:${userId}`);
+                          if (user && userId) {
+                            await supabase.from("chat_settings").upsert(
+                              { owner_id: user.id, peer_id: userId, bg_url: null, updated_at: new Date().toISOString() },
+                              { onConflict: "owner_id,peer_id" },
+                            );
+                          }
+                          toast.success("Wallpaper reset to default");
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                      >
+                        <X className="w-4 h-4 shrink-0" />
+                        <span>Remove wallpaper</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        void toggleMuteChat();
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 text-foreground hover:bg-secondary transition cursor-pointer"
+                    >
+                      {chatMuted ? (
+                        <Bell className="w-4 h-4 text-snap shrink-0" />
+                      ) : (
+                        <BellOff className="w-4 h-4 text-muted-foreground shrink-0" />
+                      )}
+                      <span>{chatMuted ? "Unmute notifications" : "Mute notifications"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setShowSearch((v) => !v);
+                        if (showSearch) setSearchQuery("");
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 text-foreground hover:bg-secondary transition cursor-pointer"
+                    >
+                      <Search className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <span>Search in chat</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setProfileOpen(true);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 text-foreground hover:bg-secondary transition cursor-pointer"
+                    >
+                      <Info className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <span>Contact info & media</span>
+                    </button>
+                    <div className="my-1 border-t border-border/60" />
+                    <div className="px-3 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                      Disappearing timer
+                    </div>
+                    <div className="px-2 pb-1 flex flex-wrap gap-1">
+                      {DISAPPEAR_PRESETS.map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => {
+                            setShowMoreMenu(false);
+                            void updateDisappearing(p.sec);
+                          }}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                            disappearSec === p.sec
+                              ? "bg-snap text-snap-foreground font-bold"
+                              : "bg-secondary text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="my-1 border-t border-border/60" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setShowSettings(true);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 text-foreground hover:bg-secondary transition cursor-pointer"
+                    >
+                      <Settings2 className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <span>Chat settings</span>
+                    </button>
+                  </motion.div>
+                </>
+              )}
+            </AnimatePresence>
           </div>
+
           <input
             ref={bgInputRef}
             type="file"
@@ -1530,15 +1749,6 @@ export default function ThreadPage() {
             hidden
             onChange={(e) => e.target.files?.[0] && void setBackground(e.target.files[0])}
           />
-
-          {/* Settings */}
-          <button
-            onClick={() => setShowSettings(true)}
-            className="p-2 text-muted-foreground hover:text-foreground hover:bg-secondary rounded-full transition"
-            aria-label="Chat settings"
-          >
-            <Settings2 className="w-4 h-4" />
-          </button>
         </div>
       </header>
 
@@ -1705,7 +1915,6 @@ export default function ThreadPage() {
                 <motion.div
                   key={m.id}
                   id={`msg-${m.id}`}
-                  layout
                   initial={{ opacity: 0, y: 6, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   className="w-full flex justify-center py-1"
@@ -1762,11 +1971,10 @@ export default function ThreadPage() {
               <motion.div
                 key={m.id}
                 id={`msg-${m.id}`}
-                layout
                 initial={{ opacity: 0, y: 10, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.9 }}
-                transition={{ type: "spring", stiffness: 360, damping: 28 }}
+                transition={{ duration: 0.18 }}
                 className={`flex flex-col group ${mine ? "items-end" : "items-start"}`}
               >
                 {/* Replying quote badge if linked */}
@@ -1775,7 +1983,7 @@ export default function ThreadPage() {
                     onClick={() => {
                       const el = document.getElementById(`msg-${m.reply_to_id}`);
                       if (el) {
-                        el.scrollIntoView({ behavior: "smooth", block: "center" });
+                        scrollElementIntoStreamCenter(el);
                         el.classList.add("ring-2", "ring-snap");
                         setTimeout(() => el.classList.remove("ring-2", "ring-snap"), 1200);
                       }
@@ -2331,7 +2539,7 @@ export default function ThreadPage() {
           e.preventDefault();
           send();
         }}
-        className="shrink-0 mt-auto sticky bottom-0 z-20 bg-[#0d0f17]/95 backdrop-blur-2xl border-t border-white/10 px-3 sm:px-4 py-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] flex items-center gap-2 min-w-0"
+        className="shrink-0 relative z-30 bg-[#0d0f17]/95 border-t border-white/10 px-3 sm:px-4 py-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] flex items-center gap-2 min-w-0"
       >
         {/* User avatar on composer left (as in design) */}
         <div className="shrink-0 hidden sm:block">

@@ -297,10 +297,14 @@ html,
 body,
 #root {
   height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 #root {
-  overflow-x: hidden;
+  overflow: hidden;
   max-width: 100vw;
+  width: 100%;
 }
 img,
 video {
@@ -427,13 +431,15 @@ html.light .story-ring--seen {
   -ms-overflow-style: none;
   scrollbar-color: transparent transparent;
 }
-/* No layout shift when the scrollbar disappears/appears */
-html {
-  scrollbar-gutter: stable;
-  overflow-y: scroll;
-}
+/* Keep scroll containers stable without making html scrollable */
 [data-app-viewport] {
   scrollbar-gutter: stable;
+}
+
+/* Fallback bottom spacing for mobile & tablet dock on WebViews without env() support */
+.mobile-dock-wrap {
+  padding-bottom: 0.75rem;
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
 }
 
 /* Split-screen surfaces (image 3 inspiration) */

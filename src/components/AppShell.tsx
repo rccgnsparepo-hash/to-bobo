@@ -340,7 +340,7 @@ export function AppShell() {
   }, [navigate]);
 
   return (
-    <div className="app-shell h-[100dvh] overflow-hidden flex relative bg-background">
+    <div className="app-shell h-full overflow-hidden flex relative bg-background">
       {/* Persistent desktop sidebar — wide desktops ≥1280px so tablets keep the bottom dock */}
       <aside
         className={`hidden xl:flex w-[272px] shrink-0 flex-col border-r border-border p-6 h-full overflow-y-auto z-30 ${
@@ -608,7 +608,7 @@ export function AppShell() {
       </aside>
 
       {/* Right column: fixed non-scrolling top bar(s) above the sole scrollable main viewport */}
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-background">
+      <div className="relative flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden bg-background">
         {/* Offline Audio & Visual Alert Banner */}
         {!isOnline && (
           <div className="shrink-0 z-40 bg-amber-500/20 backdrop-blur-xl border-b border-amber-500/40 text-amber-200 text-xs py-2 px-4 flex items-center justify-center gap-2 font-semibold shadow-md">
@@ -797,23 +797,15 @@ export function AppShell() {
             </motion.div>
           </AnimatePresence>
         </main>
-      </div>
-
-      {/* Optional right rail — only when there is genuine horizontal room */}
-      {showRail && <RightRail />}
-
-      {/* Mobile & tablet floating 5-item bottom dock: Home, Explore, Create, DMs, Profile */}
-      {chrome && (
-        <nav
-          className="xl:hidden fixed bottom-[max(1rem,env(safe-area-inset-bottom))] inset-x-3 z-40 pointer-events-none"
-          aria-label="Mobile and tablet navigation bar"
-        >
-          <motion.div
-            initial={{ y: 100, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.1, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-auto mx-auto max-w-md md:max-w-lg mobile-dock-surface rounded-[28px] px-2 md:px-4 py-1.5 grid grid-cols-5 items-center"
+        {/* Mobile & tablet floating 5-item bottom dock: pinned directly inside right column so it never clips off-screen */}
+        {chrome && (
+          <nav
+            className="xl:hidden absolute bottom-0 inset-x-0 px-3 pt-2 z-50 pointer-events-none mobile-dock-wrap"
+            aria-label="Mobile and tablet navigation bar"
           >
+            <div
+              className="pointer-events-auto mx-auto max-w-md md:max-w-lg mobile-dock-surface rounded-[28px] px-2 md:px-4 py-1.5 grid grid-cols-5 items-center"
+            >
             {mobileTabs.map((t) => {
               const active =
                 pathname === t.to ||
@@ -898,9 +890,13 @@ export function AppShell() {
                 </Link>
               );
             })}
-          </motion.div>
-        </nav>
-      )}
+            </div>
+          </nav>
+        )}
+      </div>
+
+      {/* Optional right rail — only when there is genuine horizontal room */}
+      {showRail && <RightRail />}
 
       <CoachMark />
       {!fullBleed && <ScrollHint />}
