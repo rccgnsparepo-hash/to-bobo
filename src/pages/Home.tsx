@@ -610,14 +610,14 @@ export default function HomePage() {
         />
       )}
 
-      {/* Top Flickers Hall of Fame (Classic theme) */}
-      {!searching && !isStudio && <TopFlickersBar />}
+      {/* Top Flickers Hall of Fame */}
+      {!searching && <TopFlickersBar />}
 
-      {/* Composer (Classic theme; Studio uses top Create a post CTA) */}
-      {!searching && !isStudio && <Composer onPosted={load} />}
+      {/* Composer */}
+      {!searching && <Composer onPosted={load} />}
 
-      {/* Search Bar Capsule with Filter Button (always shown on mobile; hidden on desktop in Studio since top bar has search) */}
-      <div className={`px-4 sm:px-6 pt-2 pb-1 relative ${isStudio ? "lg:hidden" : ""}`}>
+      {/* Search Bar Capsule with Filter Button (always shown on mobile/tablet; hidden on desktop xl+ in Studio since top bar has search) */}
+      <div className={`px-4 sm:px-6 pt-2 pb-1 relative ${isStudio ? "xl:hidden" : ""}`}>
         <div className="flex items-center gap-2 bg-secondary/60 backdrop-blur-xl border border-border/70 rounded-full px-4 py-2 focus-within:border-snap/60 focus-within:ring-1 focus-within:ring-snap/30 shadow-inner">
           <Search className="w-4 h-4 text-muted-foreground shrink-0" />
           <input
@@ -926,7 +926,7 @@ export default function HomePage() {
       )}
 
       {/* Featured Carousel (Classic theme) */}
-      {!searching && !isStudio && featured.length > 0 && (chip === "For You" || chip === "Trending") && (
+      {!searching && featured.length > 0 && (chip === "For You" || chip === "Trending") && (
         <section className="px-5 pt-4">
           <div className="flex items-baseline justify-between mb-3">
             <h2 className="font-display text-lg flex items-center gap-1.5">
@@ -1054,9 +1054,9 @@ export default function HomePage() {
       )}
 
       {/* Feed */}
-      <section className={`${isStudio ? "px-4 sm:px-6 lg:px-0 pt-3 pb-24" : "px-2 lg:px-0 pt-4 pb-20"}`}>
-        <div className={`flex items-baseline justify-between mb-3 ${isStudio ? "px-0" : "px-3 lg:px-1"}`}>
-          <h2 className={`${isStudio ? "text-xl font-semibold tracking-tight text-foreground" : "font-display text-lg"}`}>
+      <section className={`${isStudio ? "px-4 sm:px-6 xl:px-0 pt-3 pb-28 xl:pb-24" : "px-2 xl:px-0 pt-4 pb-28 xl:pb-20"}`}>
+        <div className={`flex items-baseline justify-between mb-3 ${isStudio ? "px-0" : "px-3 xl:px-1"}`}>
+          <h2 className="font-display text-lg text-foreground">
             {searching
               ? `Results for "${query}"`
               : homeCategoryFilter === "followed"
@@ -1073,8 +1073,6 @@ export default function HomePage() {
               ? "Trending"
               : chip === "News"
               ? "Institutional News"
-              : isStudio
-              ? "Feed"
               : "For You"}
           </h2>
           <span className="text-xs font-mono tabular-nums text-muted-foreground">

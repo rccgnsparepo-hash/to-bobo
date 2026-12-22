@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { inQuietHours, readPrefs } from "@/lib/notifications/prefs";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
 import { soundEngine } from "@/lib/soundEngine";
+import { isNativePlatform } from "@/lib/native/platform";
 
 export type SmartPushMode = "smart" | "priority_only" | "all";
 export type SmartPushUrgency = "low" | "normal" | "critical";
@@ -180,7 +181,7 @@ function coalesceNotification(
 }
 
 export async function ensureSmartPushServiceWorker(): Promise<ServiceWorkerRegistration | null> {
-  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return null;
+  if (typeof window === "undefined" || isNativePlatform() || !("serviceWorker" in navigator)) return null;
 
   if (!swListenerBound) {
     swListenerBound = true;
@@ -219,6 +220,10 @@ export async function requestSmartNativePermission(): Promise<NotificationPermis
     } catch {
       /* noop */
     }
+    return "granted";
+  }
+
+  if (isNativePlatform()) {
     return "granted";
   }
 

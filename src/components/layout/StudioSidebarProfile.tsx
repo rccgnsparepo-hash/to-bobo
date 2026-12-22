@@ -5,6 +5,8 @@ import { Avatar } from "@/components/Avatar";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { getFlickerUserIds, getFollowedUserIds, FOLLOWING_EVENT } from "@/lib/follow";
+import { FlickVerifiedBadge } from "@/components/FlickVerifiedBadge";
+import { isUserVerified } from "@/lib/verification";
 
 type MiniHighlight = {
   id: string;
@@ -90,31 +92,32 @@ export function StudioSidebarProfile() {
 
       <Link
         to="/profile"
-        className="mt-3 font-semibold text-[15px] text-foreground hover:text-snap transition truncate max-w-full"
+        className="mt-3 font-display font-bold text-[15px] text-foreground hover:text-snap transition truncate max-w-full flex items-center justify-center gap-1"
       >
-        {profile.display_name}
+        <span className="truncate">{profile.display_name}</span>
+        {isUserVerified(profile.id) && <FlickVerifiedBadge size={14} />}
       </Link>
       <p className="text-xs text-muted-foreground truncate max-w-full">@{profile.handle}</p>
 
-      {/* Stats Row */}
+      {/* Flick Stats Row */}
       <div className="w-full grid grid-cols-3 gap-2 mt-4 pt-1">
         <Link to="/profile" className="group">
           <div className="text-sm font-bold text-foreground tabular-nums group-hover:text-snap transition">
             {formatCompact(postsCount)}
           </div>
-          <div className="text-[11px] text-muted-foreground">Posts</div>
+          <div className="text-[11px] text-muted-foreground">Flicks</div>
         </Link>
         <Link to="/profile" className="group border-x border-border/60">
           <div className="text-sm font-bold text-foreground tabular-nums group-hover:text-snap transition">
             {formatCompact(followersCount)}
           </div>
-          <div className="text-[11px] text-muted-foreground">Followers</div>
+          <div className="text-[11px] text-muted-foreground">Flickers</div>
         </Link>
         <Link to="/profile" className="group">
           <div className="text-sm font-bold text-foreground tabular-nums group-hover:text-snap transition">
             {formatCompact(followingCount)}
           </div>
-          <div className="text-[11px] text-muted-foreground">Following</div>
+          <div className="text-[11px] text-muted-foreground">Flicking</div>
         </Link>
       </div>
 
@@ -125,14 +128,14 @@ export function StudioSidebarProfile() {
         </p>
       )}
 
-      {/* Story Highlights Row */}
+      {/* Flick Moments Row */}
       <div className="w-full mt-4 text-left">
-        <div className="text-[11px] font-semibold text-foreground mb-2">Story Highlights</div>
+        <div className="text-[11px] font-semibold text-foreground mb-2">Flick Moments</div>
         <div className="flex items-center gap-2.5">
           <Link
             to="/stories/new"
             className="flex flex-col items-center gap-1 shrink-0 group"
-            title="Add new story"
+            title="Share a moment"
           >
             <div className="w-10 h-10 rounded-full bg-secondary group-hover:bg-accent grid place-items-center text-muted-foreground group-hover:text-snap transition">
               <Plus className="w-4 h-4" />
@@ -145,7 +148,7 @@ export function StudioSidebarProfile() {
               key={item.id}
               to="/profile"
               className="flex flex-col items-center gap-1 shrink-0 group"
-              title={item.caption || "Story highlight"}
+              title={item.caption || "Flick moment"}
             >
               <div className="w-10 h-10 rounded-full overflow-hidden bg-secondary ring-1 ring-border group-hover:ring-snap transition">
                 {item.media_type === "video" ? (
@@ -159,14 +162,14 @@ export function StudioSidebarProfile() {
                 ) : (
                   <img
                     src={item.image_url}
-                    alt={item.caption || "Story"}
+                    alt={item.caption || "Flick moment"}
                     className="w-full h-full object-cover"
                     referrerPolicy="no-referrer"
                   />
                 )}
               </div>
               <span className="text-[10px] text-muted-foreground truncate max-w-[44px]">
-                {item.caption ? item.caption.slice(0, 8) : `Reel ${idx + 1}`}
+                {item.caption ? item.caption.slice(0, 8) : `Flick ${idx + 1}`}
               </span>
             </Link>
           ))}

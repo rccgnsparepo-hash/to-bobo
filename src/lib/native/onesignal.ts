@@ -114,11 +114,19 @@ export async function loginPushUser(userId: string) {
   if (!OneSignal) return;
   if (currentExternalId === userId) return;
   try {
-    OneSignal.logout();
+    if (currentExternalId && currentExternalId !== userId) {
+      OneSignal.logout();
+    }
     OneSignal.login(userId);
     currentExternalId = userId;
-    // Best-effort permission request on first login; ignored if already granted/denied.
-    void OneSignal.Notifications.requestPermission(false).catch(() => {});
+    // Defer permission prompt slightly so Home renders and never races LocalNotifications on Android 13+.
+    window.setTimeout(() => {
+      try {
+        void OneSignal.Notifications.requestPermission(false).catch(() => {});
+      } catch {
+        /* noop */
+      }
+    }, 1800);
     await syncSubscriptionId();
   } catch (e) {
     console.warn("[onesignal] login failed", e);

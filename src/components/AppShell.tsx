@@ -55,6 +55,7 @@ import { setNotchActiveUserId } from "@/lib/notchNotification";
 import { PWAInstallButton } from "./pwa/PWAInstallButton";
 import { clearThemeModeCloudUser, syncThemeModeFromCloud, useUiTheme } from "@/lib/themeMode";
 import { ProfileSettings } from "./ProfileSettings";
+import { isNativePlatform } from "@/lib/native/platform";
 
 export const formatNavBadge = (count: number): string | null => {
   if (!count || count <= 0) return null;
@@ -143,11 +144,14 @@ export function AppShell() {
     if (!user) return;
     void syncAppPrefsFromCloud(user.id);
     void syncThemeModeFromCloud(user.id);
-    // Proactive standard browser push notification permission prompt
-    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+    const nativeApk = isNativePlatform();
+
+    // Proactive standard browser push notification permission prompt (web only)
+    let webPromptTimer: number | undefined;
+    if (!nativeApk && typeof Notification !== "undefined" && Notification.permission === "default") {
       const askKey = `flick:push-prompted:${user.id}`;
       if (!localStorage.getItem(askKey)) {
-        window.setTimeout(async () => {
+        webPromptTimer = window.setTimeout(async () => {
           localStorage.setItem(askKey, "1");
           await requestDesktopNotificationPermission();
         }, 3500);
@@ -161,12 +165,18 @@ export function AppShell() {
       getCurrentPath: () => window.location.pathname,
     });
 
-    // Native & OneSignal push binding
-    void initWebPush().then(async (ready) => {
-      if (ready) await linkWebPushUser(user.id);
-    });
-    void initOneSignal().then(() => loginPushUser(user.id));
-    void setupNativeAndroidPush(user.id);
+    // Native & OneSignal push binding — never run web SW/OneSignal Web inside the Android APK
+    let nativePushTimer: number | undefined;
+    if (nativeApk) {
+      nativePushTimer = window.setTimeout(() => {
+        void initOneSignal().then(() => loginPushUser(user.id));
+        void setupNativeAndroidPush(user.id);
+      }, 1200);
+    } else {
+      void initWebPush().then(async (ready) => {
+        if (ready) await linkWebPushUser(user.id);
+      });
+    }
 
     // 4-minute Flick News notification channel
     const stopNews = startNewsNotificationChannel();
@@ -273,6 +283,8 @@ export function AppShell() {
       .subscribe();
 
     return () => {
+      if (webPromptTimer) window.clearTimeout(webPromptTimer);
+      if (nativePushTimer) window.clearTimeout(nativePushTimer);
       stopNews();
       cleanupRealtimePush();
       clearInterval(dmInterval);
@@ -329,61 +341,58 @@ export function AppShell() {
 
   return (
     <div className="app-shell h-[100dvh] overflow-hidden flex relative bg-background">
-      {/* Persistent desktop sidebar — compact ≥1024px, full ≥1280px. Never scrolls with content. */}
+      {/* Persistent desktop sidebar — wide desktops ≥1280px so tablets keep the bottom dock */}
       <aside
-        className={`hidden lg:flex w-[88px] xl:w-[272px] shrink-0 flex-col border-r border-border p-3 xl:p-6 h-full overflow-y-auto z-30 ${
+        className={`hidden xl:flex w-[272px] shrink-0 flex-col border-r border-border p-6 h-full overflow-y-auto z-30 ${
           isStudio ? "studio-sidebar-surface" : "bg-background"
         }`}
       >
         <div className="flex items-center justify-between gap-2 mb-3">
           <Link
             to="/"
-            className="flex items-center gap-2.5 text-center xl:text-left whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
           >
             {isStudio ? (
               <>
                 <span className="w-8 h-8 rounded-xl btn-studio-gradient grid place-items-center shrink-0">
                   <Camera className="w-4 h-4 text-white" />
                 </span>
-                <span className="hidden xl:inline font-brand-script text-[30px] leading-none text-foreground">
-                  flick
+                <span className="font-display text-3xl leading-none tracking-tight text-foreground">
+                  flick<span className="text-snap">.</span>
                 </span>
               </>
             ) : (
-              <span className="font-display text-2xl xl:text-3xl tracking-tight">
-                f<span className="hidden xl:inline">lick</span>
-                <span className="text-snap">.</span>
+              <span className="font-display text-3xl tracking-tight">
+                flick<span className="text-snap">.</span>
               </span>
             )}
           </Link>
-          {!isStudio && (
-            <button
-              type="button"
-              onClick={() => setNewsDrawerOpen(true)}
-              title="Institutional News Wire"
-              aria-label="Open Institutional News Drawer"
-              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-secondary/70 hover:bg-secondary border border-border text-xs font-semibold text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
-            >
-              <Building2 className="w-3.5 h-3.5 text-snap shrink-0" />
-              <span>Wire</span>
-              {formatNavBadge(unreadNews) && (
-                <span className="font-mono text-[10px] font-bold text-snap tabular-nums">
-                  {formatNavBadge(unreadNews)}
-                </span>
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setNewsDrawerOpen(true)}
+            title="Institutional News Wire"
+            aria-label="Open Institutional News Drawer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-secondary/70 hover:bg-secondary border border-border text-xs font-semibold text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer"
+          >
+            <Building2 className="w-3.5 h-3.5 text-snap shrink-0" />
+            <span>Wire</span>
+            {formatNavBadge(unreadNews) && (
+              <span className="font-mono text-[10px] font-bold text-snap tabular-nums">
+                {formatNavBadge(unreadNews)}
+              </span>
+            )}
+          </button>
         </div>
 
-        {/* Studio Theme: Centered Profile Summary Card in Left Sidebar */}
+        {/* Studio Theme: Centered Flick Profile Card in Left Sidebar */}
         {isStudio && <StudioSidebarProfile />}
         <nav className="flex flex-col gap-1 mt-1" aria-label="Main sidebar">
-          {/* 1. Home / Feed */}
+          {/* 1. Home */}
           <Link
             to="/"
-            title={isStudio ? "Feed" : "Home"}
-            aria-label={isStudio ? "Feed" : "Home"}
-            className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
+            title="Home"
+            aria-label="Home"
+            className={`flex items-center justify-start gap-3.5 px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
               pathname === "/"
                 ? isStudio
                   ? "text-foreground font-semibold bg-accent"
@@ -392,7 +401,7 @@ export function AppShell() {
             }`}
           >
             <Home className={`w-5 h-5 shrink-0 ${pathname === "/" && isStudio ? "text-snap" : ""}`} />
-            <span className="hidden xl:inline">{isStudio ? "Feed" : "Home"}</span>
+            <span>Home</span>
           </Link>
 
           {/* 2. Explore */}
@@ -446,9 +455,9 @@ export function AppShell() {
             }`}
           >
             <MessageCircle className={`w-5 h-5 shrink-0 ${pathname.startsWith("/messages") && isStudio ? "text-snap" : ""}`} />
-            <span className="hidden xl:inline">{isStudio ? "Messages" : "DMs"}</span>
+            <span>DMs</span>
             {formatNavBadge(unreadDMs) && (
-              <span className="absolute top-1.5 right-2 xl:static xl:ml-auto bg-snap text-snap-foreground text-[10px] font-bold rounded-full px-1.5 py-0.5 shadow-sm tabular-nums">
+              <span className="ml-auto bg-snap text-snap-foreground text-[10px] font-bold rounded-full px-1.5 py-0.5 shadow-sm tabular-nums">
                 {formatNavBadge(unreadDMs)}
               </span>
             )}
@@ -472,24 +481,22 @@ export function AppShell() {
             <span className="hidden xl:inline">Profile</span>
           </Link>
 
-          {/* 5. Notifications (in Studio, also available via top bar bell) */}
-          {!isStudio && (
-            <button
-              type="button"
-              onClick={() => setInboxOpen(true)}
-              title="Notifications"
-              aria-label="Notifications"
-              className="flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition hover:bg-secondary/60 text-muted-foreground hover:text-foreground text-left relative focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer"
-            >
-              <Bell className="w-5 h-5 shrink-0" />
-              <span className="hidden xl:inline">Notifications</span>
-              {formatNavBadge(unread) && (
-                <span className="absolute top-1.5 right-2 xl:static xl:ml-auto bg-snap text-snap-foreground text-[10px] font-bold rounded-full px-1.5 py-0.5 shadow-sm tabular-nums">
-                  {formatNavBadge(unread)}
-                </span>
-              )}
-            </button>
-          )}
+          {/* 5. Notifications */}
+          <button
+            type="button"
+            onClick={() => setInboxOpen(true)}
+            title="Notifications"
+            aria-label="Notifications"
+            className="flex items-center justify-start gap-3.5 px-3.5 py-2.5 rounded-xl text-[15px] transition hover:bg-secondary/60 text-muted-foreground hover:text-foreground text-left relative focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer"
+          >
+            <Bell className="w-5 h-5 shrink-0" />
+            <span>Notifications</span>
+            {formatNavBadge(unread) && (
+              <span className="ml-auto bg-snap text-snap-foreground text-[10px] font-bold rounded-full px-1.5 py-0.5 shadow-sm tabular-nums">
+                {formatNavBadge(unread)}
+              </span>
+            )}
+          </button>
 
           {/* 6. Flick Games */}
           <Link
@@ -554,23 +561,21 @@ export function AppShell() {
             </span>
           </button>
 
-          {!isStudio && (
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent("flick:open-command-palette"))}
-              title="Quick Jump & Actions (Ctrl+K)"
-              aria-label="Quick Jump and Actions"
-              className="w-full flex items-center justify-center xl:justify-between gap-2 px-3 py-2 rounded-xl bg-secondary/50 hover:bg-secondary border border-border/80 text-xs text-muted-foreground hover:text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
-            >
-              <span className="flex items-center gap-2">
-                <Search className="w-3.5 h-3.5 text-snap shrink-0" />
-                <span className="hidden xl:inline font-medium">Quick jump</span>
-              </span>
-              <kbd className="hidden xl:inline px-1.5 py-0.5 rounded bg-background border border-border text-[10px] font-mono text-muted-foreground">
-                Ctrl+K
-              </kbd>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("flick:open-command-palette"))}
+            title="Quick Jump & Actions (Ctrl+K)"
+            aria-label="Quick Jump and Actions"
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-secondary/50 hover:bg-secondary border border-border/80 text-xs text-muted-foreground hover:text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Search className="w-3.5 h-3.5 text-snap shrink-0" />
+              <span className="font-medium">Quick jump</span>
+            </span>
+            <kbd className="px-1.5 py-0.5 rounded bg-background border border-border text-[10px] font-mono text-muted-foreground">
+              Ctrl+K
+            </kbd>
+          </button>
 
           <PWAInstallButton variant="sidebar" />
 
@@ -581,7 +586,7 @@ export function AppShell() {
               className="w-full flex items-center justify-center xl:justify-start gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition cursor-pointer"
             >
               <LogOut className="w-4 h-4 shrink-0" />
-              <span className="hidden xl:inline">Logout</span>
+              <span className="hidden xl:inline">Sign out</span>
             </button>
           ) : (
             <div className="flex items-center justify-center xl:justify-start gap-3 p-2 xl:p-3 rounded-2xl xl:border border-border">
@@ -614,7 +619,7 @@ export function AppShell() {
 
         {/* Studio Desktop Top Toolbar — sits ABOVE <main> so child sticky headers never collide */}
         {isStudio && chrome && (
-          <header className="hidden lg:flex shrink-0 z-30 items-center justify-between gap-6 px-8 xl:px-10 py-3.5 bg-background/95 backdrop-blur-md border-b border-border/70">
+          <header className="hidden xl:flex shrink-0 z-30 items-center justify-between gap-6 px-8 xl:px-10 py-3.5 bg-background/95 backdrop-blur-md border-b border-border/70">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -637,7 +642,7 @@ export function AppShell() {
                     window.dispatchEvent(new CustomEvent("flick:studio-search", { detail: val }));
                   }
                 }}
-                placeholder="Search creators, flicks, or tags…"
+                placeholder="Search flickers, flicks, or tags…"
                 className="w-full h-10 rounded-full bg-card border border-border pl-11 pr-4 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-snap/30 shadow-xs"
               />
             </form>
@@ -682,7 +687,7 @@ export function AppShell() {
                 className="h-10 px-5 rounded-full btn-studio-gradient font-semibold text-sm flex items-center gap-2 transition active:scale-[0.98] whitespace-nowrap cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>Create a post</span>
+                <span>New flick</span>
               </button>
             </div>
           </header>
@@ -690,7 +695,7 @@ export function AppShell() {
 
         {/* Mobile/tablet top bar — sits ABOVE <main> so child sticky headers never collide */}
         {chrome && (
-          <div className="lg:hidden shrink-0 z-30 flex items-center justify-between px-4 py-2.5 bg-background/95 backdrop-blur-md border-b border-border">
+          <div className="xl:hidden shrink-0 z-30 flex items-center justify-between px-4 sm:px-6 py-2.5 bg-background/95 backdrop-blur-md border-b border-border">
             <div className="flex items-center gap-2">
               <Link to="/" className="flex items-center gap-2 whitespace-nowrap">
                 {isStudio ? (
@@ -698,8 +703,8 @@ export function AppShell() {
                     <span className="w-7 h-7 rounded-lg btn-studio-gradient grid place-items-center shrink-0">
                       <Camera className="w-3.5 h-3.5 text-white" />
                     </span>
-                    <span className="font-brand-script text-2xl leading-none text-foreground">
-                      flick
+                    <span className="font-display text-2xl leading-none tracking-tight text-foreground">
+                      flick<span className="text-snap">.</span>
                     </span>
                   </>
                 ) : (
@@ -769,7 +774,7 @@ export function AppShell() {
               className={`w-full min-w-0 overflow-x-hidden ${
                 fullBleed
                   ? "h-full flex flex-col flex-1 min-h-0"
-                  : `w-full mx-auto max-w-[640px] lg:max-w-none lg:px-8 xl:px-10 ${chrome ? "pb-28 lg:pb-10" : ""}`
+                  : `w-full mx-auto max-w-[640px] md:max-w-none md:px-6 xl:px-10 ${chrome ? "pb-28 xl:pb-10" : ""}`
               }`}
               drag={chrome && currentIdx >= 0 ? "x" : false}
               dragDirectionLock
@@ -797,14 +802,17 @@ export function AppShell() {
       {/* Optional right rail — only when there is genuine horizontal room */}
       {showRail && <RightRail />}
 
-      {/* Mobile/tablet floating 5-item bottom dock: Home, Explore, "+", DMs, Profile */}
+      {/* Mobile & tablet floating 5-item bottom dock: Home, Explore, Create, DMs, Profile */}
       {chrome && (
-        <nav className="lg:hidden fixed bottom-4 inset-x-3 z-40 pointer-events-none" aria-label="Mobile navigation bar">
+        <nav
+          className="xl:hidden fixed bottom-[max(1rem,env(safe-area-inset-bottom))] inset-x-3 z-40 pointer-events-none"
+          aria-label="Mobile and tablet navigation bar"
+        >
           <motion.div
             initial={{ y: 100, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ delay: 0.1, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-auto mx-auto max-w-md mobile-dock-surface rounded-[28px] px-2 py-1.5 grid grid-cols-5 items-center"
+            className="pointer-events-auto mx-auto max-w-md md:max-w-lg mobile-dock-surface rounded-[28px] px-2 md:px-4 py-1.5 grid grid-cols-5 items-center"
           >
             {mobileTabs.map((t) => {
               const active =

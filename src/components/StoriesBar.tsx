@@ -105,13 +105,13 @@ export function StoriesBar({
   return (
     <div className={isStudio ? "pt-2 pb-4" : "border-b border-border"}>
       {isStudio && (
-        <h2 className="px-4 sm:px-6 lg:px-0 mb-3 text-lg font-semibold text-foreground tracking-tight">
+        <h2 className="px-4 sm:px-6 xl:px-0 mb-3 font-display text-lg text-foreground">
           Stories
         </h2>
       )}
       <div
         className={`flex gap-4 overflow-x-auto no-scrollbar ${
-          isStudio ? "px-4 sm:px-6 lg:px-0 py-1" : "px-4 py-4"
+          isStudio ? "px-4 sm:px-6 xl:px-0 py-1" : "px-4 py-4"
         }`}
       >
         {/* Your story / Post to Story */}
@@ -132,7 +132,7 @@ export function StoriesBar({
                   </div>
                 )}
               </div>
-              <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-sky-500 text-white grid place-items-center ring-2 ring-background shadow-sm">
+              <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-snap text-snap-foreground grid place-items-center ring-2 ring-background shadow-sm">
                 <Plus className="w-3 h-3 stroke-[3]" />
               </span>
             </div>
@@ -142,13 +142,9 @@ export function StoriesBar({
             </div>
           )}
           <span
-            className={`text-[11px] font-medium truncate max-w-[72px] transition ${
-              isStudio
-                ? "text-foreground/85 group-hover:text-snap"
-                : "text-foreground group-hover:text-snap"
-            }`}
+            className="text-[11px] font-medium truncate max-w-[76px] text-foreground group-hover:text-snap transition"
           >
-            {isStudio ? "Your story" : "What's flickering?"}
+            What's flickering?
           </span>
         </button>
 
@@ -180,7 +176,7 @@ export function StoriesBar({
               </span>
             </div>
             <span className="text-[11px] font-medium text-foreground/85 truncate max-w-[68px]">
-              {isStudio ? live.hostName.split(" ")[0] : `@${live.hostHandle}`}
+              @{live.hostHandle}
             </span>
           </button>
         ))}
@@ -208,7 +204,7 @@ export function StoriesBar({
               </span>
             </div>
             <span className="text-[11px] font-medium text-muted-foreground truncate max-w-[68px]">
-              {isStudio ? room.hostName.split(" ")[0] : `@${room.hostHandle}`}
+              @{room.hostHandle}
             </span>
           </button>
         ))}
@@ -243,11 +239,9 @@ export function StoriesBar({
                   }
                   return <Avatar url={g.author.avatar_url} name={g.author.display_name} size={56} className="!rounded-full" />;
                 })()}
-                {!isStudio && (
-                  <div className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-background">
-                    <Avatar url={g.author.avatar_url} name={g.author.display_name} size={20} className="!rounded-full" />
-                  </div>
-                )}
+                <div className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-background">
+                  <Avatar url={g.author.avatar_url} name={g.author.display_name} size={20} className="!rounded-full" />
+                </div>
                 {g.segments.length > 1 && (
                   <span className="absolute top-0 right-0 bg-snap text-snap-foreground text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 grid place-items-center leading-none">
                     {g.segments.length}
@@ -256,7 +250,7 @@ export function StoriesBar({
               </div>
             </div>
             <span className="text-[11px] font-medium text-foreground/85 truncate max-w-[68px]">
-              {isStudio ? g.author.display_name.split(" ")[0] : `@${g.author.handle}`}
+              @{g.author.handle}
             </span>
           </button>
         ))}

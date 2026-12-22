@@ -511,6 +511,7 @@ export function PostCard({
               >
                 <span className="truncate">{post.author?.display_name ?? "Unknown"}</span>
                 {isUserVerified(post.author?.id) && <FlickVerifiedBadge size={13} />}
+                {authorTopRank && <TopFlickerBadge rank={authorTopRank} size="sm" />}
               </Link>
               <div className="text-[11px] text-muted-foreground truncate leading-tight mt-0.5">
                 @{post.author?.handle} · {formatDistanceToNowStrict(new Date(post.created_at))}
@@ -826,60 +827,15 @@ export function PostCard({
             onCloseComposer={() => setShowNoteComposer(false)}
           />
 
-          <div className={`flex items-center mt-3 text-muted-foreground text-sm ${isStudio ? "gap-3.5" : "gap-5 flex-wrap"}`}>
-            {isStudio ? (
-              <>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleLike();
-                  }}
-                  className={`flex items-center gap-1 transition ${liked ? "text-snap" : "text-foreground/80 hover:text-snap"}`}
-                  aria-label="Like"
-                >
-                  <Heart className={`w-[19px] h-[19px] ${liked ? "fill-current" : ""}`} />
-                </button>
+          <div className="flex items-center mt-3 text-muted-foreground text-sm gap-4 flex-wrap">
+            <>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     navigate(`/post/${post.id}`);
                   }}
-                  className="flex items-center gap-1 text-foreground/80 hover:text-snap transition"
-                  title="View full post and replies"
-                  aria-label="Comments"
-                >
-                  <MessageCircle className="w-[19px] h-[19px]" />
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShareOpen(true);
-                  }}
-                  className="flex items-center gap-1 text-foreground/80 hover:text-snap transition"
-                  aria-label="Share flick"
-                >
-                  <Send className="w-[18px] h-[18px]" />
-                </button>
-                <button
-                  onClick={handleToggleBookmark}
-                  className={`ml-auto flex items-center gap-1 transition ${
-                    bookmarked ? "text-foreground" : "text-foreground/80 hover:text-foreground"
-                  }`}
-                  title={bookmarked ? "Saved to bookmarks" : "Save to bookmarks"}
-                  aria-label={bookmarked ? "Bookmarked" : "Bookmark"}
-                >
-                  <Bookmark className={`w-[19px] h-[19px] ${bookmarked ? "fill-current" : ""}`} />
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    navigate(`/post/${post.id}`);
-                  }}
-                  className="flex items-center gap-1.5 hover:text-primary transition"
-                  title="View full post and replies"
+                  className="flex items-center gap-1.5 hover:text-snap transition"
+                  title="View full flick and replies"
                 >
                   <MessageCircle className="w-4 h-4" /> {commentCount > 0 && commentCount}
                 </button>
@@ -939,7 +895,8 @@ export function PostCard({
                     e.stopPropagation();
                     toggleLike();
                   }}
-                  className={`flex items-center gap-1.5 transition ${liked ? "text-rose-500" : "hover:text-rose-500"}`}
+                  className={`flex items-center gap-1.5 transition ${liked ? "text-snap" : "hover:text-snap"}`}
+                  aria-label="Like"
                 >
                   <Heart className={`w-4 h-4 ${liked ? "fill-current" : ""}`} />{" "}
                   {likeCount > 0 && likeCount}
@@ -954,7 +911,7 @@ export function PostCard({
                     e.stopPropagation();
                     navigate(`/post/${post.id}`);
                   }}
-                  className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition cursor-pointer select-none ml-1"
+                  className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition cursor-pointer select-none"
                   title={`${viewCount} views on this flick`}
                 >
                   <Eye className="w-4 h-4 text-muted-foreground/80" />
@@ -974,7 +931,6 @@ export function PostCard({
                   <FileText className="w-4 h-4" />
                 </button>
 
-                {/* Bookmark button (private to user) */}
                 <button
                   onClick={handleToggleBookmark}
                   className={`flex items-center gap-1.5 transition ${
@@ -997,23 +953,7 @@ export function PostCard({
                   <Share2 className="w-4 h-4" />
                 </button>
               </>
-            )}
           </div>
-          {isStudio && (likeCount > 0 || commentCount > 0) && (
-            <div className="mt-2 flex items-center gap-2 text-[11.5px] text-muted-foreground tabular-nums">
-              {likeCount > 0 && (
-                <span className="font-semibold text-foreground">
-                  {likeCount} {likeCount === 1 ? "like" : "likes"}
-                </span>
-              )}
-              {likeCount > 0 && commentCount > 0 && <span>·</span>}
-              {commentCount > 0 && (
-                <span>
-                  {commentCount} {commentCount === 1 ? "comment" : "comments"}
-                </span>
-              )}
-            </div>
-          )}
         </div>
         <ShareSheet
           open={shareOpen}

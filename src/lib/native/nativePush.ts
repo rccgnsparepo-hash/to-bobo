@@ -35,6 +35,15 @@ async function persistFcmToken(userId: string, token: string) {
   }
 }
 
+function hasNativeFirebase(): boolean {
+  try {
+    const win = globalThis as unknown as { FlickAndroid?: { hasFirebase?: () => boolean } };
+    return win.FlickAndroid?.hasFirebase?.() === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function setupNativeAndroidPush(userId?: string) {
   if (!isNativePlatform()) return;
   activeNativeUserId = userId || null;
@@ -49,24 +58,49 @@ export async function setupNativeAndroidPush(userId?: string) {
   pushInitialized = true;
 
   try {
-    const { PushNotifications } = await import("@capacitor/push-notifications");
     const { LocalNotifications } = await import("@capacitor/local-notifications");
 
     // 1. Ensure high priority Android notification channels
     await ensureNotificationChannels();
 
-    // 2. Request both Push and Local notification permissions (required on Android 13+)
+    // 2. Request LocalNotifications permission (safe on Android 13+, no Firebase dependency)
     try {
       await LocalNotifications.requestPermissions();
     } catch {
       /* noop */
     }
+
+    // 3. Local notification tap routing (always safe without Firebase)
+    try {
+      await LocalNotifications.addListener("localNotificationActionPerformed", (action) => {
+        const data = action.notification.extra as Record<string, unknown> | undefined;
+        const targetUrl = (data?.url || data?.deepLink) as string | undefined;
+        if (targetUrl) {
+          window.dispatchEvent(
+            new CustomEvent("flick:push-navigate", { detail: { url: targetUrl, data } })
+          );
+        }
+      });
+    } catch {
+      /* noop */
+    }
+
+    // 4. Only register Capacitor FCM PushNotifications when google-services.json initialized Firebase.
+    // Calling PushNotifications.register() without FirebaseApp throws an uncaught native
+    // IllegalStateException on Android that immediately closes the APK after granting permission.
+    if (!hasNativeFirebase()) {
+      console.info("[NativePush] Firebase not configured in APK — using OneSignal + LocalNotifications safely.");
+      return;
+    }
+
+    const { PushNotifications } = await import("@capacitor/push-notifications");
+
     const permStatus = await PushNotifications.requestPermissions();
     if (permStatus.receive === "granted") {
       await PushNotifications.register();
     }
 
-    // 3. Handle device FCM token registration
+    // 5. Handle device FCM token registration
     await PushNotifications.addListener("registration", async (token) => {
       cachedFcmToken = token.value;
       if (activeNativeUserId) {
@@ -131,20 +165,10 @@ export async function setupNativeAndroidPush(userId?: string) {
       }
     });
 
-    // 5. Handle push & local notification tap routing
+    // 5. Handle push notification tap routing
     await PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
       const data = action.notification.data as Record<string, unknown> | undefined;
       const targetUrl = (data?.url || data?.deepLink || data?.route) as string | undefined;
-      if (targetUrl) {
-        window.dispatchEvent(
-          new CustomEvent("flick:push-navigate", { detail: { url: targetUrl, data } })
-        );
-      }
-    });
-
-    await LocalNotifications.addListener("localNotificationActionPerformed", (action) => {
-      const data = action.notification.extra as Record<string, unknown> | undefined;
-      const targetUrl = (data?.url || data?.deepLink) as string | undefined;
       if (targetUrl) {
         window.dispatchEvent(
           new CustomEvent("flick:push-navigate", { detail: { url: targetUrl, data } })

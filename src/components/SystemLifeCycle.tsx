@@ -7,6 +7,7 @@ import { triggerNotchNotification } from "@/lib/notchNotification";
 import { notificationAudio } from "@/lib/notificationAudio";
 import { initPresenceTracking, recordUserActivity } from "@/lib/presence";
 import { sendDesktopNotification, requestDesktopNotificationPermission, playNotificationChime } from "@/lib/realtimeNotifications";
+import { isNativePlatform } from "@/lib/native/platform";
 
 export function SystemLifeCycle() {
   const { user } = useAuth();
@@ -26,8 +27,9 @@ export function SystemLifeCycle() {
     return cleanup;
   }, [user?.id]);
 
-  // 3. Request desktop notification permission softly in the background
+  // 3. Request desktop notification permission softly in the background (web only; APK uses native push)
   useEffect(() => {
+    if (isNativePlatform()) return;
     if (typeof window === "undefined" || !("Notification" in window)) return;
     if (Notification.permission === "default") {
       const timer = setTimeout(() => {
