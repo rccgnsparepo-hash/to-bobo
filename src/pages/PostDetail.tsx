@@ -433,7 +433,7 @@ export default function PostDetailPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen max-w-2xl mx-auto border-x border-border flex flex-col items-center justify-center p-8 text-muted-foreground gap-3">
+      <div className="w-full min-h-screen max-w-4xl mx-auto border-x border-border flex flex-col items-center justify-center p-8 text-muted-foreground gap-3">
         <Loader2 className="w-8 h-8 animate-spin text-snap" />
         <p className="text-sm">Loading flick details…</p>
       </div>
@@ -442,7 +442,7 @@ export default function PostDetailPage() {
 
   if (!post) {
     return (
-      <div className="min-h-screen max-w-2xl mx-auto border-x border-border flex flex-col items-center justify-center p-8 text-center space-y-4">
+      <div className="w-full min-h-screen max-w-4xl mx-auto border-x border-border flex flex-col items-center justify-center p-8 text-center space-y-4">
         <h2 className="text-xl font-bold">This post does not exist</h2>
         <p className="text-sm text-muted-foreground">It may have been deleted by the author.</p>
         <button
@@ -477,7 +477,7 @@ export default function PostDetailPage() {
   })();
 
   return (
-    <div className={`min-h-screen max-w-2xl mx-auto border-x border-border bg-background pb-20 ${readerMode ? "px-2 sm:px-6" : ""}`}>
+    <div className={`w-full min-h-screen max-w-4xl mx-auto border-x border-border bg-background pb-20 ${readerMode ? "px-2 sm:px-6" : ""}`}>
       {/* Top Navigation Bar */}
       <header className="sticky top-0 z-30 bg-background/90 backdrop-blur-md border-b border-border px-4 py-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-4">

@@ -12,6 +12,9 @@ import {
   Compass,
   Search,
   VenetianMask,
+  Settings,
+  Palette,
+  Camera,
 } from "lucide-react";
 import { CommandPalette } from "./CommandPalette";
 import { FlickPostModal } from "./post/FlickPostModal";
@@ -46,10 +49,12 @@ import {
   syncAppPrefsFromCloud,
 } from "@/lib/appPrefs";
 import { RightRail } from "./layout/RightRail";
+import { StudioSidebarProfile } from "./layout/StudioSidebarProfile";
 import { PeepingFlickerMascot } from "./mascot/PeepingFlickerMascot";
 import { setNotchActiveUserId } from "@/lib/notchNotification";
 import { PWAInstallButton } from "./pwa/PWAInstallButton";
-import { clearThemeModeCloudUser, syncThemeModeFromCloud } from "@/lib/themeMode";
+import { clearThemeModeCloudUser, syncThemeModeFromCloud, useUiTheme } from "@/lib/themeMode";
+import { ProfileSettings } from "./ProfileSettings";
 
 export const formatNavBadge = (count: number): string | null => {
   if (!count || count <= 0) return null;
@@ -71,6 +76,8 @@ export function AppShell() {
   const navigate = useNavigate();
   const { profile, signOut, user } = useAuth();
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [studioQuery, setStudioQuery] = useState("");
   const [newsDrawerOpen, setNewsDrawerOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [unreadNews, setUnreadNews] = useState(0);
@@ -80,6 +87,7 @@ export function AppShell() {
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [quotedPost, setQuotedPost] = useState<QuotedPostData | null>(null);
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
+  const { isStudio, setUiTheme } = useUiTheme();
 
   useHomeCameraSwipe();
 
@@ -117,8 +125,13 @@ export function AppShell() {
   const fullBleed = inThread || isChatRoute;
   const isAnonymousRoute = pathname.startsWith("/anonymous");
   const isCreatorRoute = pathname.startsWith("/creator");
-  // Wide desktops get a secondary contextual column on feed-style routes.
-  const showRail = !fullBleed && !isAnonymousRoute && !isCreatorRoute && ["/", "/explore", "/news", "/challenges", "/wallpapers", "/fashion", "/games", "/bookmarks"].includes(pathname);
+  // Wide desktops get a secondary contextual column on feed-style routes in Classic theme.
+  const showRail =
+    !isStudio &&
+    !fullBleed &&
+    !isAnonymousRoute &&
+    !isCreatorRoute &&
+    ["/", "/explore", "/news", "/challenges", "/wallpapers", "/fashion", "/games", "/bookmarks"].includes(pathname);
 
   // Top-level tab order for swipe navigation
   const tabOrder = ["/", "/explore", "/messages", "/profile"];
@@ -317,43 +330,69 @@ export function AppShell() {
   return (
     <div className="app-shell h-[100dvh] overflow-hidden flex relative bg-background">
       {/* Persistent desktop sidebar — compact ≥1024px, full ≥1280px. Never scrolls with content. */}
-      <aside className="hidden lg:flex w-[88px] xl:w-[260px] shrink-0 flex-col border-r border-border p-3 xl:p-6 h-full overflow-y-auto bg-background z-30">
-        <div className="flex items-center justify-between gap-2 mb-4">
+      <aside
+        className={`hidden lg:flex w-[88px] xl:w-[272px] shrink-0 flex-col border-r border-border p-3 xl:p-6 h-full overflow-y-auto z-30 ${
+          isStudio ? "studio-sidebar-surface" : "bg-background"
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 mb-3">
           <Link
             to="/"
-            className="font-display text-2xl xl:text-3xl tracking-tight text-center xl:text-left"
+            className="flex items-center gap-2.5 text-center xl:text-left whitespace-nowrap shrink-0"
           >
-            f<span className="hidden xl:inline">lick</span>
-            <span className="text-snap">.</span>
-          </Link>
-          <button
-            type="button"
-            onClick={() => setNewsDrawerOpen(true)}
-            title="Institutional News Wire"
-            aria-label="Open Institutional News Drawer"
-            className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-secondary/70 hover:bg-secondary border border-border text-xs font-semibold text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
-          >
-            <Building2 className="w-3.5 h-3.5 text-snap shrink-0" />
-            <span>Wire</span>
-            {formatNavBadge(unreadNews) && (
-              <span className="font-mono text-[10px] font-bold text-snap tabular-nums">
-                {formatNavBadge(unreadNews)}
+            {isStudio ? (
+              <>
+                <span className="w-8 h-8 rounded-xl btn-studio-gradient grid place-items-center shrink-0">
+                  <Camera className="w-4 h-4 text-white" />
+                </span>
+                <span className="hidden xl:inline font-brand-script text-[30px] leading-none text-foreground">
+                  flick
+                </span>
+              </>
+            ) : (
+              <span className="font-display text-2xl xl:text-3xl tracking-tight">
+                f<span className="hidden xl:inline">lick</span>
+                <span className="text-snap">.</span>
               </span>
             )}
-          </button>
+          </Link>
+          {!isStudio && (
+            <button
+              type="button"
+              onClick={() => setNewsDrawerOpen(true)}
+              title="Institutional News Wire"
+              aria-label="Open Institutional News Drawer"
+              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-secondary/70 hover:bg-secondary border border-border text-xs font-semibold text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
+            >
+              <Building2 className="w-3.5 h-3.5 text-snap shrink-0" />
+              <span>Wire</span>
+              {formatNavBadge(unreadNews) && (
+                <span className="font-mono text-[10px] font-bold text-snap tabular-nums">
+                  {formatNavBadge(unreadNews)}
+                </span>
+              )}
+            </button>
+          )}
         </div>
-        <nav className="flex flex-col gap-1.5 mt-2" aria-label="Main sidebar">
-          {/* 1. Home */}
+
+        {/* Studio Theme: Centered Profile Summary Card in Left Sidebar */}
+        {isStudio && <StudioSidebarProfile />}
+        <nav className="flex flex-col gap-1 mt-1" aria-label="Main sidebar">
+          {/* 1. Home / Feed */}
           <Link
             to="/"
-            title="Home"
-            aria-label="Home"
-            className={`flex items-center justify-center xl:justify-start gap-4 px-3 xl:px-4 py-3 rounded-full text-lg transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
-              pathname === "/" ? "bg-secondary font-semibold" : "hover:bg-secondary/60"
+            title={isStudio ? "Feed" : "Home"}
+            aria-label={isStudio ? "Feed" : "Home"}
+            className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
+              pathname === "/"
+                ? isStudio
+                  ? "text-foreground font-semibold bg-accent"
+                  : "bg-secondary font-semibold"
+                : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
-            <Home className="w-6 h-6 shrink-0" />
-            <span className="hidden xl:inline">Home</span>
+            <Home className={`w-5 h-5 shrink-0 ${pathname === "/" && isStudio ? "text-snap" : ""}`} />
+            <span className="hidden xl:inline">{isStudio ? "Feed" : "Home"}</span>
           </Link>
 
           {/* 2. Explore */}
@@ -361,42 +400,55 @@ export function AppShell() {
             to="/explore"
             title="Explore"
             aria-label="Explore"
-            className={`flex items-center justify-center xl:justify-start gap-4 px-3 xl:px-4 py-3 rounded-full text-lg transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
-              pathname.startsWith("/explore") ? "bg-secondary font-semibold" : "hover:bg-secondary/60"
+            data-coach="coach-explore"
+            className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
+              pathname.startsWith("/explore")
+                ? isStudio
+                  ? "text-foreground font-semibold bg-accent"
+                  : "bg-secondary font-semibold"
+                : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
-            <Compass className="w-6 h-6 shrink-0" />
+            <Compass className={`w-5 h-5 shrink-0 ${pathname.startsWith("/explore") && isStudio ? "text-snap" : ""}`} />
             <span className="hidden xl:inline">Explore</span>
           </Link>
 
-          {/* Single Lime "+" button as Create entry */}
-          <button
-            type="button"
-            onClick={() => {
-              void triggerLightHaptic();
-              setCreateSheetOpen(true);
-            }}
-            aria-label="Create: New post, Camera, or Go live"
-            title="Create"
-            className="flex items-center justify-center xl:justify-start gap-4 px-3 xl:px-4 py-3 rounded-full text-lg transition bg-snap text-snap-foreground hover:opacity-95 font-bold shadow-md shadow-snap/20 my-1 group focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer"
-          >
-            <Plus className="w-6 h-6 shrink-0 text-snap-foreground group-hover:rotate-90 transition-transform duration-200" />
-            <span className="hidden xl:inline">Create</span>
-          </button>
+          {/* Classic Create button (in Studio, Create CTA lives in top bar like the reference) */}
+          {!isStudio && (
+            <button
+              type="button"
+              data-coach="coach-create"
+              onClick={() => {
+                void triggerLightHaptic();
+                setCreateSheetOpen(true);
+              }}
+              aria-label="Create: New post, Camera, or Go live"
+              title="Create"
+              className="flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-full text-[15px] transition bg-snap text-snap-foreground hover:opacity-95 font-bold shadow-md shadow-snap/20 my-1 group focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer"
+            >
+              <Plus className="w-5 h-5 shrink-0 text-snap-foreground group-hover:rotate-90 transition-transform duration-200" />
+              <span className="hidden xl:inline">Create</span>
+            </button>
+          )}
 
           {/* 3. DMs */}
           <Link
             to="/messages"
             title="Direct Messages"
             aria-label="Direct Messages"
-            className={`flex items-center justify-center xl:justify-start gap-4 px-3 xl:px-4 py-3 rounded-full text-lg transition relative focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
-              pathname.startsWith("/messages") ? "bg-secondary font-semibold" : "hover:bg-secondary/60"
+            data-coach="coach-dm"
+            className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition relative focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
+              pathname.startsWith("/messages")
+                ? isStudio
+                  ? "text-foreground font-semibold bg-accent"
+                  : "bg-secondary font-semibold"
+                : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
-            <MessageCircle className="w-6 h-6 shrink-0" />
-            <span className="hidden xl:inline">DMs</span>
+            <MessageCircle className={`w-5 h-5 shrink-0 ${pathname.startsWith("/messages") && isStudio ? "text-snap" : ""}`} />
+            <span className="hidden xl:inline">{isStudio ? "Messages" : "DMs"}</span>
             {formatNavBadge(unreadDMs) && (
-              <span className="absolute top-1.5 right-2 xl:static xl:ml-auto bg-snap text-snap-foreground text-[10px] xl:text-xs font-bold rounded-full px-1.5 xl:px-2 py-0.5 shadow-sm">
+              <span className="absolute top-1.5 right-2 xl:static xl:ml-auto bg-snap text-snap-foreground text-[10px] font-bold rounded-full px-1.5 py-0.5 shadow-sm tabular-nums">
                 {formatNavBadge(unreadDMs)}
               </span>
             )}
@@ -407,42 +459,53 @@ export function AppShell() {
             to="/profile"
             title="Profile"
             aria-label="Profile"
-            className={`flex items-center justify-center xl:justify-start gap-4 px-3 xl:px-4 py-3 rounded-full text-lg transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
-              pathname.startsWith("/profile") ? "bg-secondary font-semibold" : "hover:bg-secondary/60"
+            data-coach="coach-profile"
+            className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
+              pathname.startsWith("/profile")
+                ? isStudio
+                  ? "text-foreground font-semibold bg-accent"
+                  : "bg-secondary font-semibold"
+                : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
-            <User className="w-6 h-6 shrink-0" />
+            <User className={`w-5 h-5 shrink-0 ${pathname.startsWith("/profile") && isStudio ? "text-snap" : ""}`} />
             <span className="hidden xl:inline">Profile</span>
           </Link>
 
-          {/* 5. Notifications */}
-          <button
-            type="button"
-            onClick={() => setInboxOpen(true)}
-            title="Notifications"
-            aria-label="Notifications"
-            className="flex items-center justify-center xl:justify-start gap-4 px-3 xl:px-4 py-3 rounded-full text-lg transition hover:bg-secondary/60 text-left relative focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer"
-          >
-            <Bell className="w-6 h-6 shrink-0" />
-            <span className="hidden xl:inline">Notifications</span>
-            {formatNavBadge(unread) && (
-              <span className="absolute top-1.5 right-2 xl:static xl:ml-auto bg-snap text-snap-foreground text-[10px] xl:text-xs font-bold rounded-full px-1.5 xl:px-2 py-0.5 shadow-sm">
-                {formatNavBadge(unread)}
-              </span>
-            )}
-          </button>
+          {/* 5. Notifications (in Studio, also available via top bar bell) */}
+          {!isStudio && (
+            <button
+              type="button"
+              onClick={() => setInboxOpen(true)}
+              title="Notifications"
+              aria-label="Notifications"
+              className="flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition hover:bg-secondary/60 text-muted-foreground hover:text-foreground text-left relative focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer"
+            >
+              <Bell className="w-5 h-5 shrink-0" />
+              <span className="hidden xl:inline">Notifications</span>
+              {formatNavBadge(unread) && (
+                <span className="absolute top-1.5 right-2 xl:static xl:ml-auto bg-snap text-snap-foreground text-[10px] font-bold rounded-full px-1.5 py-0.5 shadow-sm tabular-nums">
+                  {formatNavBadge(unread)}
+                </span>
+              )}
+            </button>
+          )}
 
           {/* 6. Flick Games */}
           <Link
             to="/games"
             title="Flick Games"
             aria-label="Flick Games"
-            className={`flex items-center justify-center xl:justify-start gap-4 px-3 xl:px-4 py-3 rounded-full text-lg transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
-              pathname.startsWith("/games") ? "bg-secondary font-semibold" : "hover:bg-secondary/60"
+            className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
+              pathname.startsWith("/games")
+                ? isStudio
+                  ? "text-foreground font-semibold bg-accent"
+                  : "bg-secondary font-semibold"
+                : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
-            <Gamepad2 className="w-6 h-6 shrink-0 text-amber-400" />
-            <span className="hidden xl:inline">Flick Games</span>
+            <Gamepad2 className={`w-5 h-5 shrink-0 ${isStudio ? "" : "text-amber-400"}`} />
+            <span className="hidden xl:inline">Games</span>
           </Link>
 
           {/* 7. Anonymous Vault */}
@@ -450,89 +513,200 @@ export function AppShell() {
             to="/anonymous"
             title="Anonymous"
             aria-label="Anonymous"
-            className={`flex items-center justify-center xl:justify-start gap-4 px-3 xl:px-4 py-3 rounded-full text-lg transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
+            className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
               pathname.startsWith("/anonymous")
                 ? "bg-snap/15 text-snap font-semibold"
-                : "hover:bg-snap/10 text-foreground/90"
+                : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
-            <VenetianMask className="w-6 h-6 shrink-0 text-snap" />
+            <VenetianMask className={`w-5 h-5 shrink-0 ${isStudio ? "" : "text-snap"}`} />
             <span className="hidden xl:inline">Anonymous</span>
           </Link>
-        </nav>
-        <div className="mt-auto space-y-2.5">
+
+          {/* 8. Settings */}
           <button
             type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent("flick:open-command-palette"))}
-            title="Quick Jump & Actions (Ctrl+K)"
-            aria-label="Quick Jump and Actions"
-            className="w-full flex items-center justify-center xl:justify-between gap-2 px-3 py-2 rounded-xl bg-secondary/50 hover:bg-secondary border border-border/80 text-xs text-muted-foreground hover:text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
+            onClick={() => setSettingsOpen(true)}
+            title="Settings & Themes"
+            aria-label="Settings"
+            className="flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition text-muted-foreground hover:text-foreground hover:bg-secondary/60 text-left focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer whitespace-nowrap"
           >
-            <span className="flex items-center gap-2">
-              <Search className="w-3.5 h-3.5 text-snap shrink-0" />
-              <span className="hidden xl:inline font-medium">Quick jump</span>
-            </span>
-            <kbd className="hidden xl:inline px-1.5 py-0.5 rounded bg-background border border-border text-[10px] font-mono text-muted-foreground">
-              Ctrl+K
-            </kbd>
+            <Settings className="w-5 h-5 shrink-0" />
+            <span className="hidden xl:inline">Settings</span>
           </button>
+        </nav>
+        <div className="mt-auto pt-4 space-y-2">
+          {/* Quick 1-Tap Theme Switcher */}
+          <button
+            type="button"
+            onClick={() => setUiTheme(isStudio ? "classic" : "studio", { autoMode: true })}
+            title={isStudio ? "Switch to Flick Classic theme" : "Switch to Studio theme"}
+            className="w-full flex items-center justify-center xl:justify-between gap-2 px-3 py-2 rounded-xl bg-secondary/60 hover:bg-secondary text-xs font-medium text-muted-foreground hover:text-foreground transition cursor-pointer"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Palette className="w-3.5 h-3.5 text-snap shrink-0" />
+              <span className="hidden xl:inline truncate">
+                {isStudio ? "Studio theme" : "Classic theme"}
+              </span>
+            </span>
+            <span className="hidden xl:inline text-[10px] font-semibold text-snap shrink-0">
+              Switch
+            </span>
+          </button>
+
+          {!isStudio && (
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent("flick:open-command-palette"))}
+              title="Quick Jump & Actions (Ctrl+K)"
+              aria-label="Quick Jump and Actions"
+              className="w-full flex items-center justify-center xl:justify-between gap-2 px-3 py-2 rounded-xl bg-secondary/50 hover:bg-secondary border border-border/80 text-xs text-muted-foreground hover:text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
+            >
+              <span className="flex items-center gap-2">
+                <Search className="w-3.5 h-3.5 text-snap shrink-0" />
+                <span className="hidden xl:inline font-medium">Quick jump</span>
+              </span>
+              <kbd className="hidden xl:inline px-1.5 py-0.5 rounded bg-background border border-border text-[10px] font-mono text-muted-foreground">
+                Ctrl+K
+              </kbd>
+            </button>
+          )}
 
           <PWAInstallButton variant="sidebar" />
 
-          <Link
-            to="/creator"
-            title="About the Creator"
-            className={`w-full flex items-center justify-center xl:justify-start gap-2 px-3 py-1.5 rounded-xl text-xs transition ${
-              isCreatorRoute
-                ? "text-snap font-semibold bg-snap/10"
-                : "text-muted-foreground hover:text-foreground hover:bg-secondary/50"
-            }`}
-          >
-            <User className="w-3.5 h-3.5 shrink-0 text-snap" />
-            <span className="hidden xl:inline truncate">About the Creator</span>
-          </Link>
-
-          <div className="flex items-center justify-center xl:justify-start gap-3 p-2 xl:p-3 rounded-2xl xl:border border-border">
-          <Avatar url={profile?.avatar_url} name={profile?.display_name} size={40} />
-          <div className="hidden xl:block flex-1 min-w-0">
-            <div className="font-semibold truncate text-sm">{profile?.display_name}</div>
-            <div className="text-xs text-muted-foreground truncate">@{profile?.handle}</div>
-          </div>
-          <button
-            onClick={signOut}
-            className="hidden xl:block text-muted-foreground hover:text-foreground"
-            aria-label="Sign out"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-          </div>
+          {isStudio ? (
+            <button
+              type="button"
+              onClick={signOut}
+              className="w-full flex items-center justify-center xl:justify-start gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition cursor-pointer"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span className="hidden xl:inline">Logout</span>
+            </button>
+          ) : (
+            <div className="flex items-center justify-center xl:justify-start gap-3 p-2 xl:p-3 rounded-2xl xl:border border-border">
+              <Avatar url={profile?.avatar_url} name={profile?.display_name} size={40} />
+              <div className="hidden xl:block flex-1 min-w-0">
+                <div className="font-semibold truncate text-sm">{profile?.display_name}</div>
+                <div className="text-xs text-muted-foreground truncate">@{profile?.handle}</div>
+              </div>
+              <button
+                onClick={signOut}
+                className="hidden xl:block text-muted-foreground hover:text-foreground"
+                aria-label="Sign out"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
       </aside>
 
-      {/* Main viewport — the only vertical scroll container */}
-      <main
-        ref={viewportRef}
-        data-app-viewport
-        className={`flex-1 min-w-0 min-h-0 relative overflow-x-hidden no-scrollbar ${
-          isAnonymousRoute ? "bg-[#090a08]" : isCreatorRoute ? "bg-[#050505]" : "bg-background"
-        } ${
-          fullBleed ? "overflow-y-hidden h-full flex flex-col" : "overflow-y-auto"
-        }`}
-      >
+      {/* Right column: fixed non-scrolling top bar(s) above the sole scrollable main viewport */}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-background">
         {/* Offline Audio & Visual Alert Banner */}
         {!isOnline && (
-          <div className="sticky top-0 z-40 bg-amber-500/20 backdrop-blur-xl border-b border-amber-500/40 text-amber-200 text-xs py-2 px-4 flex items-center justify-center gap-2 font-semibold shadow-md">
+          <div className="shrink-0 z-40 bg-amber-500/20 backdrop-blur-xl border-b border-amber-500/40 text-amber-200 text-xs py-2 px-4 flex items-center justify-center gap-2 font-semibold shadow-md">
             <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
             <span>You&rsquo;re offline &mdash; showing cached flicks</span>
           </div>
         )}
 
-        {/* Mobile/tablet top bar — bell & font studio */}
+        {/* Studio Desktop Top Toolbar — sits ABOVE <main> so child sticky headers never collide */}
+        {isStudio && chrome && (
+          <header className="hidden lg:flex shrink-0 z-30 items-center justify-between gap-6 px-8 xl:px-10 py-3.5 bg-background/95 backdrop-blur-md border-b border-border/70">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (pathname !== "/") {
+                  navigate(`/explore${studioQuery.trim() ? `?q=${encodeURIComponent(studioQuery.trim())}` : ""}`);
+                } else {
+                  window.dispatchEvent(new CustomEvent("flick:studio-search", { detail: studioQuery }));
+                }
+              }}
+              className="relative flex-1 max-w-md"
+            >
+              <Search className="w-4 h-4 text-muted-foreground absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={studioQuery}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setStudioQuery(val);
+                  if (pathname === "/") {
+                    window.dispatchEvent(new CustomEvent("flick:studio-search", { detail: val }));
+                  }
+                }}
+                placeholder="Search creators, flicks, or tags…"
+                className="w-full h-10 rounded-full bg-card border border-border pl-11 pr-4 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-snap/30 shadow-xs"
+              />
+            </form>
+
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setInboxOpen(true)}
+                aria-label="Notifications"
+                title="Notifications"
+                className="relative w-10 h-10 rounded-full bg-card border border-border hover:bg-secondary grid place-items-center text-foreground transition cursor-pointer"
+              >
+                <Bell className="w-[18px] h-[18px]" />
+                {formatNavBadge(unread) && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-snap text-snap-foreground text-[10px] font-bold grid place-items-center tabular-nums">
+                    {formatNavBadge(unread)}
+                  </span>
+                )}
+              </button>
+
+              <Link
+                to="/messages"
+                aria-label="Direct Messages"
+                title="Direct Messages"
+                className="relative w-10 h-10 rounded-full bg-card border border-border hover:bg-secondary grid place-items-center text-foreground transition"
+              >
+                <MessageCircle className="w-[18px] h-[18px]" />
+                {formatNavBadge(unreadDMs) && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-snap text-snap-foreground text-[10px] font-bold grid place-items-center tabular-nums">
+                    {formatNavBadge(unreadDMs)}
+                  </span>
+                )}
+              </Link>
+
+              <button
+                type="button"
+                data-coach="coach-create"
+                onClick={() => {
+                  void triggerLightHaptic();
+                  setCreateSheetOpen(true);
+                }}
+                className="h-10 px-5 rounded-full btn-studio-gradient font-semibold text-sm flex items-center gap-2 transition active:scale-[0.98] whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create a post</span>
+              </button>
+            </div>
+          </header>
+        )}
+
+        {/* Mobile/tablet top bar — sits ABOVE <main> so child sticky headers never collide */}
         {chrome && (
-          <div className="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-2.5 bg-background/85 backdrop-blur border-b border-border">
+          <div className="lg:hidden shrink-0 z-30 flex items-center justify-between px-4 py-2.5 bg-background/95 backdrop-blur-md border-b border-border">
             <div className="flex items-center gap-2">
-              <Link to="/" className="font-display text-xl tracking-tight">
-                flick<span className="text-snap">.</span>
+              <Link to="/" className="flex items-center gap-2 whitespace-nowrap">
+                {isStudio ? (
+                  <>
+                    <span className="w-7 h-7 rounded-lg btn-studio-gradient grid place-items-center shrink-0">
+                      <Camera className="w-3.5 h-3.5 text-white" />
+                    </span>
+                    <span className="font-brand-script text-2xl leading-none text-foreground">
+                      flick
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-display text-xl tracking-tight">
+                    flick<span className="text-snap">.</span>
+                  </span>
+                )}
               </Link>
             </div>
             <div className="flex items-center gap-2">
@@ -540,7 +714,7 @@ export function AppShell() {
               <Link
                 to="/anonymous"
                 className={`relative w-9 h-9 rounded-full grid place-items-center transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
-                  isAnonymousRoute ? "bg-snap/20 text-snap" : "bg-secondary text-snap"
+                  isAnonymousRoute ? "bg-snap/20 text-snap" : "bg-secondary text-foreground"
                 }`}
                 aria-label="Anonymous"
                 title="Anonymous"
@@ -576,39 +750,49 @@ export function AppShell() {
             </div>
           </div>
         )}
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={pathname}
-            initial={{ opacity: 0, x: 24 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -24 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className={`w-full overflow-x-hidden ${
-              fullBleed
-                ? "h-full flex flex-col flex-1 min-h-0"
-                : `mx-auto max-w-[640px] lg:max-w-none lg:px-8 xl:px-10 ${chrome ? "pb-28 lg:pb-10" : ""}`
-            }`}
-            drag={chrome && currentIdx >= 0 ? "x" : false}
-            dragDirectionLock
-            dragConstraints={{ left: 0, right: 0 }}
-            dragElastic={0.22}
-            onDragEnd={(_, info) => {
-              const dx = info.offset.x,
-                vx = info.velocity.x;
-              if (currentIdx < 0) return;
-              if ((dx > 80 || vx > 400) && currentIdx > 0) {
-                void triggerLightHaptic();
-                navigate(tabOrder[currentIdx - 1]);
-              } else if ((dx < -80 || vx < -400) && currentIdx < tabOrder.length - 1) {
-                void triggerLightHaptic();
-                navigate(tabOrder[currentIdx + 1]);
-              }
-            }}
-          >
-            <Outlet />
-          </motion.div>
-        </AnimatePresence>
-      </main>
+
+        {/* Main viewport — the only vertical scroll container */}
+        <main
+          ref={viewportRef}
+          data-app-viewport
+          className={`flex-1 min-w-0 min-h-0 relative overflow-x-hidden no-scrollbar bg-background ${
+            fullBleed ? "overflow-y-hidden h-full flex flex-col" : "overflow-y-auto"
+          }`}
+        >
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={pathname}
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -24 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className={`w-full min-w-0 overflow-x-hidden ${
+                fullBleed
+                  ? "h-full flex flex-col flex-1 min-h-0"
+                  : `w-full mx-auto max-w-[640px] lg:max-w-none lg:px-8 xl:px-10 ${chrome ? "pb-28 lg:pb-10" : ""}`
+              }`}
+              drag={chrome && currentIdx >= 0 ? "x" : false}
+              dragDirectionLock
+              dragConstraints={{ left: 0, right: 0 }}
+              dragElastic={0.22}
+              onDragEnd={(_, info) => {
+                const dx = info.offset.x,
+                  vx = info.velocity.x;
+                if (currentIdx < 0) return;
+                if ((dx > 80 || vx > 400) && currentIdx > 0) {
+                  void triggerLightHaptic();
+                  navigate(tabOrder[currentIdx - 1]);
+                } else if ((dx < -80 || vx < -400) && currentIdx < tabOrder.length - 1) {
+                  void triggerLightHaptic();
+                  navigate(tabOrder[currentIdx + 1]);
+                }
+              }}
+            >
+              <Outlet />
+            </motion.div>
+          </AnimatePresence>
+        </main>
+      </div>
 
       {/* Optional right rail — only when there is genuine horizontal room */}
       {showRail && <RightRail />}
@@ -641,13 +825,21 @@ export function AppShell() {
                   >
                     <motion.div
                       whileTap={{ scale: 0.9 }}
-                      className="w-14 h-14 rounded-full grid place-items-center shadow-[0_0_30px_rgba(180,255,80,0.5)] cursor-pointer"
-                      style={{
-                        background:
-                          "radial-gradient(circle at 30% 30%, oklch(0.95 0.18 130), oklch(0.7 0.22 150))",
-                      }}
+                      className={`w-14 h-14 rounded-full grid place-items-center cursor-pointer ${
+                        isStudio
+                          ? "btn-studio-gradient"
+                          : "shadow-[0_0_30px_rgba(180,255,80,0.5)]"
+                      }`}
+                      style={
+                        isStudio
+                          ? undefined
+                          : {
+                              background:
+                                "radial-gradient(circle at 30% 30%, oklch(0.95 0.18 130), oklch(0.7 0.22 150))",
+                            }
+                      }
                     >
-                      <Plus className="w-6 h-6 text-snap-foreground" />
+                      <Plus className={`w-6 h-6 ${isStudio ? "text-white" : "text-snap-foreground"}`} />
                     </motion.div>
                     <span className="text-[9px] uppercase tracking-wider mt-1 text-foreground/80 font-bold">
                       {t.label}
@@ -673,7 +865,13 @@ export function AppShell() {
                 >
                   <motion.div whileTap={{ scale: 0.85 }} className="relative">
                     <t.icon
-                      className={`w-5 h-5 ${active ? "drop-shadow-[0_0_8px_rgba(180,255,80,0.7)]" : ""}`}
+                      className={`w-5 h-5 ${
+                        active
+                          ? isStudio
+                            ? "text-snap"
+                            : "drop-shadow-[0_0_8px_rgba(180,255,80,0.7)]"
+                          : ""
+                      }`}
                     />
                     {t.to === "/messages" && formatNavBadge(unreadDMs) && (
                       <span className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-snap text-snap-foreground text-[9px] font-bold grid place-items-center shadow-sm">
@@ -726,6 +924,7 @@ export function AppShell() {
       <CommandPalette onOpenNotifications={() => setInboxOpen(true)} />
       <GlobalAudioOverlay />
       <PeepingFlickerMascot />
+      <ProfileSettings open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }

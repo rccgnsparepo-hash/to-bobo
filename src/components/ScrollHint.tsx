@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
 /** Interactive scroll helper on desktop: scroll down to explore flicks, or jump back to top. */
 export function ScrollHint() {
+  const { pathname } = useLocation();
   const [scrollTop, setScrollTop] = useState(0);
+  const show = pathname === "/" || pathname === "/explore";
 
   useEffect(() => {
+    if (!show) return;
     const vp = document.querySelector<HTMLElement>("[data-app-viewport]");
     if (!vp) return;
     const onScroll = () => setScrollTop(vp.scrollTop);
     vp.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
     return () => vp.removeEventListener("scroll", onScroll);
-  }, []);
+  }, [show]);
 
   const isAtTop = scrollTop < 160;
 
@@ -26,6 +30,8 @@ export function ScrollHint() {
       vp.scrollTo({ top: 0, behavior: "smooth" });
     }
   }, [isAtTop]);
+
+  if (!show) return null;
 
   return (
     <AnimatePresence>

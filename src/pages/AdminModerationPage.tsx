@@ -68,7 +68,7 @@ export default function AdminModerationPage() {
   });
 
   return (
-    <div className="max-w-4xl mx-auto min-h-screen pb-32 px-4 sm:px-6">
+    <div className="w-full max-w-6xl mx-auto min-h-screen pb-32 px-4 sm:px-6">
       {/* Header */}
       <header className="sticky top-0 z-20 bg-background/90 backdrop-blur-xl border-b border-border/80 -mx-4 sm:-mx-6 px-4 sm:px-6 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3">

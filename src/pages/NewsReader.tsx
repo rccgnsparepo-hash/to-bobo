@@ -60,7 +60,7 @@ export default function NewsReaderPage() {
         <a href={url} target="_blank" rel="noreferrer" className="p-2 text-muted-foreground" aria-label="Open original"><ExternalLink className="w-4 h-4" /></a>
       </header>
       <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-        className="px-5 py-6 pb-40 max-w-2xl mx-auto">
+        className="w-full px-5 py-6 pb-40 max-w-4xl mx-auto">
         <h1 className="font-display text-2xl mb-4 leading-tight">{title}</h1>
         {loading && (
           <div className="space-y-3 animate-pulse">

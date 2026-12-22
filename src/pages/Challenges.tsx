@@ -510,7 +510,7 @@ export default function ChallengesPage() {
         </div>
       </header>
 
-      <main className="max-w-2xl mx-auto p-4 sm:p-6 space-y-6">
+      <main className="w-full max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
         {/* Compact My Arena Standing Strip (Always Visible) */}
         <div className="grid grid-cols-3 gap-2.5">
           <div className="p-3.5 rounded-2xl border border-border/80 bg-card/70 text-center">

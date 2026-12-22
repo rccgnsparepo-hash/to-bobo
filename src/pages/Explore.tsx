@@ -469,7 +469,7 @@ export default function ExplorePage() {
   const isSearching = query.trim().length > 0;
 
   return (
-    <div className="max-w-4xl mx-auto min-h-screen pb-28 px-4 sm:px-6">
+    <div className="w-full max-w-6xl mx-auto min-h-screen pb-28 px-4 sm:px-6">
       {/* Sticky Search Header with 250ms debounce */}
       <div className="sticky top-0 z-30 bg-background/90 backdrop-blur-xl pt-3 pb-2 border-b border-border/80">
         <div className="relative flex items-center">

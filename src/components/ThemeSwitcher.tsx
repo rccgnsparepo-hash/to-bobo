@@ -1,113 +1,85 @@
-import React, { useEffect, useState } from "react";
-import { useAuth } from "@/lib/auth";
-import { supabase } from "@/integrations/supabase/client";
-import THEMES, { applyThemeById, getStoredThemeId, applyTheme } from "@/lib/theme";
+import { Check, Moon, Sun } from "lucide-react";
+import { toast } from "sonner";
+import THEMES from "@/lib/theme";
+import { useThemeMode, useUiTheme } from "@/lib/themeMode";
 
 export function ThemeSwitcher() {
-  const { user } = useAuth();
-  const [selected, setSelected] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    // Initialize from localStorage or DB
-    const local = getStoredThemeId();
-    if (local) {
-      setSelected(local);
-      try { applyThemeById(local); } catch {}
-    }
-
-    // Try to fetch server-side preference when user is present
-    if (user?.id) {
-      (async () => {
-        try {
-          const { data } = await supabase.from("user_settings").select("theme").eq("user_id", user.id).maybeSingle();
-          const serverTheme = (data?.theme as any)?.ui_theme ?? null;
-          if (serverTheme && serverTheme !== local) {
-            setSelected(serverTheme);
-            applyThemeById(serverTheme);
-          }
-        } catch (e) {
-          /* ignore */
-        }
-      })();
-    }
-  }, [user?.id]);
-
-  const choose = (id: string) => {
-    setSelected(id);
-    applyThemeById(id);
-  };
-
-  const persist = async () => {
-    if (!selected || !user?.id) return;
-    setSaving(true);
-    try {
-      const { data } = await supabase.from("user_settings").select("theme").eq("user_id", user.id).maybeSingle();
-      const currentTheme = (data?.theme as Record<string, unknown>) || {};
-      await supabase.from("user_settings").upsert(
-        {
-          user_id: user.id,
-          theme: { ...currentTheme, ui_theme: selected },
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      );
-    } catch (e) {
-      console.warn("Theme save failed", e);
-    } finally {
-      setSaving(false);
-    }
-  };
+  const { uiTheme, setUiTheme } = useUiTheme();
+  const { mode, setMode } = useThemeMode();
 
   return (
-    <div className="space-y-4">
-      <h3 className="font-display text-lg">Appearance</h3>
-      <p className="text-sm text-muted-foreground">Choose a UI template — this will apply colors, spacing and layout hints across the app.</p>
-
-      <div className="grid grid-cols-2 gap-3 mt-3">
-        {THEMES.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => choose(t.id)}
-            className={`relative rounded-xl overflow-hidden border ${selected === t.id ? "border-snap ring-2 ring-snap" : "border-border"} bg-card p-2 text-left`}
-          >
-            <div className="h-32 w-full bg-muted rounded-md overflow-hidden grid place-items-center">
-              {/* Preview image if available */}
-              {t.preview ? (
-                <img src={t.preview} alt={t.name} className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full" style={{ background: `linear-gradient(135deg, ${t.vars["--bg"] || "#eee"}, ${t.vars["--card"] || "#fff"})` }} />
-              )}
-            </div>
-            <div className="mt-2">
-              <div className="flex items-center justify-between">
-                <div className="font-medium">{t.name}</div>
-                {selected === t.id && <div className="text-xs text-snap">Selected</div>}
-              </div>
-              <div className="text-xs text-muted-foreground mt-1">{t.description}</div>
-            </div>
-          </button>
-        ))}
+    <div className="space-y-5">
+      <div>
+        <h3 className="font-display text-lg">Appearance</h3>
+        <p className="text-sm text-muted-foreground mt-0.5">
+          Choose between Flick Classic and Studio. Saved to your account automatically.
+        </p>
       </div>
 
-      <div className="flex items-center gap-3 mt-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {THEMES.map((t) => {
+          const active = uiTheme === t.id;
+          const isStudio = t.id === "studio";
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                setUiTheme(t.id, { autoMode: true });
+                toast.success(`${t.name} theme enabled`);
+              }}
+              className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                active
+                  ? "border-snap ring-2 ring-snap/30 bg-card"
+                  : "border-border bg-card/50 hover:bg-card"
+              }`}
+            >
+              <div
+                className={`h-24 rounded-xl mb-3 p-3 flex items-end ${
+                  isStudio ? "bg-[#050907] border border-emerald-500/25" : "bg-[#090a0c] border border-white/10"
+                }`}
+              >
+                <span
+                  className="h-3 w-16 rounded-full"
+                  style={{ background: t.accentGradient || t.accentHex }}
+                />
+              </div>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-sm text-foreground">{t.name}</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">{t.tagline}</div>
+                </div>
+                {active && <Check className="w-4 h-4 text-snap shrink-0 mt-0.5" />}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
         <button
-          onClick={persist}
-          disabled={!selected || !user}
-          className="px-4 py-2 rounded-xl bg-snap text-white disabled:opacity-50"
+          type="button"
+          onClick={() => setMode("dark")}
+          className={`rounded-2xl border p-3 flex items-center justify-between gap-2 transition cursor-pointer ${
+            mode === "dark" ? "border-snap ring-2 ring-snap/30 bg-card" : "border-border bg-card/50"
+          }`}
         >
-          {saving ? "Saving..." : "Save & Apply"}
+          <span className="flex items-center gap-2 text-sm font-semibold">
+            <Moon className="w-4 h-4 text-snap" /> Dark
+          </span>
+          {mode === "dark" && <Check className="w-4 h-4 text-snap" />}
         </button>
         <button
-          onClick={() => {
-            // revert to default
-            const first = THEMES[0];
-            setSelected(first.id);
-            applyTheme(first);
-          }}
-          className="px-3 py-2 rounded-xl bg-secondary"
+          type="button"
+          onClick={() => setMode("light")}
+          className={`rounded-2xl border p-3 flex items-center justify-between gap-2 transition cursor-pointer ${
+            mode === "light" ? "border-snap ring-2 ring-snap/30 bg-card" : "border-border bg-card/50"
+          }`}
         >
-          Revert
+          <span className="flex items-center gap-2 text-sm font-semibold">
+            <Sun className="w-4 h-4 text-snap" /> Light
+          </span>
+          {mode === "light" && <Check className="w-4 h-4 text-snap" />}
         </button>
       </div>
     </div>

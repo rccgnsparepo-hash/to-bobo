@@ -37,7 +37,7 @@ import { SettingsDetail, type SettingsPanel } from "./settings/SettingsDetail";
 import { useAppPrefs } from "@/lib/appPrefs";
 import { soundEngine } from "@/lib/soundEngine";
 import { notificationAudio } from "@/lib/notificationAudio";
-import { useThemeMode } from "@/lib/themeMode";
+import { useThemeMode, useUiTheme } from "@/lib/themeMode";
 
 type Item = {
   icon: React.ComponentType<{ className?: string }>;
@@ -53,6 +53,7 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
   const { isPremium } = usePremium();
   const { prefs } = useAppPrefs();
   const { mode, setMode } = useThemeMode();
+  const { uiTheme } = useUiTheme();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [panel, setPanel] = useState<SettingsPanel | null>(null);
   const [search, setSearch] = useState("");
@@ -79,7 +80,7 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
         {
           icon: mode === "light" ? Sun : Moon,
           label: "Appearance",
-          sub: mode === "light" ? "Light mode" : "Dark mode",
+          sub: `${uiTheme === "studio" ? "Studio" : "Classic"} · ${mode === "light" ? "Light" : "Dark"}`,
           onClick: () => setPanel("appearance"),
         },
         { icon: RefreshCw, label: "App Refresh", sub: "Refresh files & clear cache", onClick: () => setPanel("updates") },

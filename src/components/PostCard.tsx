@@ -58,6 +58,7 @@ import { isRegularComment, parsePostMeta } from "@/lib/postMeta";
 import { PostText } from "@/components/post/PostText";
 import { QuotedPostPreview } from "@/components/post/QuotedPostPreview";
 import { CommunityNoteBox } from "@/components/post/CommunityNoteBox";
+import { useUiTheme } from "@/lib/themeMode";
 
 export type PostRow = {
   id: string;
@@ -90,6 +91,7 @@ export function PostCard({
 }) {
   const navigate = useNavigate();
   const { user, profile } = useAuth();
+  const { isStudio } = useUiTheme();
   const { isFollowingCategory, toggleFollowCategory } = useInstitutionalNews();
   const [likeCount, setLikeCount] = useState(0);
   const [liked, setLiked] = useState(false);
@@ -484,49 +486,47 @@ export function PostCard({
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", stiffness: 260, damping: 26 }}
-        whileHover={{ y: -2 }}
+        whileHover={{ y: isStudio ? -3 : -2 }}
         onClick={() => navigate(`/post/${post.id}`)}
-        className="px-4 py-3 border-b border-border hover:bg-secondary/20 transition flex gap-3 cursor-pointer"
+        className={
+          isStudio
+            ? "studio-card p-3.5 sm:p-4 transition flex flex-col gap-3 cursor-pointer"
+            : "px-4 py-3 border-b border-border hover:bg-secondary/20 transition flex gap-3 cursor-pointer"
+        }
       >
-        <Link
-          to={post.author?.handle ? `/u/${post.author.handle}` : "#"}
-          onClick={(e) => e.stopPropagation()}
-          className="shrink-0"
-        >
-          <Avatar url={post.author?.avatar_url} name={post.author?.display_name} size={44} />
-        </Link>
-        <div className="flex-1 min-w-0">
-          {isPinned && (
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground mb-1">
-              <Pin className="w-3 h-3 text-snap" />
-              <span>Pinned</span>
-            </div>
-          )}
-          <div className="flex items-center gap-1.5 text-sm">
+        {isStudio ? (
+          <div className="flex items-center gap-2.5">
             <Link
               to={post.author?.handle ? `/u/${post.author.handle}` : "#"}
-              className="font-bold truncate hover:underline flex items-center gap-1.5"
+              onClick={(e) => e.stopPropagation()}
+              className="shrink-0"
             >
-              <span>{post.author?.display_name ?? "Unknown"}</span>
-              {isUserVerified(post.author?.id) && <FlickVerifiedBadge size={14} />}
-              {authorTopRank && <TopFlickerBadge rank={authorTopRank} size="sm" />}
+              <Avatar url={post.author?.avatar_url} name={post.author?.display_name} size={38} />
             </Link>
-            <span className="text-muted-foreground truncate">@{post.author?.handle}</span>
-            <span className="text-muted-foreground">·</span>
-            <span className="text-muted-foreground">
-              {formatDistanceToNowStrict(new Date(post.created_at))}
-            </span>
+            <div className="min-w-0 flex-1">
+              <Link
+                to={post.author?.handle ? `/u/${post.author.handle}` : "#"}
+                onClick={(e) => e.stopPropagation()}
+                className="font-semibold text-[13.5px] leading-tight text-foreground hover:underline flex items-center gap-1 truncate"
+              >
+                <span className="truncate">{post.author?.display_name ?? "Unknown"}</span>
+                {isUserVerified(post.author?.id) && <FlickVerifiedBadge size={13} />}
+              </Link>
+              <div className="text-[11px] text-muted-foreground truncate leading-tight mt-0.5">
+                @{post.author?.handle} · {formatDistanceToNowStrict(new Date(post.created_at))}
+              </div>
+            </div>
             {isAuthor && (
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   setConfirmDeleteOpen(true);
                 }}
-                className="ml-auto p-1 text-muted-foreground hover:text-destructive transition"
+                className="p-1.5 rounded-full text-muted-foreground hover:text-destructive hover:bg-secondary transition"
                 title="Delete this flick"
                 aria-label="Delete this flick"
               >
-                <Trash2 className="w-4 h-4" />
+                <Trash2 className="w-3.5 h-3.5" />
               </button>
             )}
             <button
@@ -534,12 +534,68 @@ export function PostCard({
                 e.stopPropagation();
                 setActionsOpen(true);
               }}
-              className={`${isAuthor ? "ml-1" : "ml-auto"} p-1 text-muted-foreground hover:text-foreground`}
+              className="p-1.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-secondary transition"
               aria-label="More"
             >
               <MoreHorizontal className="w-4 h-4" />
             </button>
           </div>
+        ) : (
+          <Link
+            to={post.author?.handle ? `/u/${post.author.handle}` : "#"}
+            onClick={(e) => e.stopPropagation()}
+            className="shrink-0"
+          >
+            <Avatar url={post.author?.avatar_url} name={post.author?.display_name} size={44} />
+          </Link>
+        )}
+        <div className="flex-1 min-w-0">
+          {isPinned && (
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground mb-1">
+              <Pin className="w-3 h-3 text-snap" />
+              <span>Pinned</span>
+            </div>
+          )}
+          {!isStudio && (
+            <div className="flex items-center gap-1.5 text-sm">
+              <Link
+                to={post.author?.handle ? `/u/${post.author.handle}` : "#"}
+                className="font-bold truncate hover:underline flex items-center gap-1.5"
+              >
+                <span>{post.author?.display_name ?? "Unknown"}</span>
+                {isUserVerified(post.author?.id) && <FlickVerifiedBadge size={14} />}
+                {authorTopRank && <TopFlickerBadge rank={authorTopRank} size="sm" />}
+              </Link>
+              <span className="text-muted-foreground truncate">@{post.author?.handle}</span>
+              <span className="text-muted-foreground">·</span>
+              <span className="text-muted-foreground">
+                {formatDistanceToNowStrict(new Date(post.created_at))}
+              </span>
+              {isAuthor && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirmDeleteOpen(true);
+                  }}
+                  className="ml-auto p-1 text-muted-foreground hover:text-destructive transition"
+                  title="Delete this flick"
+                  aria-label="Delete this flick"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActionsOpen(true);
+                }}
+                className={`${isAuthor ? "ml-1" : "ml-auto"} p-1 text-muted-foreground hover:text-foreground`}
+                aria-label="More"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            </div>
+          )}
           {hasMutedWord && !revealMuted ? (
             <div className="my-2 p-3 rounded-2xl bg-secondary/60 border border-border/80 flex items-center justify-between text-xs">
               <div className="flex items-center gap-2 text-muted-foreground">
@@ -666,7 +722,9 @@ export function PostCard({
                     loop
                     playsInline
                     preload="metadata"
-                    className="rounded-2xl border border-border max-h-[520px] w-full bg-black no-controls"
+                    className={`rounded-2xl w-full bg-black no-controls ${
+                      isStudio ? "aspect-[4/3] object-cover" : "border border-border max-h-[520px]"
+                    }`}
                     onPlay={() => setPlaying(true)}
                     onPause={() => setPlaying(false)}
                   />
@@ -705,7 +763,9 @@ export function PostCard({
                   <img
                     src={mediaSrc}
                     alt={postMeta.altText || ""}
-                    className="rounded-2xl border border-border max-h-[520px] w-full object-cover"
+                    className={`rounded-2xl w-full object-cover ${
+                      isStudio ? "aspect-[4/3]" : "border border-border max-h-[520px]"
+                    }`}
                     loading="lazy"
                   />
                   {postMeta.altText && (
@@ -766,131 +826,194 @@ export function PostCard({
             onCloseComposer={() => setShowNoteComposer(false)}
           />
 
-          <div className="flex items-center gap-5 mt-3 text-muted-foreground text-sm flex-wrap">
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                navigate(`/post/${post.id}`);
-              }}
-              className="flex items-center gap-1.5 hover:text-primary transition"
-              title="View full post and replies"
-            >
-              <MessageCircle className="w-4 h-4" /> {commentCount > 0 && commentCount}
-            </button>
-            <div className="relative" onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                onClick={() => setShowRepostMenu((v) => !v)}
-                className={`flex items-center gap-1.5 transition ${reshared ? "text-emerald-400" : "hover:text-emerald-400"}`}
-                title="Repost or quote"
-              >
-                <Repeat2 className="w-4 h-4" /> {reshareCount > 0 && reshareCount}
-              </button>
-              {showRepostMenu && (
-                <div className="absolute left-0 bottom-7 z-30 w-36 rounded-xl bg-card border border-border shadow-xl p-1 space-y-0.5">
+          <div className={`flex items-center mt-3 text-muted-foreground text-sm ${isStudio ? "gap-3.5" : "gap-5 flex-wrap"}`}>
+            {isStudio ? (
+              <>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleLike();
+                  }}
+                  className={`flex items-center gap-1 transition ${liked ? "text-snap" : "text-foreground/80 hover:text-snap"}`}
+                  aria-label="Like"
+                >
+                  <Heart className={`w-[19px] h-[19px] ${liked ? "fill-current" : ""}`} />
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate(`/post/${post.id}`);
+                  }}
+                  className="flex items-center gap-1 text-foreground/80 hover:text-snap transition"
+                  title="View full post and replies"
+                  aria-label="Comments"
+                >
+                  <MessageCircle className="w-[19px] h-[19px]" />
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShareOpen(true);
+                  }}
+                  className="flex items-center gap-1 text-foreground/80 hover:text-snap transition"
+                  aria-label="Share flick"
+                >
+                  <Send className="w-[18px] h-[18px]" />
+                </button>
+                <button
+                  onClick={handleToggleBookmark}
+                  className={`ml-auto flex items-center gap-1 transition ${
+                    bookmarked ? "text-foreground" : "text-foreground/80 hover:text-foreground"
+                  }`}
+                  title={bookmarked ? "Saved to bookmarks" : "Save to bookmarks"}
+                  aria-label={bookmarked ? "Bookmarked" : "Bookmark"}
+                >
+                  <Bookmark className={`w-[19px] h-[19px] ${bookmarked ? "fill-current" : ""}`} />
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate(`/post/${post.id}`);
+                  }}
+                  className="flex items-center gap-1.5 hover:text-primary transition"
+                  title="View full post and replies"
+                >
+                  <MessageCircle className="w-4 h-4" /> {commentCount > 0 && commentCount}
+                </button>
+                <div className="relative" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowRepostMenu(false);
-                      void toggleReshare();
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-secondary transition"
+                    onClick={() => setShowRepostMenu((v) => !v)}
+                    className={`flex items-center gap-1.5 transition ${reshared ? "text-emerald-400" : "hover:text-emerald-400"}`}
+                    title="Repost or quote"
                   >
-                    <Repeat2 className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>{reshared ? "Undo repost" : "Repost"}</span>
+                    <Repeat2 className="w-4 h-4" /> {reshareCount > 0 && reshareCount}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowRepostMenu(false);
-                      window.dispatchEvent(
-                        new CustomEvent("flick:open-post-modal", {
-                          detail: {
-                            mode: "flick",
-                            quotedPost: {
-                              id: post.id,
-                              content: post.content,
-                              image_url: post.image_url,
-                              media_url: post.media_url,
-                              media_type: post.media_type,
-                              created_at: post.created_at,
-                              author: post.author,
-                            },
-                          },
-                        })
-                      );
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-secondary transition"
-                  >
-                    <Quote className="w-3.5 h-3.5 text-snap" />
-                    <span>Quote</span>
-                  </button>
+                  {showRepostMenu && (
+                    <div className="absolute left-0 bottom-7 z-30 w-36 rounded-xl bg-card border border-border shadow-xl p-1 space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowRepostMenu(false);
+                          void toggleReshare();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-secondary transition"
+                      >
+                        <Repeat2 className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>{reshared ? "Undo repost" : "Repost"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowRepostMenu(false);
+                          window.dispatchEvent(
+                            new CustomEvent("flick:open-post-modal", {
+                              detail: {
+                                mode: "flick",
+                                quotedPost: {
+                                  id: post.id,
+                                  content: post.content,
+                                  image_url: post.image_url,
+                                  media_url: post.media_url,
+                                  media_type: post.media_type,
+                                  created_at: post.created_at,
+                                  author: post.author,
+                                },
+                              },
+                            })
+                          );
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-secondary transition"
+                      >
+                        <Quote className="w-3.5 h-3.5 text-snap" />
+                        <span>Quote</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleLike();
+                  }}
+                  className={`flex items-center gap-1.5 transition ${liked ? "text-rose-500" : "hover:text-rose-500"}`}
+                >
+                  <Heart className={`w-4 h-4 ${liked ? "fill-current" : ""}`} />{" "}
+                  {likeCount > 0 && likeCount}
+                </button>
+                <div onClick={(e) => e.stopPropagation()}>
+                  <Reactions postId={post.id} authorId={post.author?.id} postContent={cleanText} />
+                </div>
+
+                {/* Flick Genuine Views Counter */}
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate(`/post/${post.id}`);
+                  }}
+                  className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition cursor-pointer select-none ml-1"
+                  title={`${viewCount} views on this flick`}
+                >
+                  <Eye className="w-4 h-4 text-muted-foreground/80" />
+                  <span className="text-xs font-semibold tabular-nums">{formatFlickViews(viewCount)}</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowNoteComposer((v) => !v);
+                  }}
+                  className="flex items-center gap-1 hover:text-snap transition ml-auto"
+                  title="Add context note"
+                  aria-label="Add context note"
+                >
+                  <FileText className="w-4 h-4" />
+                </button>
+
+                {/* Bookmark button (private to user) */}
+                <button
+                  onClick={handleToggleBookmark}
+                  className={`flex items-center gap-1.5 transition ${
+                    bookmarked ? "text-snap" : "hover:text-snap"
+                  }`}
+                  title={bookmarked ? "Saved to bookmarks" : "Save to bookmarks"}
+                  aria-label={bookmarked ? "Bookmarked" : "Bookmark"}
+                >
+                  <Bookmark className={`w-4 h-4 ${bookmarked ? "fill-snap" : ""}`} />
+                </button>
+
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShareOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 hover:text-snap transition"
+                  aria-label="Share flick"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+              </>
+            )}
+          </div>
+          {isStudio && (likeCount > 0 || commentCount > 0) && (
+            <div className="mt-2 flex items-center gap-2 text-[11.5px] text-muted-foreground tabular-nums">
+              {likeCount > 0 && (
+                <span className="font-semibold text-foreground">
+                  {likeCount} {likeCount === 1 ? "like" : "likes"}
+                </span>
+              )}
+              {likeCount > 0 && commentCount > 0 && <span>·</span>}
+              {commentCount > 0 && (
+                <span>
+                  {commentCount} {commentCount === 1 ? "comment" : "comments"}
+                </span>
               )}
             </div>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleLike();
-              }}
-              className={`flex items-center gap-1.5 transition ${liked ? "text-rose-500" : "hover:text-rose-500"}`}
-            >
-              <Heart className={`w-4 h-4 ${liked ? "fill-current" : ""}`} />{" "}
-              {likeCount > 0 && likeCount}
-            </button>
-            <div onClick={(e) => e.stopPropagation()}>
-              <Reactions postId={post.id} authorId={post.author?.id} postContent={cleanText} />
-            </div>
-
-            {/* Flick Genuine Views Counter */}
-            <div
-              onClick={(e) => {
-                e.stopPropagation();
-                navigate(`/post/${post.id}`);
-              }}
-              className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition cursor-pointer select-none ml-1"
-              title={`${viewCount} views on this flick`}
-            >
-              <Eye className="w-4 h-4 text-muted-foreground/80" />
-              <span className="text-xs font-semibold">{formatFlickViews(viewCount)}</span>
-            </div>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowNoteComposer((v) => !v);
-              }}
-              className="flex items-center gap-1 hover:text-snap transition ml-auto"
-              title="Add context note"
-              aria-label="Add context note"
-            >
-              <FileText className="w-4 h-4" />
-            </button>
-
-            {/* Bookmark button (private to user) */}
-            <button
-              onClick={handleToggleBookmark}
-              className={`flex items-center gap-1.5 transition ${
-                bookmarked ? "text-snap" : "hover:text-snap"
-              }`}
-              title={bookmarked ? "Saved to bookmarks" : "Save to bookmarks"}
-              aria-label={bookmarked ? "Bookmarked" : "Bookmark"}
-            >
-              <Bookmark className={`w-4 h-4 ${bookmarked ? "fill-snap" : ""}`} />
-            </button>
-
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setShareOpen(true);
-              }}
-              className="flex items-center gap-1.5 hover:text-snap transition"
-              aria-label="Share flick"
-            >
-              <Share2 className="w-4 h-4" />
-            </button>
-          </div>
+          )}
         </div>
         <ShareSheet
           open={shareOpen}

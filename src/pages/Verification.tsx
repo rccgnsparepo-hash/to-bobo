@@ -159,7 +159,7 @@ export default function VerificationPage() {
   const readinessCount = [hasAvatar, hasBio, hasHandle, hasEmail].filter(Boolean).length;
 
   return (
-    <div className="min-h-full max-w-4xl mx-auto px-4 py-8 pb-32">
+    <div className="w-full min-h-full max-w-6xl mx-auto px-4 py-8 pb-32">
       {/* Top Header Bar */}
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
         <button

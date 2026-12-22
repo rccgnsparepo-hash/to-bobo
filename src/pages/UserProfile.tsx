@@ -217,7 +217,7 @@ export default function UserProfilePage() {
   if (!p) return <div className="p-10 text-center text-muted-foreground">Loading profile…</div>;
 
   return (
-    <>
+    <div className="w-full max-w-6xl mx-auto pb-24 bg-background min-h-full">
       <header className="sticky top-0 z-30 bg-background/90 backdrop-blur-xl border-b border-border/80 px-4 py-2.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <Link to="/" className="p-1.5 -ml-1 hover:bg-secondary rounded-full transition text-muted-foreground hover:text-foreground">
@@ -612,6 +612,6 @@ export default function UserProfilePage() {
           targetSnippet={`@${p.handle} (${p.display_name})`}
         />
       )}
-    </>
+    </div>
   );
 }

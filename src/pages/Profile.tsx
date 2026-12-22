@@ -320,7 +320,7 @@ export default function ProfilePage() {
     : "December 2025";
 
   return (
-    <div className="text-foreground max-w-4xl mx-auto pb-24 bg-background min-h-full">
+    <div className="w-full text-foreground max-w-6xl mx-auto pb-24 bg-background min-h-full">
       <ProfileSettings open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       {/* Top Header Bar matching Reference Image 1 */}
@@ -411,15 +411,16 @@ export default function ProfilePage() {
           <div className="flex items-center gap-2">
             <button
               onClick={() => navigate("/space?tab=live")}
-              className="py-1.5 px-4 rounded-full bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs transition active:scale-95 shadow-md flex items-center gap-1.5 border border-white/10"
+              className="py-1.5 px-4 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition active:scale-95 shadow-md flex items-center gap-1.5 border border-emerald-400/30 cursor-pointer"
               title="Go live on Flick Space"
             >
-              <Radio className="w-3.5 h-3.5 animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
+              <Radio className="w-3.5 h-3.5" />
               <span>Go live</span>
             </button>
             <button
               onClick={openEditModal}
-              className="py-1.5 px-5 rounded-full border border-white/20 bg-secondary/80 hover:bg-secondary font-bold text-xs text-foreground transition active:scale-95 shadow-sm"
+              className="py-1.5 px-5 rounded-full border border-border bg-secondary/80 hover:bg-secondary font-bold text-xs text-foreground transition active:scale-95 shadow-sm cursor-pointer"
             >
               Edit profile
             </button>
@@ -564,9 +565,9 @@ export default function ProfilePage() {
       {/* Tab Content Panels */}
       <div className="p-4">
         {tab === "grid" && (
-          <div className="space-y-4">
+          <div className={posts.length === 0 || loadingPosts ? "space-y-4" : "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start"}>
             {loadingPosts ? (
-              <ProfilePostsSkeleton count={2} />
+              <ProfilePostsSkeleton count={3} />
             ) : posts.length === 0 ? (
               <div className="p-12 text-center text-muted-foreground border border-dashed border-border rounded-3xl space-y-2">
                 <p className="font-semibold text-sm">No flicks shared yet</p>
@@ -632,9 +633,9 @@ export default function ProfilePage() {
         )}
 
         {tab === "saved" && (
-          <div className="space-y-4">
+          <div className={savedPosts.length === 0 || loadingSaved ? "space-y-4" : "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start"}>
             {loadingSaved ? (
-              <ProfilePostsSkeleton count={2} />
+              <ProfilePostsSkeleton count={3} />
             ) : savedPosts.length === 0 ? (
               <div className="p-12 text-center text-muted-foreground border border-dashed border-border rounded-3xl">
                 No saved flicks in your collection

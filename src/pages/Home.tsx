@@ -39,6 +39,7 @@ import { LiveWatchView } from "@/components/space/LiveWatchView";
 import type { LiveBroadcastSession } from "@/lib/space/types";
 import { useInstitutionalNews } from "@/context/InstitutionalNewsProvider";
 import type { InstitutionNewsCategoryId } from "@/lib/institutionalNews";
+import { useUiTheme } from "@/lib/themeMode";
 
 const CHIPS = ["Following", "For You", "Trending", "Recent", "News"] as const;
 
@@ -46,6 +47,7 @@ type NewsItem = { id: string; title: string; url: string; source: string; image:
 
 export default function HomePage() {
   const { user } = useAuth();
+  const { isStudio } = useUiTheme();
   const [searchParams, setSearchParams] = useSearchParams();
   const targetPostId = searchParams.get("post") || searchParams.get("p");
   const tabParam = searchParams.get("tab");
@@ -93,6 +95,14 @@ export default function HomePage() {
     }
   }, [tabParam, catParam, newsCategories, setHomeCategoryFilter]);
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    const onStudioSearch = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      setQuery(typeof detail === "string" ? detail : "");
+    };
+    window.addEventListener("flick:studio-search", onStudioSearch);
+    return () => window.removeEventListener("flick:studio-search", onStudioSearch);
+  }, []);
   const [people, setPeople] = useState<{ id: string; handle: string; display_name: string; avatar_url: string | null }[]>([]);
   const [suggested, setSuggested] = useState<{ id: string; handle: string; display_name: string; avatar_url: string | null; bio: string | null }[]>([]);
   const [news, setNews] = useState<NewsItem[]>([]);
@@ -600,14 +610,14 @@ export default function HomePage() {
         />
       )}
 
-      {/* Top Flickers Hall of Fame */}
-      {!searching && <TopFlickersBar />}
+      {/* Top Flickers Hall of Fame (Classic theme) */}
+      {!searching && !isStudio && <TopFlickersBar />}
 
-      {/* Composer */}
-      {!searching && <Composer onPosted={load} />}
+      {/* Composer (Classic theme; Studio uses top Create a post CTA) */}
+      {!searching && !isStudio && <Composer onPosted={load} />}
 
-      {/* Search Bar Capsule with Filter Button */}
-      <div className="px-4 sm:px-6 pt-2 pb-1 relative">
+      {/* Search Bar Capsule with Filter Button (always shown on mobile; hidden on desktop in Studio since top bar has search) */}
+      <div className={`px-4 sm:px-6 pt-2 pb-1 relative ${isStudio ? "lg:hidden" : ""}`}>
         <div className="flex items-center gap-2 bg-secondary/60 backdrop-blur-xl border border-border/70 rounded-full px-4 py-2 focus-within:border-snap/60 focus-within:ring-1 focus-within:ring-snap/30 shadow-inner">
           <Search className="w-4 h-4 text-muted-foreground shrink-0" />
           <input
@@ -915,8 +925,8 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* Featured Carousel (Interactive tap: opens post immediately) */}
-      {!searching && featured.length > 0 && (chip === "For You" || chip === "Trending") && (
+      {/* Featured Carousel (Classic theme) */}
+      {!searching && !isStudio && featured.length > 0 && (chip === "For You" || chip === "Trending") && (
         <section className="px-5 pt-4">
           <div className="flex items-baseline justify-between mb-3">
             <h2 className="font-display text-lg flex items-center gap-1.5">
@@ -1044,9 +1054,9 @@ export default function HomePage() {
       )}
 
       {/* Feed */}
-      <section className="px-2 lg:px-0 pt-4 pb-20">
-        <div className="flex items-baseline justify-between px-3 lg:px-1 mb-2">
-          <h2 className="font-display text-lg">
+      <section className={`${isStudio ? "px-4 sm:px-6 lg:px-0 pt-3 pb-24" : "px-2 lg:px-0 pt-4 pb-20"}`}>
+        <div className={`flex items-baseline justify-between mb-3 ${isStudio ? "px-0" : "px-3 lg:px-1"}`}>
+          <h2 className={`${isStudio ? "text-xl font-semibold tracking-tight text-foreground" : "font-display text-lg"}`}>
             {searching
               ? `Results for "${query}"`
               : homeCategoryFilter === "followed"
@@ -1056,13 +1066,15 @@ export default function HomePage() {
               : homeCategoryFilter !== "none"
               ? newsCategories.find((c) => c.id === homeCategoryFilter)?.label || "News"
               : chip === "Following"
-              ? "Following feed"
+              ? "Following"
               : chip === "Recent"
-              ? "Just posted"
+              ? "Recent"
               : chip === "Trending"
-              ? "Trending now"
+              ? "Trending"
               : chip === "News"
               ? "Institutional News"
+              : isStudio
+              ? "Feed"
               : "For You"}
           </h2>
           <span className="text-xs font-mono tabular-nums text-muted-foreground">
@@ -1115,7 +1127,13 @@ export default function HomePage() {
           </div>
         )}
 
-        <div className="lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-5 lg:items-start space-y-4 lg:space-y-0">
+        <div
+          className={
+            isStudio
+              ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start"
+              : "lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-5 lg:items-start space-y-4 lg:space-y-0"
+          }
+        >
           {ordered.slice(0, visibleCount).map((p) => (
             <div key={p.id} id={`post-${p.id}`} className={targetPostId === p.id ? "ring-2 ring-snap rounded-3xl" : ""}>
               <PostCard post={p} />

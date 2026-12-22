@@ -42,7 +42,7 @@ export default function IntroPage() {
   return (
     <main
       onClick={proceed}
-      className="fixed inset-0 z-[9999] bg-[#070807] text-white flex flex-col items-center justify-center p-6 select-none cursor-pointer"
+      className="fixed inset-0 z-[9999] bg-background text-foreground flex flex-col items-center justify-center p-6 select-none cursor-pointer"
     >
       <motion.div
         initial={{ opacity: 0, scale: 0.94, y: 8 }}
@@ -52,16 +52,16 @@ export default function IntroPage() {
       >
         <div className="relative">
           <div className="absolute -inset-10 rounded-full bg-snap/15 blur-3xl pointer-events-none" />
-          <h1 className="relative font-display text-6xl sm:text-7xl font-black tracking-tight text-white">
+          <h1 className="relative font-display text-6xl sm:text-7xl font-black tracking-tight text-foreground">
             flick<span className="text-snap">.</span>
           </h1>
         </div>
 
-        <p className="mt-2.5 text-sm text-white/55 font-sans">
-          Moments, stories &amp; chats.
+        <p className="mt-2.5 text-sm text-muted-foreground font-sans">
+          Flicks, stories, live spaces &amp; calls.
         </p>
 
-        <div className="mt-8 w-28 h-1 rounded-full bg-white/10 overflow-hidden">
+        <div className="mt-8 w-28 h-1 rounded-full bg-secondary overflow-hidden">
           <motion.div
             initial={{ x: "-100%" }}
             animate={{ x: "0%" }}
@@ -76,7 +76,7 @@ export default function IntroPage() {
             e.stopPropagation();
             proceed();
           }}
-          className="mt-8 inline-flex items-center gap-1.5 text-xs font-semibold text-white/50 hover:text-snap transition"
+          className="mt-8 inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-snap transition"
         >
           <span>Continue</span>
           <ArrowRight className="w-3.5 h-3.5" />
