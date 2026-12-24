@@ -2,40 +2,123 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { readAppPrefs, writeAppPrefs } from "@/lib/appPrefs";
 
+export type ConnectionState = "online" | "reconnecting" | "offline";
+
 const PRESENCE_CHANNEL_NAME = "flick-global-presence";
 const ACTIVE_THRESHOLD_MS = 2 * 60 * 1000; // 2 minutes of recent activity = Online
+const HEARTBEAT_INTERVAL_MS = 18_000;
+const LEAVE_GRACE_MS = 35_000;
 
-// In-memory set of currently online user IDs
+// In-memory state shared across the entire app
 let onlineUserIds = new Set<string>();
-// In-memory map of latest observed activity timestamps (from typing, DMs, broadcasts, reactions)
 const recentActivityMap = new Map<string, number>();
 let presenceChannel: ReturnType<typeof supabase.channel> | null = null;
 let currentTrackingUserId: string | null = null;
 let heartbeatTimer: number | null = null;
+let reconnectTimer: number | null = null;
+let socketStatus: "IDLE" | "SUBSCRIBING" | "SUBSCRIBED" | "ERROR" = "IDLE";
+let backendReachable = typeof navigator !== "undefined" ? navigator.onLine : true;
+let connectionState: ConnectionState = backendReachable ? "online" : "offline";
+let lastPongSentAt = 0;
+
+function computeConnectionState(): ConnectionState {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return "offline";
+  if (!backendReachable && socketStatus !== "SUBSCRIBED") return "offline";
+  if (socketStatus === "SUBSCRIBED" || backendReachable) return "online";
+  return "reconnecting";
+}
 
 function broadcastPresenceUpdate() {
+  connectionState = computeConnectionState();
   if (typeof window === "undefined") return;
   window.dispatchEvent(
     new CustomEvent("flick:presence-update", {
       detail: {
         onlineIds: Array.from(onlineUserIds),
         recentActivity: Object.fromEntries(recentActivityMap.entries()),
+        connectionState,
+        socketStatus,
+        backendReachable,
       },
     })
   );
 }
 
 /**
- * Register that a given user performed a real-time action (sent a message, is typing, etc.).
+ * Ping the backend presence API to verify real Internet reachability AND
+ * synchronize server-side online roster across active app sessions.
+ */
+async function sendBackendHeartbeat(userId: string | null, active = true): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    backendReachable = false;
+    broadcastPresenceUpdate();
+    return false;
+  }
+
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch("/api/presence/heartbeat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      signal: controller.signal,
+      body: JSON.stringify({
+        userId: userId && isOnlinePrivacyEnabled() ? userId : undefined,
+        route: window.location.pathname,
+        visibility: document.visibilityState === "hidden" ? "hidden" : "visible",
+        active: active && isOnlinePrivacyEnabled(),
+      }),
+    });
+    if (!res.ok) {
+      // Endpoint unavailable (e.g. pure static host / Capacitor APK) — rely on Realtime socket
+      if (res.status === 404 || res.status === 405) {
+        backendReachable = navigator.onLine;
+      }
+      return backendReachable;
+    }
+    const data = (await res.json()) as { ok?: boolean; onlineUserIds?: string[] };
+    backendReachable = Boolean(data?.ok !== false);
+    const now = Date.now();
+    if (Array.isArray(data?.onlineUserIds)) {
+      for (const uid of data.onlineUserIds) {
+        if (typeof uid === "string" && uid) {
+          onlineUserIds.add(uid);
+          recentActivityMap.set(uid, now);
+        }
+      }
+    }
+    if (userId && active && isOnlinePrivacyEnabled()) {
+      onlineUserIds.add(userId);
+      recentActivityMap.set(userId, now);
+    }
+    broadcastPresenceUpdate();
+    return true;
+  } catch {
+    // Fallback probe to Supabase URL or keep true if socket is connected
+    if (socketStatus === "SUBSCRIBED") {
+      backendReachable = true;
+    } else if (typeof navigator !== "undefined" && !navigator.onLine) {
+      backendReachable = false;
+    }
+    broadcastPresenceUpdate();
+    return backendReachable;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+/**
+ * Register that a given user performed a real-time action (sent a message, navigated, is typing, etc.).
  * Immediately marks them Online across the entire client.
  */
 export function recordUserActivity(userId: string | null | undefined) {
   if (!userId) return;
+  if (userId === currentTrackingUserId && !isOnlinePrivacyEnabled()) return;
   const now = Date.now();
   recentActivityMap.set(userId, now);
-  if (!onlineUserIds.has(userId)) {
-    onlineUserIds.add(userId);
-  }
+  onlineUserIds.add(userId);
   broadcastPresenceUpdate();
 }
 
@@ -59,19 +142,23 @@ export function setOnlinePrivacyEnabled(enabled: boolean): void {
     if (current.showActivityStatus !== enabled) {
       writeAppPrefs({ ...current, showActivityStatus: enabled });
     }
-    if (presenceChannel && currentTrackingUserId) {
+    if (currentTrackingUserId) {
       if (enabled) {
         recordUserActivity(currentTrackingUserId);
+        void sendBackendHeartbeat(currentTrackingUserId, true);
         void presenceChannel
-          .track({
+          ?.track({
             user_id: currentTrackingUserId,
             online_at: Date.now(),
+            in_app: true,
+            route: typeof window !== "undefined" ? window.location.pathname : "/",
           })
           .catch(() => {});
       } else {
         onlineUserIds.delete(currentTrackingUserId);
         recentActivityMap.delete(currentTrackingUserId);
-        void presenceChannel.untrack().catch(() => {});
+        void sendBackendHeartbeat(currentTrackingUserId, false);
+        void presenceChannel?.untrack().catch(() => {});
       }
     }
     broadcastPresenceUpdate();
@@ -80,17 +167,16 @@ export function setOnlinePrivacyEnabled(enabled: boolean): void {
 
 /**
  * Checks whether a given user is currently online in realtime.
- * WhatsApp-style: Validates internet connectivity + active app session.
+ * Validates internet connectivity + active app session across the entire app (not just chats).
  */
 export function checkIsOnline(uid: string | null | undefined): boolean {
   if (!uid) return false;
-  // If local browser has no internet connection, cannot be online
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     return false;
   }
-  // If checking self and privacy is hidden, report offline
-  if (uid === currentTrackingUserId && !isOnlinePrivacyEnabled()) {
-    return false;
+  if (uid === currentTrackingUserId) {
+    if (!isOnlinePrivacyEnabled()) return false;
+    return computeConnectionState() === "online";
   }
   if (onlineUserIds.has(uid)) return true;
   const lastActive = recentActivityMap.get(uid);
@@ -100,14 +186,20 @@ export function checkIsOnline(uid: string | null | undefined): boolean {
   return false;
 }
 
+export function getConnectionState(): ConnectionState {
+  return computeConnectionState();
+}
+
 /**
- * Initialize presence tracking for the authenticated user.
- * Joins the global presence room and tracks presence state with heartbeat.
+ * Initialize app-wide presence tracking for the authenticated user.
+ * Joins the global presence channel, runs bidirectional ping/pong handshake,
+ * and sends periodic backend internet heartbeats. Safe to call multiple times (idempotent).
  */
 export function initPresenceTracking(userId: string) {
   if (!userId) return () => {};
-  if (currentTrackingUserId === userId && presenceChannel) {
+  if (currentTrackingUserId === userId && presenceChannel && socketStatus !== "ERROR") {
     recordUserActivity(userId);
+    void sendBackendHeartbeat(userId, true);
     return () => {};
   }
 
@@ -121,9 +213,13 @@ export function initPresenceTracking(userId: string) {
     presenceChannel = null;
   }
 
+  socketStatus = "SUBSCRIBING";
+  broadcastPresenceUpdate();
+
   const ch = supabase.channel(PRESENCE_CHANNEL_NAME, {
     config: {
       presence: { key: userId },
+      broadcast: { self: false },
     },
   });
 
@@ -135,19 +231,19 @@ export function initPresenceTracking(userId: string) {
 
       Object.keys(state).forEach((key) => {
         nextSet.add(key);
-        recentActivityMap.set(key, now);
+        recentActivityMap.set(key, Math.max(recentActivityMap.get(key) || 0, now));
         const presences = state[key];
         if (Array.isArray(presences)) {
           presences.forEach((p) => {
             if (p.user_id) {
               nextSet.add(p.user_id);
-              recentActivityMap.set(p.user_id, p.online_at || now);
+              recentActivityMap.set(p.user_id, Math.max(recentActivityMap.get(p.user_id) || 0, p.online_at || now));
             }
           });
         }
       });
 
-      // Also retain users with recent activity within the active threshold
+      // Retain users with recent activity within the active threshold (prevents flapping)
       recentActivityMap.forEach((timestamp, uid) => {
         if (now - timestamp < ACTIVE_THRESHOLD_MS) {
           nextSet.add(uid);
@@ -156,9 +252,52 @@ export function initPresenceTracking(userId: string) {
         }
       });
 
+      // Always keep self online when connected & privacy allows
+      if (isOnlinePrivacyEnabled() && (typeof navigator === "undefined" || navigator.onLine)) {
+        nextSet.add(userId);
+        recentActivityMap.set(userId, now);
+      }
+
       onlineUserIds = nextSet;
       broadcastPresenceUpdate();
     } catch {}
+  };
+
+  const trackSelf = async () => {
+    try {
+      if (!isOnlinePrivacyEnabled()) {
+        onlineUserIds.delete(userId);
+        recentActivityMap.delete(userId);
+        await ch.untrack().catch(() => {});
+        await sendBackendHeartbeat(userId, false);
+        broadcastPresenceUpdate();
+        return;
+      }
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        backendReachable = false;
+        broadcastPresenceUpdate();
+        return;
+      }
+      recordUserActivity(userId);
+      await ch.track({
+        user_id: userId,
+        online_at: Date.now(),
+        in_app: true,
+        route: typeof window !== "undefined" ? window.location.pathname : "/",
+      });
+    } catch {}
+  };
+
+  const emitPing = (event: "presence-ping" | "presence-pong") => {
+    if (!isOnlinePrivacyEnabled()) return;
+    if (socketStatus !== "SUBSCRIBED") return;
+    void ch
+      .send({
+        type: "broadcast",
+        event,
+        payload: { userId, at: Date.now() },
+      })
+      .catch(() => {});
   };
 
   ch.on("presence", { event: "sync" }, syncState);
@@ -168,10 +307,10 @@ export function initPresenceTracking(userId: string) {
     onlineUserIds.add(key);
     recentActivityMap.set(key, now);
     if (Array.isArray(newPresences)) {
-      newPresences.forEach((p: Record<string, any>) => {
+      newPresences.forEach((p: Record<string, unknown>) => {
         if (typeof p?.user_id === "string") {
           onlineUserIds.add(p.user_id);
-          recentActivityMap.set(p.user_id, (typeof p.online_at === "number" ? p.online_at : now));
+          recentActivityMap.set(p.user_id, typeof p.online_at === "number" ? p.online_at : now);
         }
       });
     }
@@ -179,67 +318,106 @@ export function initPresenceTracking(userId: string) {
   });
 
   ch.on("presence", { event: "leave" }, ({ key }) => {
-    // If user had activity in the last 45 seconds, don't flap them immediately to offline
+    if (key === userId && isOnlinePrivacyEnabled() && navigator.onLine) return;
     const last = recentActivityMap.get(key) || 0;
-    if (Date.now() - last > 45000) {
+    if (Date.now() - last > LEAVE_GRACE_MS) {
       onlineUserIds.delete(key);
       broadcastPresenceUpdate();
     }
   });
 
-  // Listen for broadcast presence pings
+  // Bidirectional handshake: when someone joins and pings, everyone currently online pongs back immediately!
   ch.on("broadcast", { event: "presence-ping" }, (payload) => {
     const sender = (payload.payload as { userId?: string })?.userId;
-    if (sender) {
+    if (sender && sender !== userId) {
+      recordUserActivity(sender);
+      const now = Date.now();
+      if (now - lastPongSentAt > 3000) {
+        lastPongSentAt = now;
+        emitPing("presence-pong");
+      }
+    }
+  });
+
+  ch.on("broadcast", { event: "presence-pong" }, (payload) => {
+    const sender = (payload.payload as { userId?: string })?.userId;
+    if (sender && sender !== userId) {
       recordUserActivity(sender);
     }
   });
 
-  const trackSelf = async () => {
-    try {
-      if (!isOnlinePrivacyEnabled()) {
-        onlineUserIds.delete(userId);
-        recentActivityMap.delete(userId);
-        await ch.untrack().catch(() => {});
-        broadcastPresenceUpdate();
-        return;
-      }
-      recordUserActivity(userId);
-      await ch.track({
-        user_id: userId,
-        online_at: Date.now(),
-      });
-    } catch {}
-  };
-
   ch.subscribe(async (status) => {
     if (status === "SUBSCRIBED") {
+      socketStatus = "SUBSCRIBED";
+      backendReachable = true;
       await trackSelf();
-      if (isOnlinePrivacyEnabled()) {
-        try {
-          await ch.send({
-            type: "broadcast",
-            event: "presence-ping",
-            payload: { userId },
-          });
-        } catch {}
+      emitPing("presence-ping");
+      void sendBackendHeartbeat(userId, true);
+      syncState();
+    } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+      socketStatus = "ERROR";
+      broadcastPresenceUpdate();
+      // Auto-retry reconnect after brief backoff if online
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (typeof navigator === "undefined" || navigator.onLine) {
+        reconnectTimer = window.setTimeout(() => {
+          if (currentTrackingUserId === userId) {
+            void sendBackendHeartbeat(userId, true);
+            presenceChannel = null;
+            initPresenceTracking(userId);
+          }
+        }, 5000);
       }
     }
   });
 
   presenceChannel = ch;
 
-  // Periodic heartbeat every 15s to maintain active state and prevent socket timeouts
+  // Immediate backend internet heartbeat on launch
+  void sendBackendHeartbeat(userId, true);
+
+  // Periodic heartbeat to keep server registry + Realtime presence fresh
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   heartbeatTimer = window.setInterval(() => {
-    if (document.visibilityState === "visible") {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      backendReachable = false;
+      broadcastPresenceUpdate();
+      return;
+    }
+    void sendBackendHeartbeat(userId, true);
+    if (socketStatus === "SUBSCRIBED") {
       void trackSelf();
     }
-  }, 15000);
+  }, HEARTBEAT_INTERVAL_MS);
 
   const onWake = () => {
-    void trackSelf();
-    syncState();
+    if (typeof navigator !== "undefined" && navigator.onLine) {
+      backendReachable = true;
+      void trackSelf();
+      void sendBackendHeartbeat(userId, true);
+      emitPing("presence-ping");
+      syncState();
+    } else {
+      backendReachable = false;
+      broadcastPresenceUpdate();
+    }
+  };
+
+  const onOffline = () => {
+    backendReachable = false;
+    broadcastPresenceUpdate();
+  };
+
+  const onPageHide = () => {
+    if (navigator.sendBeacon && isOnlinePrivacyEnabled()) {
+      try {
+        const blob = new Blob(
+          [JSON.stringify({ userId, active: false })],
+          { type: "application/json" }
+        );
+        navigator.sendBeacon("/api/presence/heartbeat", blob);
+      } catch {}
+    }
   };
 
   const onStorageSync = (e: StorageEvent) => {
@@ -253,55 +431,78 @@ export function initPresenceTracking(userId: string) {
   };
 
   window.addEventListener("focus", onWake);
+  window.addEventListener("pageshow", onWake);
   window.addEventListener("online", onWake);
+  window.addEventListener("offline", onOffline);
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("flick:system-resume", onWake);
   document.addEventListener("visibilitychange", onWake);
   window.addEventListener("storage", onStorageSync);
   window.addEventListener("flick:app-prefs-changed", onPrefsSync);
 
   return () => {
     if (heartbeatTimer) clearInterval(heartbeatTimer);
+    if (reconnectTimer) clearTimeout(reconnectTimer);
     window.removeEventListener("focus", onWake);
+    window.removeEventListener("pageshow", onWake);
     window.removeEventListener("online", onWake);
+    window.removeEventListener("offline", onOffline);
+    window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener("flick:system-resume", onWake);
     document.removeEventListener("visibilitychange", onWake);
     window.removeEventListener("storage", onStorageSync);
     window.removeEventListener("flick:app-prefs-changed", onPrefsSync);
 
     if (presenceChannel === ch) {
+      void sendBackendHeartbeat(userId, false);
       void ch.untrack().catch(() => {});
       supabase.removeChannel(ch);
       presenceChannel = null;
       currentTrackingUserId = null;
+      socketStatus = "IDLE";
     }
   };
 }
 
 /**
- * React hook to read the list of currently online users or check a specific user.
+ * React hook to read online users and real-time internet/backend connectivity state.
  */
 export function useOnlinePresence() {
   const [onlineSet, setOnlineSet] = useState<Set<string>>(() => new Set(onlineUserIds));
+  const [connState, setConnState] = useState<ConnectionState>(() => computeConnectionState());
   const [, setTick] = useState(0);
 
   useEffect(() => {
     setOnlineSet(new Set(onlineUserIds));
+    setConnState(computeConnectionState());
 
     const handler = (e: Event) => {
-      const detail = (e as CustomEvent<{ onlineIds: string[] }>).detail;
+      const detail = (
+        e as CustomEvent<{
+          onlineIds?: string[];
+          connectionState?: ConnectionState;
+        }>
+      ).detail;
       if (detail?.onlineIds) {
         setOnlineSet(new Set(detail.onlineIds));
+      }
+      if (detail?.connectionState) {
+        setConnState(detail.connectionState);
+      } else {
+        setConnState(computeConnectionState());
       }
     };
 
     window.addEventListener("flick:presence-update", handler);
-    // Periodic re-evaluation every 5s for smooth expiration of offline users
-    const ticker = setInterval(() => {
+    const ticker = window.setInterval(() => {
       setTick((t) => t + 1);
       setOnlineSet(new Set(onlineUserIds));
+      setConnState(computeConnectionState());
     }, 5000);
 
     return () => {
       window.removeEventListener("flick:presence-update", handler);
-      clearInterval(ticker);
+      window.clearInterval(ticker);
     };
   }, []);
 
@@ -309,5 +510,11 @@ export function useOnlinePresence() {
     return checkIsOnline(uid);
   };
 
-  return { onlineUserIds: onlineSet, isUserOnline };
+  return {
+    onlineUserIds: onlineSet,
+    isUserOnline,
+    connectionState: connState,
+    isConnected: connState === "online",
+    onlineCount: onlineSet.size,
+  };
 }

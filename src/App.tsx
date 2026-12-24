@@ -45,6 +45,7 @@ import { NotificationSoundPrompt } from "@/components/notifications/Notification
 import { GlobalIncomingCallOverlay } from "@/components/chat/GlobalIncomingCallOverlay";
 import { FullPageSkeleton } from "@/components/ui/flick-skeletons";
 import { useThemeMode } from "@/lib/themeMode";
+import { SeoManager } from "@/lib/seo";
 
 const queryClient = new QueryClient();
 
@@ -320,6 +321,7 @@ export default function App() {
             <TenantProvider>
               <InstitutionalNewsProvider>
                 <IntroGate />
+                <SeoManager />
                 <ScrollToTop />
                 <SystemLifeCycle />
                 <NotchNotification />

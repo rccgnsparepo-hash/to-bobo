@@ -5,6 +5,8 @@ import tsconfigPaths from "vite-tsconfig-paths";
 import { VitePWA } from "vite-plugin-pwa";
 import path from "node:path";
 import { handleSecurityMiddleware } from "./src/server/securityApiHandler";
+import { handleGeminiGroundingMiddleware } from "./src/server/geminiGroundingHandler";
+import { handlePresenceMiddleware } from "./src/server/presenceHandler";
 
 function wallpaperApiProxyPlugin() {
   return {
@@ -157,10 +159,58 @@ function registrationSecurityPlugin() {
   };
 }
 
+function geminiGroundingPlugin() {
+  const handler = async (req: any, res: any, next: any) => {
+    try {
+      const handled = await handleGeminiGroundingMiddleware(req, res);
+      if (!handled) {
+        next();
+      }
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  return {
+    name: "gemini-grounding-api",
+    configureServer(server: any) {
+      server.middlewares.use(handler);
+    },
+    configurePreviewServer(server: any) {
+      server.middlewares.use(handler);
+    },
+  };
+}
+
+function presenceApiPlugin() {
+  const handler = async (req: any, res: any, next: any) => {
+    try {
+      const handled = await handlePresenceMiddleware(req, res);
+      if (!handled) {
+        next();
+      }
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  return {
+    name: "flick-presence-api",
+    configureServer(server: any) {
+      server.middlewares.use(handler);
+    },
+    configurePreviewServer(server: any) {
+      server.middlewares.use(handler);
+    },
+  };
+}
+
 export default defineConfig({
   server: { host: "0.0.0.0", port: 3000, allowedHosts: true, hmr: false },
   plugins: [
     registrationSecurityPlugin(),
+    presenceApiPlugin(),
+    geminiGroundingPlugin(),
     wallpaperApiProxyPlugin(),
     react(),
     tailwindcss(),
@@ -180,6 +230,7 @@ export default defineConfig({
         "sw-push.js",
         "OneSignalSDKWorker.js",
         "robots.txt",
+        "sitemap.xml",
       ],
       manifest: false, // we ship /manifest.webmanifest by hand
       workbox: {
@@ -189,7 +240,7 @@ export default defineConfig({
         skipWaiting: true,
         importScripts: ["/sw-push.js"],
         navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/~oauth/, /^\/api\//, /^\/functions\//],
+        navigateFallbackDenylist: [/^\/~oauth/, /^\/api\//, /^\/functions\//, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
         globPatterns: ["**/*.{js,css,html,svg,png,ico,webp,woff2}"],
         // Never let Workbox intercept push or OneSignal SW files — they must be served fresh.
         navigateFallbackAllowlist: [/^(?!\/(OneSignalSDKWorker|sw-push)\.js).*/],

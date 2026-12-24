@@ -293,26 +293,32 @@ export async function notify(input: NotifyInput) {
         window.dispatchEvent(new Event("flick:notifications-updated"));
       }
 
-      void sendSmartNativeNotification({
-        kind: sanitizedInput.kind,
-        title: sanitizedInput.title ?? fallbackTitle,
-        body: sanitizedInput.message ?? "",
-        url: sanitizedInput.url,
-        icon: sanitizedInput.actor?.avatar_url,
-        tag:
-          sanitizedInput.dedupe_id ||
-          `${sanitizedInput.kind}:${sanitizedInput.data ? JSON.stringify(sanitizedInput.data).slice(0, 60) : ""}`,
-        groupKey:
-          sanitizedInput.kind === "message"
-            ? `dm-${actorId || ""}`
-            : `${sanitizedInput.kind}-${sanitizedInput.url || ""}`,
-        urgency:
-          (sanitizedInput.data as { urgency?: string } | undefined)?.urgency === "breaking"
-            ? "critical"
-            : sanitizedInput.kind === "message" || sanitizedInput.kind === "mention"
-              ? "normal"
-              : "low",
-      });
+      const isAppVisible =
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible" &&
+        document.hasFocus();
+      if (!isAppVisible) {
+        void sendSmartNativeNotification({
+          kind: sanitizedInput.kind,
+          title: sanitizedInput.title ?? fallbackTitle,
+          body: sanitizedInput.message ?? "",
+          url: sanitizedInput.url,
+          icon: sanitizedInput.actor?.avatar_url,
+          tag:
+            sanitizedInput.dedupe_id ||
+            `${sanitizedInput.kind}:${sanitizedInput.data ? JSON.stringify(sanitizedInput.data).slice(0, 60) : ""}`,
+          groupKey:
+            sanitizedInput.kind === "message"
+              ? `dm-${actorId || ""}`
+              : `${sanitizedInput.kind}-${sanitizedInput.url || ""}`,
+          urgency:
+            (sanitizedInput.data as { urgency?: string } | undefined)?.urgency === "breaking"
+              ? "critical"
+              : sanitizedInput.kind === "message" || sanitizedInput.kind === "mention"
+                ? "normal"
+                : "low",
+        });
+      }
     }
 
     // 3. Dispatch to external push gateway (Web Push / OneSignal / Android FCM) for OTHER recipients

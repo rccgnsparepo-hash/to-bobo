@@ -244,7 +244,7 @@ export function AudioRoomsView() {
                 </span>
                 <span className="text-xs text-muted-foreground flex items-center gap-1">
                   <Users className="w-3.5 h-3.5" />
-                  <span>{activeRoom.participants.length}</span>
+                  <span>{activeRoom.participants.filter((p) => p.userId !== activeRoom.hostId).length} listening</span>
                 </span>
               </div>
               <h2 className="font-display font-bold text-base sm:text-lg text-foreground mt-0.5">
@@ -463,7 +463,9 @@ export function AudioRoomsView() {
                           </div>
                           <span className="text-muted-foreground font-mono flex items-center gap-1">
                             <Users className="w-3 h-3" />
-                            <span>{room.participants.length} listeners</span>
+                            <span>
+                              {room.participants.filter((p) => p.userId !== room.hostId).length} listening
+                            </span>
                           </span>
                         </div>
                         <h4 className="font-display font-bold text-base text-foreground leading-snug">

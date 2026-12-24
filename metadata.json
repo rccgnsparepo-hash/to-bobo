@@ -1,6 +1,6 @@
 {
   "name": "Flick",
-  "description": "X-style timeline meets Snapchat-style stories, filters, and disappearing chats.",
+  "description": "Share flicks, ephemeral stories, live video spaces, and real-time disappearing chats. Discover nearby events and verify posts with Flick.",
   "permissions": [],
   "capabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

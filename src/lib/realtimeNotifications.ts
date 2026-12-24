@@ -147,8 +147,9 @@ export function initRealtimePushEngine({
   // Ensure service worker is prepped for background notifications
   ensureServiceWorkerRegistration();
 
-  // In-memory deduplication cache to ensure notifications fire exactly once
+  // In-memory deduplication cache (by ID AND short-window content fingerprint) so broadcasts + DB inserts + notifs never spam
   const processedIds = new Map<string, number>();
+  const processedFingerprints = new Map<string, number>();
 
   // Real-time muted chats & muted users cache
   const mutedPeerIds = new Set<string>();
@@ -170,13 +171,26 @@ export function initRealtimePushEngine({
   window.addEventListener("flick:user-muted", onLocalMuteUpdate);
   window.addEventListener("flick:user-unmuted", onLocalMuteUpdate);
 
-  const isDuplicate = (id: string): boolean => {
+  const isDuplicate = (id: string, fingerprint?: string): boolean => {
     const now = Date.now();
     if (processedIds.has(id)) return true;
+    if (fingerprint) {
+      const prevTs = processedFingerprints.get(fingerprint);
+      if (prevTs && now - prevTs < 10000) {
+        processedIds.set(id, now);
+        return true;
+      }
+      processedFingerprints.set(fingerprint, now);
+    }
     processedIds.set(id, now);
-    if (processedIds.size > 200) {
+    if (processedIds.size > 250) {
       for (const [k, t] of processedIds.entries()) {
-        if (now - t > 30000) processedIds.delete(k);
+        if (now - t > 45000) processedIds.delete(k);
+      }
+    }
+    if (processedFingerprints.size > 250) {
+      for (const [k, t] of processedFingerprints.entries()) {
+        if (now - t > 20000) processedFingerprints.delete(k);
       }
     }
     return false;
@@ -196,11 +210,13 @@ export function initRealtimePushEngine({
     senderHandle?: string;
     senderAvatar?: string | null;
   }) => {
-    const messageId = msg.id || `msg-${Date.now()}`;
-    if (isDuplicate(messageId)) return;
-
     const senderId = msg.sender_id || msg.senderId;
     if (!senderId || senderId === userId) return;
+
+    const messageId = msg.id || `msg-${Date.now()}`;
+    const rawPreview = (msg.content || msg.media_type || "").toString().trim().slice(0, 60);
+    const fingerprint = `dm:${senderId}:${rawPreview}`;
+    if (isDuplicate(messageId, rawPreview ? fingerprint : undefined)) return;
 
     // Check if user is looking at this exact conversation in the foreground right now
     const currentPath = getCurrentPath ? getCurrentPath() : (typeof window !== "undefined" ? window.location.pathname : "");
@@ -294,20 +310,22 @@ export function initRealtimePushEngine({
       url: threadUrl,
     });
 
-    // 4. External OS Push Notification (Windows .exe / Android APK / Web SW / Browser)
-    void sendSmartNativeNotification({
-      kind: "message",
-      title: senderName,
-      body: messagePreview,
-      icon: senderAvatar,
-      tag: `dm-${senderId}`,
-      groupKey: `dm-${senderId}`,
-      url: threadUrl,
-      urgency: "normal",
-      onClick: () => {
-        navigate(threadUrl);
-      },
-    });
+    // 4. External OS Push Notification ONLY when backgrounded/unfocused (prevents double-buzzing inside the app)
+    if (!isAppVisible) {
+      void sendSmartNativeNotification({
+        kind: "message",
+        title: senderName,
+        body: messagePreview,
+        icon: senderAvatar,
+        tag: `dm-${senderId}`,
+        groupKey: `dm-${senderId}`,
+        url: threadUrl,
+        urgency: "normal",
+        onClick: () => {
+          navigate(threadUrl);
+        },
+      });
+    }
 
     // 5. Refresh notification inbox state
     window.dispatchEvent(new Event("flick:notifications-updated"));
@@ -551,26 +569,32 @@ export function initRealtimePushEngine({
           void notificationAudio.playNotificationAudio(kind, actorInfo);
         }
 
-        // Smart OS Desktop / Browser notification
-        const urgency =
-          kind === "message" || kind === "mention"
-            ? "normal"
-            : newsMeta?.urgency === "breaking"
-              ? "critical"
-              : "low";
-        void sendSmartNativeNotification({
-          kind,
-          title,
-          body: message,
-          icon: actorInfo?.avatar_url,
-          tag: `notif-${n.id}`,
-          groupKey: `${kind}-${url}`,
-          url,
-          urgency,
-          onClick: () => {
-            navigate(url);
-          },
-        });
+        // Dedupe non-DM alerts by fingerprint too
+        const notifFp = `notif:${kind}:${n.actor_id || "sys"}:${message.slice(0, 60)}`;
+        if (isDuplicate(`fp-${n.id}`, notifFp)) return;
+
+        // Smart OS Desktop / Browser notification ONLY when backgrounded/unfocused (Notch covers foreground)
+        if (!isForegroundVisible) {
+          const urgency =
+            kind === "message" || kind === "mention"
+              ? "normal"
+              : newsMeta?.urgency === "breaking"
+                ? "critical"
+                : "low";
+          void sendSmartNativeNotification({
+            kind,
+            title,
+            body: message,
+            icon: actorInfo?.avatar_url,
+            tag: `notif-${n.id}`,
+            groupKey: `${kind}-${url}`,
+            url,
+            urgency,
+            onClick: () => {
+              navigate(url);
+            },
+          });
+        }
       }
     )
     .subscribe();

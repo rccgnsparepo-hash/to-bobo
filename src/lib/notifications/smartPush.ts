@@ -415,13 +415,15 @@ export async function sendSmartNativeNotification(
     if (isNativePlatform()) {
       const { LocalNotifications } = await import("@capacitor/local-notifications");
       const channelId =
-        kind === "message"
+        kind === "message" || kind === "call"
           ? "messages"
-          : kind === "story"
-            ? "stories"
-            : kind === "like"
-              ? "likes"
-              : "posts";
+          : kind === "news"
+            ? "news"
+            : kind === "story"
+              ? "stories"
+              : kind === "like"
+                ? "likes"
+                : "posts";
       await LocalNotifications.schedule({
         notifications: [
           {

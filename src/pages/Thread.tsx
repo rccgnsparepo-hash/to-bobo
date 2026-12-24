@@ -331,14 +331,14 @@ export default function ThreadPage() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
-  const { isUserOnline } = useOnlinePresence();
+  const { isUserOnline, connectionState } = useOnlinePresence();
   const isOnline = isUserOnline(userId);
 
   const hasRecentMessage = useMemo(() => {
     if (!userId || !msgs.length) return false;
     const latestFromPeer = msgs.filter((m) => m.sender_id === userId).pop();
     if (!latestFromPeer) return false;
-    return Date.now() - new Date(latestFromPeer.created_at).getTime() < 120000;
+    return Date.now() - new Date(latestFromPeer.created_at).getTime() < 180000;
   }, [msgs, userId]);
 
   const [watchingLiveModal, setWatchingLiveModal] = useState<LiveBroadcastSession | null>(null);
@@ -358,8 +358,11 @@ export default function ThreadPage() {
   const peerLiveSession = userId ? SpaceService.getUserLiveSession(userId) : null;
   const peerRoom = userId ? SpaceService.getUserAudioRoom(userId) : null;
 
+  const isPeerInChat = Boolean(userId && inChatUsers.some((u) => u.sender_id === userId));
   const isAnyPeerTyping = activeTypers.length > 0 || peerTyping;
-  const effectiveOnline = isPeerLive || isAnyPeerTyping || isOnline || hasRecentMessage;
+  const effectiveOnline =
+    connectionState !== "offline" &&
+    (isPeerLive || isAnyPeerTyping || isPeerInChat || isOnline || hasRecentMessage);
   const typingRoomId = useMemo(() => (user && userId ? [user.id, userId].sort().join(":") : null), [user, userId]);
 
   useEffect(() => {
@@ -1337,9 +1340,7 @@ export default function ThreadPage() {
     const parts = content.split(urlRegex);
 
     return (
-      <div className={`px-4 py-2 break-words text-[14px] font-normal leading-relaxed select-text cursor-text ${
-        mine ? "text-zinc-100" : "text-slate-900"
-      }`}>
+      <div className="px-4 py-2 break-words text-[14px] font-normal leading-relaxed select-text cursor-text text-inherit">
         {parts.map((part, i) => {
           if (part.match(urlRegex)) {
             return (
@@ -1449,10 +1450,15 @@ export default function ThreadPage() {
                     <Mic className="w-2.5 h-2.5 text-[#C5E863]" />
                     IN AUDIO ROOM
                   </span>
+                ) : connectionState === "offline" ? (
+                  <span className="text-rose-400 font-medium flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+                    No internet
+                  </span>
                 ) : effectiveOnline ? (
                   <span className="text-emerald-400 font-medium flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Online
+                    {isPeerInChat ? "Active in chat" : "Online"}
                   </span>
                 ) : (
                   <span className="text-muted-foreground/75 font-normal flex items-center gap-1">
@@ -1863,7 +1869,7 @@ export default function ThreadPage() {
       {/* Main Message Stream */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 flex flex-col overflow-y-auto px-3 sm:px-4 md:px-6 py-4 space-y-3 min-h-0 overscroll-contain relative z-10"
+        className="flex-1 flex flex-col overflow-y-auto px-3 sm:px-5 py-4 space-y-2.5 min-h-0 overscroll-contain relative z-10"
         style={{ fontSize: `${fontScale}rem` }}
       >
         {/* Spacer that pushes message stream to bottom above the composer when few messages */}
@@ -1997,7 +2003,7 @@ export default function ThreadPage() {
                   </button>
                 )}
 
-                <div className={`relative flex items-end gap-2 max-w-[88%] sm:max-w-[76%] ${mine ? "flex-row-reverse" : "flex-row"}`}>
+                <div className={`relative flex items-end gap-2 w-full max-w-[82%] sm:max-w-[68%] ${mine ? "ml-auto justify-end flex-row-reverse" : "mr-auto justify-start flex-row"}`}>
                   {/* Left Avatar for incoming peer messages with '+' quick action button */}
                   {!mine && (
                     <div className="relative shrink-0 mb-1">
@@ -2140,18 +2146,18 @@ export default function ThreadPage() {
                   {/* Message Bubble - Light White Frosted for Incoming, Deep Cyber Graphite for Outgoing */}
                   <div
                     onDoubleClick={() => setActiveReactionMsgId((curr) => (curr === m.id ? null : m.id))}
-                    className={`overflow-hidden transition-all ${
+                    className={`min-w-[104px] max-w-full overflow-hidden transition-all border ${
                       mine
-                        ? "dm-bubble-outgoing rounded-br-md"
-                        : "dm-bubble-incoming rounded-bl-md"
+                        ? "dm-bubble-outgoing rounded-2xl rounded-br-sm border-white/10"
+                        : "dm-bubble-incoming rounded-2xl rounded-bl-sm border-border/80"
                     }`}
                   >
                     {/* Header inside bubble: Sender name & timestamp */}
                     <div className="flex items-center justify-between px-4 pt-2.5 pb-1 gap-4">
-                      <span className={`text-[11px] font-bold tracking-tight ${mine ? "text-snap" : "text-slate-800"}`}>
+                      <span className={`text-[11px] font-bold tracking-tight ${mine ? "text-snap" : "opacity-90"}`}>
                         {mine ? "You" : other?.display_name || "Friend"}
                       </span>
-                      <span className={`text-[10px] ${mine ? "text-zinc-400" : "text-slate-500"}`}>
+                      <span className="text-[10px] opacity-60">
                         {new Date(m.created_at).toLocaleTimeString([], {
                           hour: "2-digit",
                           minute: "2-digit",
@@ -2272,15 +2278,13 @@ export default function ThreadPage() {
 
                     {/* Media Caption */}
                     {m.content && (m.media_type === "image" || m.media_type === "video") && (
-                      <div className={`px-4 py-1.5 text-xs ${
-                        mine ? "text-zinc-300" : "text-slate-600"
-                      }`}>{m.content}</div>
+                      <div className="px-4 py-1.5 text-xs opacity-85">{m.content}</div>
                     )}
 
                     {/* Bottom Metadata: Read Status Indicator */}
                     <div
                       className={`flex items-center justify-end gap-1 px-3 pb-1.5 text-[10px] ${
-                        mine ? "text-snap/80" : "text-slate-500"
+                        mine ? "text-snap/85" : "opacity-60"
                       }`}
                     >
                       {mine && (
@@ -2447,21 +2451,21 @@ export default function ThreadPage() {
         </div>
       )}
 
-      {/* Full WhatsApp Emoji Keyboard Tray */}
+      {/* Full Emoji Keyboard Tray — elevated above stream and composer so it never underlays */}
       <AnimatePresence>
         {showEmojiPicker && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            className="border-t border-border bg-[#121316] p-2 flex justify-center shadow-2xl relative z-30"
+            className="shrink-0 border-t border-border bg-card p-2 flex justify-center shadow-2xl relative z-50 max-h-[46dvh] overflow-hidden"
           >
             <FullEmojiPicker
               onSelectEmoji={(e) => {
                 setText((prev) => prev + e);
               }}
               onClose={() => setShowEmojiPicker(false)}
-              height={320}
+              height={300}
               width="100%"
             />
           </motion.div>

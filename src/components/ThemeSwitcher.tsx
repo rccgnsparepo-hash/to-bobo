@@ -12,7 +12,7 @@ export function ThemeSwitcher() {
       <div>
         <h3 className="font-display text-lg">Appearance</h3>
         <p className="text-sm text-muted-foreground mt-0.5">
-          Choose between Flick Classic and Studio. Saved to your account automatically.
+          Choose between Flick Classic and Studio for your Flicks, Flickers, and Flicking. Saved to your account automatically.
         </p>
       </div>
 

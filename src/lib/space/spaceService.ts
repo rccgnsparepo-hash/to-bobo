@@ -230,7 +230,7 @@ export class SpaceService {
       id: `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       createdAt: Date.now(),
       status: "live",
-      viewerCount: 1,
+      viewerCount: 0,
       likesCount: 0,
     };
 
@@ -457,8 +457,8 @@ export class SpaceService {
       ...lesson,
       id: `class_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       status: "scheduled",
-      enrolledUserIds: [lesson.hostId],
-      attendanceCount: 1,
+      enrolledUserIds: [],
+      attendanceCount: 0,
       announcements: [
         {
           id: `ann_${Date.now()}`,

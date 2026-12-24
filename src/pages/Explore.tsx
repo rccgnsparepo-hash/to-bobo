@@ -22,6 +22,7 @@ import {
   Film,
   Hash,
   Users,
+  Fingerprint,
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Avatar } from "@/components/Avatar";
@@ -41,9 +42,10 @@ import {
   type InstitutionNewsCategoryId,
 } from "@/lib/institutionalNews";
 import { useInstitutionalNews } from "@/context/InstitutionalNewsProvider";
+import { FyopPanel } from "@/components/explore/FyopPanel";
 
 type SearchTab = "top" | "people" | "posts" | "photos" | "videos" | "tags";
-type ExploreViewTab = "discover" | "news";
+type ExploreViewTab = "discover" | "fyop" | "news";
 type CreatorFilter = "all" | "popular" | "active" | "verified";
 
 type SuggestedAccount = {
@@ -101,9 +103,12 @@ export default function ExplorePage() {
   const initialQuery = searchParams.get("q") || "";
   const [query, setQuery] = useState(initialQuery);
   const [activeTab, setActiveTab] = useState<SearchTab>("top");
-  const [viewTab, setViewTab] = useState<ExploreViewTab>(() =>
-    searchParams.get("tab") === "news" ? "news" : "discover"
-  );
+  const [viewTab, setViewTab] = useState<ExploreViewTab>(() => {
+    const t = searchParams.get("tab");
+    if (t === "news") return "news";
+    if (t === "fyop") return "fyop";
+    return "discover";
+  });
   const [newsCategory, setNewsCategory] = useState<"all" | InstitutionNewsCategoryId>(() => {
     const raw = searchParams.get("cat");
     return INSTITUTION_NEWS_CATEGORIES.some((c) => c.id === raw)
@@ -279,6 +284,8 @@ export default function ExplorePage() {
     const paramTab = searchParams.get("tab");
     if (paramTab === "news") {
       setViewTab("news");
+    } else if (paramTab === "fyop") {
+      setViewTab("fyop");
     } else if (paramTab === "discover") {
       setViewTab("discover");
     }
@@ -538,6 +545,18 @@ export default function ExplorePage() {
               </button>
               <button
                 type="button"
+                onClick={() => selectViewTab("fyop")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                  viewTab === "fyop"
+                    ? "bg-card text-foreground shadow-sm border border-border/60"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Fingerprint className="w-3.5 h-3.5 text-snap" />
+                <span>FYOP</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => selectViewTab("news")}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
                   viewTab === "news"
@@ -546,7 +565,7 @@ export default function ExplorePage() {
                 }`}
               >
                 <Building2 className="w-3.5 h-3.5 text-snap" />
-                <span>Institutional News</span>
+                <span>News Wire</span>
                 {parsedInstitutionalNews.length > 0 && (
                   <span className="text-[10px] font-mono tabular-nums text-snap">
                     {parsedInstitutionalNews.length}
@@ -779,6 +798,11 @@ export default function ExplorePage() {
             </div>
           )}
         </div>
+      )}
+
+      {/* FYOP PATTERN & METADATA FINDER */}
+      {!loading && !isSearching && viewTab === "fyop" && (
+        <FyopPanel posts={discoverPosts} initialQuery={query} />
       )}
 
       {/* INSTITUTIONAL NEWS CATEGORIES HUB */}

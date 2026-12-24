@@ -50,8 +50,19 @@
       );
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
-    <title>Flick — share moments, fast</title>
-    <meta name="description" content="X-style timeline meets Snapchat-style stories, filters, and disappearing chats.">
+    <title>Flick — Fast Social Feed, Stories, Live Spaces &amp; Chats</title>
+    <meta
+      name="description"
+      content="Share flicks, ephemeral stories, live video spaces, and real-time disappearing chats. Discover nearby events and verify posts with Flick."
+    />
+    <meta
+      name="keywords"
+      content="Flick, social media app, disappearing chats, live video spaces, stories, reels, FYOP, real-time messaging, Flick social, creator platform"
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="author" content="Flick" />
+    <meta name="application-name" content="Flick" />
+    <link rel="canonical" href="https://itzflick.vercel.app/" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -67,14 +78,76 @@
     <meta name="apple-mobile-web-app-title" content="Flick" />
     <meta name="mobile-web-app-capable" content="yes" />
 
+    <!-- OpenGraph Social Card -->
     <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary" />
-    <meta property="og:title" content="Flick — share moments, fast">
-  <meta name="twitter:title" content="Flick — share moments, fast">
-  <meta property="og:description" content="X-style timeline meets Snapchat-style stories, filters, and disappearing chats.">
-  <meta name="twitter:description" content="X-style timeline meets Snapchat-style stories, filters, and disappearing chats.">
-  <meta property="og:image" content="https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/6b8a8b41-b438-42a4-8925-7c3e1dac498b/id-preview-25fc8aae--600ed84d-2abb-4a80-b188-e89fabece62d.lovable.app-1778894834578.png">
-  <meta name="twitter:image" content="https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/6b8a8b41-b438-42a4-8925-7c3e1dac498b/id-preview-25fc8aae--600ed84d-2abb-4a80-b188-e89fabece62d.lovable.app-1778894834578.png">
+    <meta property="og:site_name" content="Flick" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://itzflick.vercel.app/" />
+    <meta property="og:title" content="Flick — Fast Social Feed, Stories, Live Spaces &amp; Chats" />
+    <meta
+      property="og:description"
+      content="Share flicks, ephemeral stories, live video spaces, and real-time disappearing chats. Discover nearby events and verify posts with Flick."
+    />
+    <meta property="og:image" content="https://itzflick.vercel.app/icon-512.png" />
+    <meta property="og:image:alt" content="Flick — Fast Social Feed, Stories, Live Spaces and Chats" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Flick — Fast Social Feed, Stories, Live Spaces &amp; Chats" />
+    <meta
+      name="twitter:description"
+      content="Share flicks, ephemeral stories, live video spaces, and real-time disappearing chats. Discover nearby events and verify posts with Flick."
+    />
+    <meta name="twitter:image" content="https://itzflick.vercel.app/icon-512.png" />
+    <meta name="twitter:image:alt" content="Flick Social App Logo" />
+
+    <!-- Schema.org Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "Flick",
+            "url": "https://itzflick.vercel.app/",
+            "logo": "https://itzflick.vercel.app/icon-512.png",
+            "description": "Share flicks, ephemeral stories, live video spaces, and real-time disappearing chats. Discover nearby events and verify posts with Flick."
+          },
+          {
+            "@type": "WebSite",
+            "name": "Flick",
+            "alternateName": ["Flick Social", "ItzFlick"],
+            "url": "https://itzflick.vercel.app/",
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://itzflick.vercel.app/explore?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "name": "Flick",
+            "url": "https://itzflick.vercel.app/",
+            "applicationCategory": "SocialNetworkingApplication",
+            "operatingSystem": "All",
+            "browserRequirements": "Requires JavaScript",
+            "description": "Share flicks, ephemeral stories, live video spaces, and real-time disappearing chats. Discover nearby events and verify posts with Flick.",
+            "featureList": [
+              "Real-time disappearing chats and calls",
+              "Ephemeral stories and interactive video reels",
+              "Live video broadcasts and audio rooms",
+              "FYOP pattern intelligence and post data tree",
+              "Nearby live event discovery"
+            ],
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          }
+        ]
+      }
+    </script>
 </head>
   <body>
     <div id="root"></div>

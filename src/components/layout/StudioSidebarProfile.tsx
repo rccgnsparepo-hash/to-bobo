@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus } from "lucide-react";
+import { MapPin, Plus } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { getFlickerUserIds, getFollowedUserIds, FOLLOWING_EVENT } from "@/lib/follow";
 import { FlickVerifiedBadge } from "@/components/FlickVerifiedBadge";
 import { isUserVerified } from "@/lib/verification";
+import { openNearbyDiscovery, useUserLocation } from "@/lib/location/userLocation";
 
 type MiniHighlight = {
   id: string;
@@ -23,6 +24,7 @@ function formatCompact(n: number): string {
 
 export function StudioSidebarProfile() {
   const { user, profile } = useAuth();
+  const { location } = useUserLocation(user?.id);
   const [postsCount, setPostsCount] = useState(0);
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
@@ -98,6 +100,15 @@ export function StudioSidebarProfile() {
         {isUserVerified(profile.id) && <FlickVerifiedBadge size={14} />}
       </Link>
       <p className="text-xs text-muted-foreground truncate max-w-full">@{profile.handle}</p>
+      <button
+        type="button"
+        onClick={() => openNearbyDiscovery()}
+        className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary/70 hover:bg-secondary border border-border/70 text-[11px] text-muted-foreground hover:text-snap transition max-w-full cursor-pointer"
+        title={location ? "Open live spots around you" : "Set live location & discover nearby"}
+      >
+        <MapPin className="w-3 h-3 text-snap shrink-0" />
+        <span className="truncate">{location ? location.label : "Add live location"}</span>
+      </button>
 
       {/* Flick Stats Row */}
       <div className="w-full grid grid-cols-3 gap-2 mt-4 pt-1">

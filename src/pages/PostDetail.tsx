@@ -21,6 +21,7 @@ import {
   Globe,
   Users,
   Lock,
+  GitBranch,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -54,6 +55,7 @@ import { getFollowedUserIds } from "@/lib/follow";
 import { PostText } from "@/components/post/PostText";
 import { QuotedPostPreview } from "@/components/post/QuotedPostPreview";
 import { CommunityNoteBox } from "@/components/post/CommunityNoteBox";
+import { PostIntelTreeModal } from "@/components/post/PostIntelTreeModal";
 
 export type PostDetailData = {
   id: string;
@@ -101,6 +103,7 @@ export default function PostDetailPage() {
   const [authorFollowingIds, setAuthorFollowingIds] = useState<string[]>([]);
   const [showPolicyMenu, setShowPolicyMenu] = useState(false);
   const [showAltPopover, setShowAltPopover] = useState(false);
+  const [intelOpen, setIntelOpen] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
@@ -159,8 +162,14 @@ export default function PostDetailPage() {
         if (isMounted) {
           setPost(postData);
 
-          // Record genuine view strictly
-          const genuineViews = recordFlickView(postData.id, postData.created_at);
+          // Record genuine view strictly (never counting author viewing own post)
+          const genuineViews = recordFlickView(
+            postData.id,
+            postData.created_at,
+            0,
+            user?.id,
+            postData.author?.id || postData.author_id
+          );
           setViews(genuineViews);
 
           // Check embed
@@ -643,6 +652,16 @@ export default function PostDetailPage() {
             <span className="text-muted-foreground">Replies</span>
           </div>
 
+          <button
+            type="button"
+            onClick={() => setIntelOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-snap/15 hover:bg-snap/25 border border-snap/30 text-xs font-semibold text-snap transition cursor-pointer"
+            title="Inspect post data tree, metadata & cross-platform sightings"
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            <span>Data Tree</span>
+          </button>
+
           {isAuthor && (
             <div className="relative ml-auto">
               <button
@@ -964,6 +983,22 @@ export default function PostDetailPage() {
         onDelete={() => {
           navigate("/");
           toast.success("Post deleted");
+        }}
+      />
+
+      {/* FYOP Animated Post Data Tree & Open-Web Intelligence */}
+      <PostIntelTreeModal
+        open={intelOpen}
+        onClose={() => setIntelOpen(false)}
+        target={{
+          postId: post.id,
+          content: cleanContent,
+          authorId: post.author?.id || post.author_id,
+          authorName: post.author?.display_name,
+          authorHandle: post.author?.handle,
+          mediaUrl: mediaSrc,
+          mediaType: post.media_type,
+          createdAt: post.created_at,
         }}
       />
     </div>

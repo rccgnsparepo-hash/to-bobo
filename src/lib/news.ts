@@ -250,7 +250,11 @@ export function startNewsNotificationChannel(): () => void {
         actor: { id: "news", handle: "news", display_name: fresh.source },
       });
 
-      if (readAppPrefs().newsExternal) {
+      const isAppVisible =
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible" &&
+        document.hasFocus();
+      if (readAppPrefs().newsExternal && !isAppVisible) {
         void sendSmartNativeNotification({
           kind: "news",
           title: wireTitle,

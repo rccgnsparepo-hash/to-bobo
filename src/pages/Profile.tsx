@@ -29,6 +29,14 @@ import {
   VenetianMask,
   Gamepad2,
   Trophy,
+  Info,
+  Phone,
+  Play,
+  Volume2,
+  VolumeX,
+  ChevronLeft,
+  ChevronRight,
+  BadgeCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ProfileSettings } from "@/components/ProfileSettings";
@@ -47,6 +55,8 @@ import {
   PINNED_POST_EVENT,
   setPinnedPostId,
 } from "@/lib/pinnedPost";
+import { MapPin } from "lucide-react";
+import { openNearbyDiscovery, useUserLocation } from "@/lib/location/userLocation";
 
 type Counts = {
   flicks: number;
@@ -72,6 +82,7 @@ const zeroCounts: Counts = {
 
 export default function ProfilePage() {
   const { profile, user, refreshProfile } = useAuth();
+  const { location, loading: locLoading, enableOrRefresh } = useUserLocation(user?.id);
   const { isPremium } = usePremium();
   const navigate = useNavigate();
   const [posts, setPosts] = useState<PostRow[]>([]);
@@ -86,6 +97,8 @@ export default function ProfilePage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [savedPosts, setSavedPosts] = useState<PostRow[]>([]);
+  const [activeReelIdx, setActiveReelIdx] = useState<number | null>(null);
+  const [reelMuted, setReelMuted] = useState(false);
   const [userListModal, setUserListModal] = useState<{
     open: boolean;
     type: "flickers" | "flicking" | "flicks" | "mutuals";
@@ -240,6 +253,22 @@ export default function ProfilePage() {
       alive = false;
     };
   }, [tab, user]);
+
+  // Keep Saved tab synchronized when un-bookmarking inside Profile
+  useEffect(() => {
+    const onBookmarkChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ postId?: string; saved?: boolean }>).detail;
+      if (!detail?.postId) return;
+      if (detail.saved === false) {
+        setSavedPosts((prev) => prev.filter((p) => p.id !== detail.postId));
+        setCounts((prev) => ({ ...prev, saved: Math.max(0, prev.saved - 1) }));
+      } else if (detail.saved === true) {
+        setCounts((prev) => ({ ...prev, saved: prev.saved + 1 }));
+      }
+    };
+    window.addEventListener("flick:bookmarks-changed", onBookmarkChange);
+    return () => window.removeEventListener("flick:bookmarks-changed", onBookmarkChange);
+  }, []);
 
   const uploadAvatar = async (f: File) => {
     if (!user) return;
@@ -455,6 +484,28 @@ export default function ProfilePage() {
                 <Calendar className="w-3.5 h-3.5 text-muted-foreground/80" />
                 <span>Joined {joinedDate}</span>
               </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (location) {
+                    openNearbyDiscovery();
+                    return;
+                  }
+                  try {
+                    const loc = await enableOrRefresh();
+                    toast.success(`Live location set: ${loc.label}`);
+                    openNearbyDiscovery();
+                  } catch (err) {
+                    toast.error((err as Error).message || "Could not get location");
+                  }
+                }}
+                disabled={locLoading}
+                className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-snap transition cursor-pointer disabled:opacity-60"
+                title={location ? "See live spots & concerts around you" : "Share your realtime location"}
+              >
+                <MapPin className="w-3.5 h-3.5 text-snap shrink-0" />
+                <span>{locLoading ? "Locating…" : location ? location.label : "Add live location"}</span>
+              </button>
             </div>
           )}
 
@@ -510,25 +561,29 @@ export default function ProfilePage() {
           </div>
         </div>
 
-        {/* Compact horizontal quick-access strip (Instagram-highlight style, zero heavy cards) */}
+        {/* Quick-access strip with About Creator and all restored Flick features */}
         <div className="mt-5 flex items-center gap-4 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
           {[
+            { to: "/creator", icon: Info, label: "About Creator" },
             { to: "/space", icon: Radio, label: "Live" },
+            { to: "/calls", icon: Phone, label: "Calls" },
+            { to: "/bookmarks", icon: Bookmark, label: "Saved" },
             { to: "/anonymous", icon: VenetianMask, label: "Anon" },
             { to: "/challenges", icon: Trophy, label: "Arena" },
             { to: "/games", icon: Gamepad2, label: "Games" },
             { to: "/creator-insights", icon: BarChart3, label: "Insights" },
+            { to: "/verification", icon: BadgeCheck, label: "Verify" },
           ].map((item) => (
             <button
               key={item.to}
               type="button"
               onClick={() => navigate(item.to)}
-              className="flex flex-col items-center gap-1.5 shrink-0 group active:scale-95 transition"
+              className="flex flex-col items-center gap-1.5 shrink-0 group active:scale-95 transition cursor-pointer"
             >
               <span className="w-12 h-12 rounded-full bg-secondary/70 border border-border/80 group-hover:border-snap/60 group-hover:bg-snap/10 text-foreground group-hover:text-snap grid place-items-center transition">
                 <item.icon className="w-4 h-4" />
               </span>
-              <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition">
+              <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition whitespace-nowrap">
                 {item.label}
               </span>
             </button>
@@ -588,6 +643,7 @@ export default function ProfilePage() {
                   isPinned={p.id === pinnedPostId}
                   onDeleted={() => {
                     setPosts((prev) => prev.filter((x) => x.id !== p.id));
+                    setCounts((prev) => ({ ...prev, flicks: Math.max(0, prev.flicks - 1) }));
                     if (user && p.id === pinnedPostId) {
                       void setPinnedPostId(user.id, null);
                     }
@@ -599,21 +655,42 @@ export default function ProfilePage() {
         )}
 
         {tab === "reels" && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             {reelPosts.length === 0 ? (
-              <div className="col-span-full p-12 text-center text-muted-foreground border border-dashed border-border rounded-3xl">
-                No video reels yet
+              <div className="col-span-full p-12 text-center text-muted-foreground border border-dashed border-border rounded-3xl space-y-2">
+                <p className="font-semibold text-sm">No video reels yet</p>
+                <p className="text-xs">Upload a video flick and play or interact with it right here.</p>
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent("flick:open-post-modal", { detail: { mode: "flick" } }))}
+                  className="mt-2 px-4 py-2 rounded-full bg-snap text-snap-foreground font-bold text-xs cursor-pointer"
+                >
+                  Post a Reel
+                </button>
               </div>
             ) : (
-              reelPosts.map((p) => (
-                <div key={p.id} className="aspect-[9/16] rounded-2xl bg-secondary overflow-hidden relative">
+              reelPosts.map((p, idx) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setActiveReelIdx(idx)}
+                  className="group aspect-[9/16] rounded-2xl bg-secondary overflow-hidden relative text-left border border-border hover:border-snap/60 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-snap"
+                >
                   {p.media_url ? (
                     <video
                       src={p.media_url}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       muted
                       loop
                       playsInline
+                      preload="metadata"
+                      onMouseEnter={(e) => {
+                        void e.currentTarget.play().catch(() => {});
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.pause();
+                        e.currentTarget.currentTime = 0;
+                      }}
                       onError={(e) => {
                         (e.currentTarget as HTMLElement).style.display = "none";
                       }}
@@ -623,10 +700,14 @@ export default function ProfilePage() {
                       Video
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent p-3 flex flex-col justify-end">
-                    <p className="text-xs text-white line-clamp-2">{p.content}</p>
+                  <div className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-black/55 backdrop-blur-sm grid place-items-center text-white group-hover:bg-snap group-hover:text-snap-foreground transition">
+                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                   </div>
-                </div>
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent p-3 flex flex-col justify-end">
+                    <p className="text-xs text-white line-clamp-2 font-medium">{p.content || "Flick Reel"}</p>
+                    <span className="text-[10px] text-white/75 mt-1">Tap to watch & interact</span>
+                  </div>
+                </button>
               ))
             )}
           </div>
@@ -637,8 +718,16 @@ export default function ProfilePage() {
             {loadingSaved ? (
               <ProfilePostsSkeleton count={3} />
             ) : savedPosts.length === 0 ? (
-              <div className="p-12 text-center text-muted-foreground border border-dashed border-border rounded-3xl">
-                No saved flicks in your collection
+              <div className="p-12 text-center text-muted-foreground border border-dashed border-border rounded-3xl space-y-2">
+                <p className="font-semibold text-sm">No saved flicks in your collection</p>
+                <p className="text-xs">Tap the bookmark icon on any flick to save it here.</p>
+                <button
+                  type="button"
+                  onClick={() => navigate("/explore")}
+                  className="mt-2 px-4 py-2 rounded-full bg-snap text-snap-foreground font-bold text-xs cursor-pointer"
+                >
+                  Explore Flicks
+                </button>
               </div>
             ) : (
               savedPosts.map((p) => (
@@ -646,12 +735,129 @@ export default function ProfilePage() {
                   key={p.id}
                   post={p}
                   currentUserId={user?.id}
+                  onDeleted={() => setSavedPosts((prev) => prev.filter((x) => x.id !== p.id))}
                 />
               ))
             )}
           </div>
         )}
       </div>
+
+      {/* Interactive Reel Viewer Modal */}
+      <AnimatePresence>
+        {activeReelIdx !== null && reelPosts[activeReelIdx] && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setActiveReelIdx(null)}
+            className="fixed inset-0 z-[130] bg-black/92 backdrop-blur-md flex items-center justify-center p-2 sm:p-6"
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.94, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-md aspect-[9/16] max-h-[90dvh] bg-black rounded-3xl overflow-hidden border border-white/15 shadow-2xl flex flex-col"
+            >
+              <video
+                key={reelPosts[activeReelIdx].id}
+                src={reelPosts[activeReelIdx].media_url || ""}
+                controls
+                autoPlay
+                loop
+                playsInline
+                muted={reelMuted}
+                className="w-full h-full object-contain bg-black"
+              />
+
+              {/* Top controls */}
+              <div className="absolute top-3 inset-x-3 flex items-center justify-between gap-2 z-20 pointer-events-none">
+                <span className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-[11px] font-bold text-white pointer-events-auto">
+                  Reel {activeReelIdx + 1} / {reelPosts.length}
+                </span>
+                <div className="flex items-center gap-1.5 pointer-events-auto">
+                  <button
+                    type="button"
+                    onClick={() => setReelMuted((m) => !m)}
+                    className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 text-white grid place-items-center transition cursor-pointer"
+                    aria-label={reelMuted ? "Unmute reel" : "Mute reel"}
+                  >
+                    {reelMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveReelIdx(null)}
+                    className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 text-white grid place-items-center transition cursor-pointer"
+                    aria-label="Close reel"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Prev / Next arrows */}
+              {activeReelIdx > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveReelIdx((i) => (i !== null && i > 0 ? i - 1 : i))}
+                  className="absolute left-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 text-white grid place-items-center transition z-20 cursor-pointer"
+                  aria-label="Previous reel"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+              )}
+              {activeReelIdx < reelPosts.length - 1 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveReelIdx((i) => (i !== null && i < reelPosts.length - 1 ? i + 1 : i))}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 text-white grid place-items-center transition z-20 cursor-pointer"
+                  aria-label="Next reel"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
+
+              {/* Bottom caption + quick actions */}
+              <div className="absolute bottom-14 inset-x-0 px-4 py-3 bg-gradient-to-t from-black/90 via-black/50 to-transparent z-10 space-y-2.5">
+                <p className="text-xs text-white/95 line-clamp-2 leading-relaxed">
+                  {reelPosts[activeReelIdx].content || "Flick Reel"}
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = reelPosts[activeReelIdx];
+                      setActiveReelIdx(null);
+                      navigate(`/post/${target.id}`);
+                    }}
+                    className="flex-1 py-2 rounded-xl bg-snap text-snap-foreground text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open &amp; Comment</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const target = reelPosts[activeReelIdx];
+                      await shareOrCopyAppLink({
+                        title: "Watch this Flick Reel",
+                        text: target.content || "Check out this reel on Flick",
+                        url: `${window.location.origin}/post/${target.id}`,
+                        copiedMessage: "Reel link copied!",
+                      });
+                    }}
+                    className="p-2 rounded-xl bg-white/15 hover:bg-white/25 text-white transition cursor-pointer"
+                    aria-label="Share reel"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Comprehensive Edit Profile Modal Dialog */}
       <AnimatePresence>

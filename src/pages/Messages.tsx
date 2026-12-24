@@ -91,7 +91,7 @@ export default function MessagesPage() {
   const [listMode, setListMode] = useState<"chats" | "calls">("chats");
   const { pathname } = useLocation();
   const showList = pathname === "/messages";
-  const { isUserOnline } = useOnlinePresence();
+  const { isUserOnline, connectionState } = useOnlinePresence();
 
   // Real stories from Supabase
   const [realStoryGroups, setRealStoryGroups] = useState<StoryGroup[]>([]);
@@ -549,13 +549,54 @@ export default function MessagesPage() {
                 name={profile?.display_name || "Me"}
                 size={34}
               />
-              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-background" />
+              <span
+                className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-background ${
+                  connectionState === "online"
+                    ? "bg-emerald-400"
+                    : connectionState === "reconnecting"
+                    ? "bg-amber-400 animate-pulse"
+                    : "bg-rose-500"
+                }`}
+                title={
+                  connectionState === "online"
+                    ? "Online"
+                    : connectionState === "reconnecting"
+                    ? "Connecting…"
+                    : "Offline"
+                }
+              />
             </Link>
 
-            {/* Flick Brand Logo & Title in Center */}
-            <div className="flex items-center justify-center gap-1.5 font-display text-xl font-bold tracking-tight text-foreground">
-              <span>flick</span>
-              <span className="w-2 h-2 rounded-full bg-snap inline-block" />
+            {/* Flick Brand Logo & Real-time Status in Center */}
+            <div className="flex flex-col items-center justify-center leading-none">
+              <div className="flex items-center justify-center gap-1.5 font-display text-xl font-bold tracking-tight text-foreground">
+                <span>flick</span>
+                <span className="w-2 h-2 rounded-full bg-snap inline-block" />
+              </div>
+              <span
+                className={`text-[10px] font-medium mt-0.5 flex items-center gap-1 ${
+                  connectionState === "online"
+                    ? "text-emerald-400"
+                    : connectionState === "reconnecting"
+                    ? "text-amber-400"
+                    : "text-rose-400"
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    connectionState === "online"
+                      ? "bg-emerald-400"
+                      : connectionState === "reconnecting"
+                      ? "bg-amber-400 animate-pulse"
+                      : "bg-rose-400"
+                  }`}
+                />
+                {connectionState === "online"
+                  ? "Online"
+                  : connectionState === "reconnecting"
+                  ? "Connecting…"
+                  : "Offline"}
+              </span>
             </div>
 
             {/* Right Action Icons: Add Friends & New Chat */}

@@ -63,7 +63,7 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true
   );
   const [unreadChat, setUnreadChat] = useState(0);
-  const [viewerCount, setViewerCount] = useState(1);
+  const [viewerCount, setViewerCount] = useState(0);
   const [likesCount, setLikesCount] = useState(0);
 
   // Live chat & reactions
@@ -201,7 +201,9 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
             };
           });
           setParticipants(list);
-          setViewerCount(Math.max(1, list.length));
+          // STRICT RULE: Host NEVER counts as a viewer watching their own live stream
+          const realViewers = list.filter((p) => !p.isHost && p.userId !== session.hostId);
+          setViewerCount(realViewers.length);
         })
         .subscribe(async (status) => {
           if (status === "SUBSCRIBED") {
@@ -253,7 +255,7 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
         setSidebarTab("chat");
         setUnreadChat(0);
         setLikesCount(0);
-        setViewerCount(1);
+        setViewerCount(0);
         setIsScreenSharing(false);
         setFitMode("contain");
         setCurrentSession(session);
@@ -329,7 +331,7 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
       setIsBroadcasting(true);
       setIsScreenSharing(false);
       setFitMode("contain");
-      setViewerCount(session.viewerCount || 1);
+      setViewerCount(Math.max(0, session.viewerCount || 0));
       setLikesCount(session.likesCount || 0);
 
       if (rtcEngineRef.current) rtcEngineRef.current.close();
@@ -1054,7 +1056,7 @@ export function LiveBroadcastView({ onJoinAsViewer, onRequestGoLiveModal }: Prop
                     </span>
                   </p>
                   <p className="text-[11px] text-zinc-400">
-                    {activeSessions.find((s) => s.hostId === user?.id)?.viewerCount || 1} watching
+                    {activeSessions.find((s) => s.hostId === user?.id)?.viewerCount || 0} watching
                   </p>
                 </div>
               </div>

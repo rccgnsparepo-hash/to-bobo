@@ -1,19 +1,17 @@
 // Single-init OneSignal orchestrator for the Capacitor native shell.
-// Web preview is a no-op — web push continues to run through src/lib/push.ts.
+// Web preview is a no-op — web push continues to run through src/lib/webPush.ts.
 //
 // Lifecycle:
 //   App launch → Capacitor ready → initOneSignal() (once) → requestPermission
-//     → subscription id → login(externalUserId) after auth
+//     → subscription id → optIn() → login(externalUserId) after auth
+//     → tap (cold-start OR warm) → queue/dispatch route into React Router
+//     → resume → re-verify alias + optIn + subscription sync
 //     → sign-out → logout()
-//
-// Click handler resolves the payload to a route and hands it to the router
-// via `window.flick:notification-open` (AppShell listens and calls navigate).
 import { isNativePlatform } from "./platform";
 import { ensureNotificationChannels } from "./channels";
 import { ONESIGNAL_APP_ID } from "@/config/onesignal";
 import { supabase } from "@/integrations/supabase/client";
-import { payloadToPath, type NotifPayload } from "./deepLink";
-import { toast } from "sonner";
+import { payloadToPath, queuePendingDeepLink, type NotifPayload } from "./deepLink";
 
 type OneSignalStatic = {
   initialize: (appId: string) => void;
@@ -27,6 +25,8 @@ type OneSignalStatic = {
   User: {
     pushSubscription: {
       getIdAsync: () => Promise<string | null | undefined>;
+      getOptedInAsync?: () => Promise<boolean>;
+      optIn?: () => void;
       addEventListener: (event: "change", cb: (ev: unknown) => void) => void;
     };
     addTag: (key: string, value: string) => void;
@@ -39,6 +39,27 @@ type OneSignalStatic = {
 let initPromise: Promise<OneSignalStatic | null> | null = null;
 let currentExternalId: string | null = null;
 let clickHandlerBound = false;
+let resumeHandlerBound = false;
+
+async function resolveOneSignalPlugin(): Promise<OneSignalStatic | null> {
+  try {
+    const win = window as unknown as {
+      OneSignal?: OneSignalStatic;
+      plugins?: { OneSignal?: OneSignalStatic };
+    };
+    if (typeof win.plugins?.OneSignal?.initialize === "function") return win.plugins.OneSignal;
+    if (typeof win.OneSignal?.initialize === "function") return win.OneSignal;
+
+    const mod = (await import("onesignal-cordova-plugin")) as unknown as {
+      default?: Partial<OneSignalStatic>;
+    } & Partial<OneSignalStatic>;
+    const candidate = mod?.default ?? mod;
+    if (typeof candidate?.initialize === "function") return candidate as OneSignalStatic;
+  } catch (e) {
+    console.warn("[onesignal] plugin resolution failed", e);
+  }
+  return null;
+}
 
 /** Initialize the OneSignal SDK exactly once. Returns the plugin, or null on web/no-config. */
 export function initOneSignal(): Promise<OneSignalStatic | null> {
@@ -50,43 +71,101 @@ export function initOneSignal(): Promise<OneSignalStatic | null> {
       return null;
     }
     try {
-      const mod = (await import("onesignal-cordova-plugin")) as unknown as { default?: OneSignalStatic } & OneSignalStatic;
-      const OneSignal = (mod.default ?? mod) as OneSignalStatic;
+      await ensureNotificationChannels();
+
+      const OneSignal = await resolveOneSignalPlugin();
+      if (!OneSignal) {
+        console.warn("[onesignal] native plugin not available on this build");
+        return null;
+      }
+
       OneSignal.initialize(ONESIGNAL_APP_ID);
 
-      // Foreground: show the OS notification AND surface a toast + refresh hint.
+      // Foreground: suppress duplicate OS toast when active — realtimeNotifications renders Notch banner.
+      // Still broadcast refresh hints so badges & inbox update immediately.
       OneSignal.Notifications.addEventListener("foregroundWillDisplay", (raw) => {
         try {
-          const ev = raw as { notification?: { title?: string; body?: string; additionalData?: NotifPayload }; preventDefault?: () => void };
-          const n = ev?.notification;
-          if (n?.title || n?.body) {
-            toast(n?.title ?? "New notification", { description: n?.body ?? undefined });
+          const ev = raw as {
+            notification?: { title?: string; body?: string; additionalData?: NotifPayload };
+            preventDefault?: () => void;
+          };
+          const isVisible =
+            typeof document !== "undefined" &&
+            document.visibilityState === "visible" &&
+            document.hasFocus();
+          if (isVisible) {
+            ev?.preventDefault?.();
           }
-          // Broadcast so the affected screen can refetch.
-          window.dispatchEvent(new CustomEvent("flick:notification-received", { detail: n?.additionalData ?? {} }));
+          const n = ev?.notification;
+          window.dispatchEvent(
+            new CustomEvent("flick:notification-received", { detail: n?.additionalData ?? {} }),
+          );
           window.dispatchEvent(new Event("flick:notifications-updated"));
-        } catch (e) { console.warn("[onesignal] foreground handler failed", e); }
+        } catch (e) {
+          console.warn("[onesignal] foreground handler failed", e);
+        }
       });
 
-      // Tap handler: route into the app once.
+      // Tap handler: queue path for cold-start AND dispatch immediately for warm taps.
       if (!clickHandlerBound) {
         clickHandlerBound = true;
         OneSignal.Notifications.addEventListener("click", (raw) => {
           try {
-            const ev = raw as { notification?: { additionalData?: NotifPayload; launchURL?: string } };
+            const ev = raw as {
+              notification?: { additionalData?: NotifPayload; launchURL?: string };
+            };
             const data = ev?.notification?.additionalData ?? {};
-            const path = payloadToPath(data) ?? (ev?.notification?.launchURL ? new URL(ev.notification.launchURL, "http://l").pathname : null);
+            const path =
+              payloadToPath(data) ??
+              (ev?.notification?.launchURL
+                ? (() => {
+                    try {
+                      const u = new URL(ev.notification.launchURL, "https://itzflick.vercel.app");
+                      return u.pathname + u.search + u.hash;
+                    } catch {
+                      return ev.notification.launchURL;
+                    }
+                  })()
+                : null);
             if (path) {
+              queuePendingDeepLink(path);
               window.dispatchEvent(new CustomEvent("flick:notification-open", { detail: { path } }));
             }
-          } catch (e) { console.warn("[onesignal] click handler failed", e); }
+          } catch (e) {
+            console.warn("[onesignal] click handler failed", e);
+          }
         });
       }
 
       // Persist subscription id changes back to Supabase for server-side targeting.
-      OneSignal.User.pushSubscription.addEventListener("change", () => { void syncSubscriptionId(); });
+      OneSignal.User.pushSubscription.addEventListener("change", () => {
+        void syncSubscriptionId();
+      });
 
-      await ensureNotificationChannels();
+      OneSignal.Notifications.addEventListener("permissionChange", () => {
+        try {
+          OneSignal.User.pushSubscription.optIn?.();
+        } catch {
+          /* noop */
+        }
+        void syncSubscriptionId();
+      });
+
+      if (!resumeHandlerBound) {
+        resumeHandlerBound = true;
+        window.addEventListener("flick:system-resume", () => {
+          try {
+            if (currentExternalId) {
+              OneSignal.login(currentExternalId);
+              OneSignal.User.pushSubscription.optIn?.();
+              void syncSubscriptionId();
+            }
+          } catch {
+            /* noop */
+          }
+        });
+      }
+
       return OneSignal;
     } catch (e) {
       console.warn("[onesignal] initialize failed", e);
@@ -96,12 +175,21 @@ export function initOneSignal(): Promise<OneSignalStatic | null> {
   return initPromise;
 }
 
-/** Request the OS notification permission. Safe to call repeatedly. */
+/** Request the OS notification permission and opt the device into push delivery. */
 export async function requestPushPermission(): Promise<boolean> {
   const OneSignal = await initOneSignal();
   if (!OneSignal) return false;
   try {
-    return await OneSignal.Notifications.requestPermission(true);
+    const granted = await OneSignal.Notifications.requestPermission(true);
+    if (granted) {
+      try {
+        OneSignal.User.pushSubscription.optIn?.();
+      } catch {
+        /* noop */
+      }
+      void syncSubscriptionId();
+    }
+    return granted;
   } catch (e) {
     console.warn("[onesignal] requestPermission failed", e);
     return false;
@@ -112,22 +200,50 @@ export async function requestPushPermission(): Promise<boolean> {
 export async function loginPushUser(userId: string) {
   const OneSignal = await initOneSignal();
   if (!OneSignal) return;
-  if (currentExternalId === userId) return;
   try {
     if (currentExternalId && currentExternalId !== userId) {
       OneSignal.logout();
     }
     OneSignal.login(userId);
+    try {
+      OneSignal.User.pushSubscription.optIn?.();
+    } catch {
+      /* noop */
+    }
     currentExternalId = userId;
-    // Defer permission prompt slightly so Home renders and never races LocalNotifications on Android 13+.
+
+    // Tag platform for clean debugging/targeting in OneSignal dashboard
+    try {
+      OneSignal.User.addTag("platform", "android");
+      OneSignal.User.addTag("app", "flick");
+    } catch {
+      /* noop */
+    }
+
+    // Defer permission prompt slightly so Home renders smoothly on Android 13+.
     window.setTimeout(() => {
       try {
-        void OneSignal.Notifications.requestPermission(false).catch(() => {});
+        void OneSignal.Notifications.requestPermission(false)
+          .then((granted) => {
+            if (granted) {
+              try {
+                OneSignal.User.pushSubscription.optIn?.();
+              } catch {
+                /* noop */
+              }
+              void syncSubscriptionId();
+            }
+          })
+          .catch(() => {});
       } catch {
         /* noop */
       }
-    }, 1800);
+    }, 1500);
+
+    // Sync subscription ID immediately and retry as OneSignal v5 provisions asynchronously
     await syncSubscriptionId();
+    window.setTimeout(() => void syncSubscriptionId(), 4000);
+    window.setTimeout(() => void syncSubscriptionId(), 9000);
   } catch (e) {
     console.warn("[onesignal] login failed", e);
   }
@@ -138,11 +254,11 @@ export async function logoutPushUser() {
   const OneSignal = await initOneSignal();
   if (!OneSignal) return;
   try {
-    // Best-effort cleanup: remove our push_subscriptions row for the local endpoint.
     if (currentExternalId) {
       const subId = await OneSignal.User.pushSubscription.getIdAsync().catch(() => null);
       if (subId) {
-        await supabase.from("push_subscriptions")
+        await supabase
+          .from("push_subscriptions")
           .delete()
           .eq("user_id", currentExternalId)
           .eq("endpoint", `onesignal:${subId}`);

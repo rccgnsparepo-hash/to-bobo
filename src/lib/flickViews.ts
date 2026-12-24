@@ -39,12 +39,22 @@ export function getFlickViews(postId: string, _createdAt?: string, _likeCount: n
 }
 
 /**
- * Increment view count for a flick strictly once per session when rendered or viewed.
- * No synthetic bonuses, 100% genuine user count.
+ * Increment view count for a flick strictly once per session when viewed by someone else.
+ * STRICT RULE: Never counts the author viewing their own flick!
  */
-export function recordFlickView(postId: string, createdAt?: string, likeCount: number = 0): number {
+export function recordFlickView(
+  postId: string,
+  createdAt?: string,
+  likeCount: number = 0,
+  viewerUserId?: string | null,
+  authorId?: string | null
+): number {
   if (!postId) return 0;
   const current = getFlickViews(postId, createdAt, likeCount);
+
+  if (viewerUserId && authorId && viewerUserId === authorId) {
+    return current;
+  }
 
   if (sessionViewed.has(postId)) {
     return current;

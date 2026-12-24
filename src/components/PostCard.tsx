@@ -24,6 +24,8 @@ import {
   Lock,
   Users,
   Pin,
+  ShieldCheck,
+  GitBranch,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -58,6 +60,8 @@ import { isRegularComment, parsePostMeta } from "@/lib/postMeta";
 import { PostText } from "@/components/post/PostText";
 import { QuotedPostPreview } from "@/components/post/QuotedPostPreview";
 import { CommunityNoteBox } from "@/components/post/CommunityNoteBox";
+import { PostFactCheckModal } from "@/components/post/PostFactCheckModal";
+import { PostIntelTreeModal } from "@/components/post/PostIntelTreeModal";
 import { useUiTheme } from "@/lib/themeMode";
 
 export type PostRow = {
@@ -117,6 +121,8 @@ export function PostCard({
   const [showRepostMenu, setShowRepostMenu] = useState(false);
   const [showAltPopover, setShowAltPopover] = useState(false);
   const [showNoteComposer, setShowNoteComposer] = useState(false);
+  const [factCheckOpen, setFactCheckOpen] = useState(false);
+  const [intelOpen, setIntelOpen] = useState(false);
 
   const parsedContent = parsePostMeta(post.content);
   const cleanText = parsedContent.text;
@@ -198,7 +204,7 @@ export function PostCard({
   };
 
   useEffect(() => {
-    const v = recordFlickView(post.id, post.created_at, likeCount);
+    const v = recordFlickView(post.id, post.created_at, likeCount, user?.id, post.author?.id);
     setViewCount(v);
     const onViewsUpdate = (e: Event) => {
       const d = (e as CustomEvent).detail;
@@ -208,7 +214,7 @@ export function PostCard({
     };
     window.addEventListener("flick:view-count-updated", onViewsUpdate);
     return () => window.removeEventListener("flick:view-count-updated", onViewsUpdate);
-  }, [post.id, post.created_at, likeCount]);
+  }, [post.id, post.created_at, likeCount, user?.id, post.author?.id]);
 
   const authorTopRank = getUserTopRank(post.author?.id);
 
@@ -922,9 +928,35 @@ export function PostCard({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setShowNoteComposer((v) => !v);
+                    setIntelOpen(true);
                   }}
                   className="flex items-center gap-1 hover:text-snap transition ml-auto"
+                  title="FYOP Data Tree · Metadata & cross-platform sightings"
+                  aria-label="Inspect post data tree and open-web sightings"
+                >
+                  <GitBranch className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFactCheckOpen(true);
+                  }}
+                  className="flex items-center gap-1 hover:text-snap transition"
+                  title="Verify with Google Search & check origin"
+                  aria-label="Verify post with Google Search"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowNoteComposer((v) => !v);
+                  }}
+                  className="flex items-center gap-1 hover:text-snap transition"
                   title="Add context note"
                   aria-label="Add context note"
                 >
@@ -973,6 +1005,27 @@ export function PostCard({
           authorId={post.author?.id}
           authorHandle={post.author?.handle}
           postContent={cleanText}
+        />
+        <PostFactCheckModal
+          open={factCheckOpen}
+          onClose={() => setFactCheckOpen(false)}
+          content={cleanText}
+          authorHandle={post.author?.handle}
+          mediaUrl={mediaSrc}
+        />
+        <PostIntelTreeModal
+          open={intelOpen}
+          onClose={() => setIntelOpen(false)}
+          target={{
+            postId: post.id,
+            content: cleanText,
+            authorId: post.author?.id,
+            authorName: post.author?.display_name,
+            authorHandle: post.author?.handle,
+            mediaUrl: mediaSrc,
+            mediaType: post.media_type,
+            createdAt: post.created_at,
+          }}
         />
       </motion.article>
 

@@ -35,7 +35,7 @@ interface Props {
 
 export function LiveWatchView({ session, onClose }: Props) {
   const { user, profile } = useAuth();
-  const [viewerCount, setViewerCount] = useState(session.viewerCount || 1);
+  const [viewerCount, setViewerCount] = useState(Math.max(0, session.viewerCount || 0));
   const [likesCount, setLikesCount] = useState(session.likesCount || 0);
   const [isMuted, setIsMuted] = useState(false);
   const [fitMode, setFitMode] = useState<"contain" | "cover">("contain");
@@ -151,8 +151,12 @@ export function LiveWatchView({ session, onClose }: Props) {
         setHostSharingScreen(Boolean(payload?.isScreenSharing));
       })
       .on("presence", { event: "sync" }, () => {
-        const state = ch.presenceState();
-        setViewerCount(Math.max(1, Object.keys(state).length));
+        const state = ch.presenceState() as Record<string, { userId?: string; isHost?: boolean }[]>;
+        const nonHostViewers = Object.entries(state).filter(([key, metas]) => {
+          const m = metas?.[0];
+          return key !== session.hostId && m?.userId !== session.hostId && !m?.isHost;
+        });
+        setViewerCount(nonHostViewers.length);
       })
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") {

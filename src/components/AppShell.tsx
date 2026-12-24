@@ -55,7 +55,9 @@ import { setNotchActiveUserId } from "@/lib/notchNotification";
 import { PWAInstallButton } from "./pwa/PWAInstallButton";
 import { clearThemeModeCloudUser, syncThemeModeFromCloud, useUiTheme } from "@/lib/themeMode";
 import { ProfileSettings } from "./ProfileSettings";
+import { NearbyPulseManager } from "./location/NearbyPulseManager";
 import { isNativePlatform } from "@/lib/native/platform";
+import { initPresenceTracking, recordUserActivity, useOnlinePresence } from "@/lib/presence";
 
 export const formatNavBadge = (count: number): string | null => {
   if (!count || count <= 0) return null;
@@ -88,17 +90,31 @@ export function AppShell() {
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [quotedPost, setQuotedPost] = useState<QuotedPostData | null>(null);
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
+  const { connectionState } = useOnlinePresence();
   const { isStudio, setUiTheme } = useUiTheme();
 
   useHomeCameraSwipe();
 
   useEffect(() => {
     videoPlaybackManager.pauseAll();
-  }, [pathname]);
+    if (user?.id) {
+      recordUserActivity(user.id);
+    }
+  }, [pathname, user?.id]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    return initPresenceTracking(user.id);
+  }, [user?.id]);
 
   useEffect(() => {
     return initOfflineEngine(setIsOnline);
   }, []);
+
+  // Keep local banner synchronized with verified backend/socket connectivity
+  useEffect(() => {
+    setIsOnline(connectionState !== "offline");
+  }, [connectionState]);
 
   useEffect(() => {
     const handleOpenPost = (e: Event) => {
@@ -695,7 +711,7 @@ export function AppShell() {
 
         {/* Mobile/tablet top bar — sits ABOVE <main> so child sticky headers never collide */}
         {chrome && (
-          <div className="xl:hidden shrink-0 z-30 flex items-center justify-between px-4 sm:px-6 py-2.5 bg-background/95 backdrop-blur-md border-b border-border">
+          <div className="xl:hidden shrink-0 z-30 flex items-center justify-between px-4 sm:px-6 pb-2.5 safe-area-top bg-background/95 backdrop-blur-md border-b border-border">
             <div className="flex items-center gap-2">
               <Link to="/" className="flex items-center gap-2 whitespace-nowrap">
                 {isStudio ? (
@@ -928,6 +944,7 @@ export function AppShell() {
       <CommandPalette onOpenNotifications={() => setInboxOpen(true)} />
       <GlobalAudioOverlay />
       <PeepingFlickerMascot />
+      <NearbyPulseManager />
       <ProfileSettings open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
