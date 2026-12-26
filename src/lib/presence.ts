@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { readAppPrefs, writeAppPrefs } from "@/lib/appPrefs";
+import { apiUrl } from "@/lib/apiBase";
 
 export type ConnectionState = "online" | "reconnecting" | "offline";
 
@@ -20,6 +21,11 @@ let socketStatus: "IDLE" | "SUBSCRIBING" | "SUBSCRIBED" | "ERROR" = "IDLE";
 let backendReachable = typeof navigator !== "undefined" ? navigator.onLine : true;
 let connectionState: ConnectionState = backendReachable ? "online" : "offline";
 let lastPongSentAt = 0;
+let activeSubscribers = 0;
+let channelGeneration = 0;
+let lifecycleListenersBound = false;
+let cleanupLifecycleListeners: (() => void) | null = null;
+const initializedChannels = new WeakSet<object>();
 
 function computeConnectionState(): ConnectionState {
   if (typeof navigator !== "undefined" && !navigator.onLine) return "offline";
@@ -59,7 +65,7 @@ async function sendBackendHeartbeat(userId: string | null, active = true): Promi
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 5000);
   try {
-    const res = await fetch("/api/presence/heartbeat", {
+    const res = await fetch(apiUrl("/api/presence/heartbeat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
@@ -197,33 +203,56 @@ export function getConnectionState(): ConnectionState {
  */
 export function initPresenceTracking(userId: string) {
   if (!userId) return () => {};
-  if (currentTrackingUserId === userId && presenceChannel && socketStatus !== "ERROR") {
-    recordUserActivity(userId);
-    void sendBackendHeartbeat(userId, true);
-    return () => {};
-  }
 
+  const isSameUser = currentTrackingUserId === userId;
+  activeSubscribers += 1;
   currentTrackingUserId = userId;
   recordUserActivity(userId);
 
-  if (presenceChannel) {
+  const trackSelf = async (ch: ReturnType<typeof supabase.channel> | null = presenceChannel) => {
     try {
-      supabase.removeChannel(presenceChannel);
+      if (!isOnlinePrivacyEnabled()) {
+        onlineUserIds.delete(userId);
+        recentActivityMap.delete(userId);
+        await ch?.untrack().catch(() => {});
+        await sendBackendHeartbeat(userId, false);
+        broadcastPresenceUpdate();
+        return;
+      }
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        backendReachable = false;
+        broadcastPresenceUpdate();
+        return;
+      }
+      recordUserActivity(userId);
+      if (ch && ch.state === "joined") {
+        await ch.track({
+          user_id: userId,
+          online_at: Date.now(),
+          in_app: true,
+          route: typeof window !== "undefined" ? window.location.pathname : "/",
+        });
+      }
     } catch {}
-    presenceChannel = null;
-  }
+  };
 
-  socketStatus = "SUBSCRIBING";
-  broadcastPresenceUpdate();
+  const emitPing = (
+    ch: ReturnType<typeof supabase.channel> | null,
+    event: "presence-ping" | "presence-pong",
+  ) => {
+    if (!ch || !isOnlinePrivacyEnabled()) return;
+    if (ch.state !== "joined" && socketStatus !== "SUBSCRIBED") return;
+    void ch
+      .send({
+        type: "broadcast",
+        event,
+        payload: { userId, at: Date.now() },
+      })
+      .catch(() => {});
+  };
 
-  const ch = supabase.channel(PRESENCE_CHANNEL_NAME, {
-    config: {
-      presence: { key: userId },
-      broadcast: { self: false },
-    },
-  });
-
-  const syncState = () => {
+  const syncState = (ch: ReturnType<typeof supabase.channel> | null = presenceChannel) => {
+    if (!ch) return;
     try {
       const state = ch.presenceState<{ user_id?: string; online_at?: number }>();
       const nextSet = new Set<string>();
@@ -263,203 +292,280 @@ export function initPresenceTracking(userId: string) {
     } catch {}
   };
 
-  const trackSelf = async () => {
-    try {
-      if (!isOnlinePrivacyEnabled()) {
-        onlineUserIds.delete(userId);
-        recentActivityMap.delete(userId);
-        await ch.untrack().catch(() => {});
-        await sendBackendHeartbeat(userId, false);
-        broadcastPresenceUpdate();
-        return;
+  const connectChannel = async (gen: number, forceReset = false) => {
+    if (gen !== channelGeneration || currentTrackingUserId !== userId) return;
+
+    // Look for any existing channel with the same global presence topic
+    const topic = `realtime:${PRESENCE_CHANNEL_NAME}`;
+    const existingList = supabase.getChannels().filter((c) => c.topic === topic);
+
+    if (forceReset && existingList.length > 0) {
+      for (const old of existingList) {
+        try {
+          await old.untrack().catch(() => {});
+          await supabase.removeChannel(old);
+        } catch {}
       }
+      presenceChannel = null;
+      if (gen !== channelGeneration || currentTrackingUserId !== userId) return;
+    }
+
+    // Re-check after optional async cleanup
+    const liveExisting = supabase.getChannels().find((c) => c.topic === topic);
+    if (
+      liveExisting &&
+      (liveExisting.state === "joined" || liveExisting.state === "joining" || initializedChannels.has(liveExisting))
+    ) {
+      presenceChannel = liveExisting;
+      if (liveExisting.state === "joined") {
+        socketStatus = "SUBSCRIBED";
+        backendReachable = true;
+        await trackSelf(liveExisting);
+        emitPing(liveExisting, "presence-ping");
+        syncState(liveExisting);
+      } else {
+        socketStatus = "SUBSCRIBING";
+      }
+      broadcastPresenceUpdate();
+      return;
+    }
+
+    socketStatus = "SUBSCRIBING";
+    broadcastPresenceUpdate();
+
+    const ch = supabase.channel(PRESENCE_CHANNEL_NAME, {
+      config: {
+        presence: { key: userId },
+        broadcast: { self: false },
+      },
+    });
+
+    // Hard safety guard: never attach presence listeners if supabase-js returned an already-subscribed channel
+    const alreadySubscribed =
+      ch.state === "joined" || ch.state === "joining" || initializedChannels.has(ch);
+
+    if (!alreadySubscribed) {
+      initializedChannels.add(ch);
+
+      ch.on("presence", { event: "sync" }, () => syncState(ch));
+
+      ch.on("presence", { event: "join" }, ({ key, newPresences }) => {
+        const now = Date.now();
+        onlineUserIds.add(key);
+        recentActivityMap.set(key, now);
+        if (Array.isArray(newPresences)) {
+          newPresences.forEach((p: Record<string, unknown>) => {
+            if (typeof p?.user_id === "string") {
+              onlineUserIds.add(p.user_id);
+              recentActivityMap.set(p.user_id, typeof p.online_at === "number" ? p.online_at : now);
+            }
+          });
+        }
+        broadcastPresenceUpdate();
+      });
+
+      ch.on("presence", { event: "leave" }, ({ key }) => {
+        if (
+          key === userId &&
+          isOnlinePrivacyEnabled() &&
+          (typeof navigator === "undefined" || navigator.onLine)
+        ) {
+          return;
+        }
+        const last = recentActivityMap.get(key) || 0;
+        if (Date.now() - last > LEAVE_GRACE_MS) {
+          onlineUserIds.delete(key);
+          broadcastPresenceUpdate();
+        }
+      });
+
+      // Bidirectional handshake: when someone joins and pings, everyone currently online pongs back immediately!
+      ch.on("broadcast", { event: "presence-ping" }, (payload) => {
+        const sender = (payload.payload as { userId?: string })?.userId;
+        if (sender && sender !== userId) {
+          recordUserActivity(sender);
+          const now = Date.now();
+          if (now - lastPongSentAt > 3000) {
+            lastPongSentAt = now;
+            emitPing(ch, "presence-pong");
+          }
+        }
+      });
+
+      ch.on("broadcast", { event: "presence-pong" }, (payload) => {
+        const sender = (payload.payload as { userId?: string })?.userId;
+        if (sender && sender !== userId) {
+          recordUserActivity(sender);
+        }
+      });
+
+      presenceChannel = ch;
+
+      ch.subscribe(async (status) => {
+        if (gen !== channelGeneration || presenceChannel !== ch) return;
+        if (status === "SUBSCRIBED") {
+          socketStatus = "SUBSCRIBED";
+          backendReachable = true;
+          await trackSelf(ch);
+          emitPing(ch, "presence-ping");
+          void sendBackendHeartbeat(userId, true);
+          syncState(ch);
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          socketStatus = "ERROR";
+          broadcastPresenceUpdate();
+          // Auto-retry reconnect after brief backoff by cleanly removing old channel first
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          if (typeof navigator === "undefined" || navigator.onLine) {
+            reconnectTimer = window.setTimeout(() => {
+              if (currentTrackingUserId === userId && activeSubscribers > 0) {
+                void sendBackendHeartbeat(userId, true);
+                const nextGen = ++channelGeneration;
+                void connectChannel(nextGen, true);
+              }
+            }, 5000);
+          }
+        }
+      });
+    } else {
+      presenceChannel = ch;
+      if (ch.state === "joined") {
+        socketStatus = "SUBSCRIBED";
+        backendReachable = true;
+        await trackSelf(ch);
+        emitPing(ch, "presence-ping");
+        syncState(ch);
+      }
+    }
+  };
+
+  // Start or reuse global presence channel
+  if (!isSameUser || !presenceChannel || socketStatus === "ERROR") {
+    const gen = ++channelGeneration;
+    void connectChannel(gen, !isSameUser || socketStatus === "ERROR");
+  } else {
+    void trackSelf(presenceChannel);
+    emitPing(presenceChannel, "presence-ping");
+  }
+
+  // Immediate backend internet heartbeat on launch
+  void sendBackendHeartbeat(userId, true);
+
+  // Bind global lifecycle listeners & heartbeat timer strictly once while subscribers exist
+  if (!lifecycleListenersBound) {
+    lifecycleListenersBound = true;
+
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = window.setInterval(() => {
+      const uid = currentTrackingUserId;
+      if (!uid) return;
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         backendReachable = false;
         broadcastPresenceUpdate();
         return;
       }
-      recordUserActivity(userId);
-      await ch.track({
-        user_id: userId,
-        online_at: Date.now(),
-        in_app: true,
-        route: typeof window !== "undefined" ? window.location.pathname : "/",
-      });
-    } catch {}
-  };
-
-  const emitPing = (event: "presence-ping" | "presence-pong") => {
-    if (!isOnlinePrivacyEnabled()) return;
-    if (socketStatus !== "SUBSCRIBED") return;
-    void ch
-      .send({
-        type: "broadcast",
-        event,
-        payload: { userId, at: Date.now() },
-      })
-      .catch(() => {});
-  };
-
-  ch.on("presence", { event: "sync" }, syncState);
-
-  ch.on("presence", { event: "join" }, ({ key, newPresences }) => {
-    const now = Date.now();
-    onlineUserIds.add(key);
-    recentActivityMap.set(key, now);
-    if (Array.isArray(newPresences)) {
-      newPresences.forEach((p: Record<string, unknown>) => {
-        if (typeof p?.user_id === "string") {
-          onlineUserIds.add(p.user_id);
-          recentActivityMap.set(p.user_id, typeof p.online_at === "number" ? p.online_at : now);
-        }
-      });
-    }
-    broadcastPresenceUpdate();
-  });
-
-  ch.on("presence", { event: "leave" }, ({ key }) => {
-    if (key === userId && isOnlinePrivacyEnabled() && navigator.onLine) return;
-    const last = recentActivityMap.get(key) || 0;
-    if (Date.now() - last > LEAVE_GRACE_MS) {
-      onlineUserIds.delete(key);
-      broadcastPresenceUpdate();
-    }
-  });
-
-  // Bidirectional handshake: when someone joins and pings, everyone currently online pongs back immediately!
-  ch.on("broadcast", { event: "presence-ping" }, (payload) => {
-    const sender = (payload.payload as { userId?: string })?.userId;
-    if (sender && sender !== userId) {
-      recordUserActivity(sender);
-      const now = Date.now();
-      if (now - lastPongSentAt > 3000) {
-        lastPongSentAt = now;
-        emitPing("presence-pong");
+      void sendBackendHeartbeat(uid, true);
+      if (socketStatus === "SUBSCRIBED") {
+        void trackSelf(presenceChannel);
       }
-    }
-  });
+    }, HEARTBEAT_INTERVAL_MS);
 
-  ch.on("broadcast", { event: "presence-pong" }, (payload) => {
-    const sender = (payload.payload as { userId?: string })?.userId;
-    if (sender && sender !== userId) {
-      recordUserActivity(sender);
-    }
-  });
-
-  ch.subscribe(async (status) => {
-    if (status === "SUBSCRIBED") {
-      socketStatus = "SUBSCRIBED";
-      backendReachable = true;
-      await trackSelf();
-      emitPing("presence-ping");
-      void sendBackendHeartbeat(userId, true);
-      syncState();
-    } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-      socketStatus = "ERROR";
-      broadcastPresenceUpdate();
-      // Auto-retry reconnect after brief backoff if online
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (typeof navigator === "undefined" || navigator.onLine) {
-        reconnectTimer = window.setTimeout(() => {
-          if (currentTrackingUserId === userId) {
-            void sendBackendHeartbeat(userId, true);
-            presenceChannel = null;
-            initPresenceTracking(userId);
-          }
-        }, 5000);
+    const onWake = () => {
+      const uid = currentTrackingUserId;
+      if (!uid) return;
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        backendReachable = true;
+        void trackSelf(presenceChannel);
+        void sendBackendHeartbeat(uid, true);
+        emitPing(presenceChannel, "presence-ping");
+        syncState(presenceChannel);
+      } else {
+        backendReachable = false;
+        broadcastPresenceUpdate();
       }
-    }
-  });
+    };
 
-  presenceChannel = ch;
-
-  // Immediate backend internet heartbeat on launch
-  void sendBackendHeartbeat(userId, true);
-
-  // Periodic heartbeat to keep server registry + Realtime presence fresh
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
-  heartbeatTimer = window.setInterval(() => {
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
+    const onOffline = () => {
       backendReachable = false;
       broadcastPresenceUpdate();
-      return;
-    }
-    void sendBackendHeartbeat(userId, true);
-    if (socketStatus === "SUBSCRIBED") {
-      void trackSelf();
-    }
-  }, HEARTBEAT_INTERVAL_MS);
+    };
 
-  const onWake = () => {
-    if (typeof navigator !== "undefined" && navigator.onLine) {
-      backendReachable = true;
-      void trackSelf();
-      void sendBackendHeartbeat(userId, true);
-      emitPing("presence-ping");
-      syncState();
-    } else {
-      backendReachable = false;
-      broadcastPresenceUpdate();
-    }
-  };
+    const onPageHide = () => {
+      const uid = currentTrackingUserId;
+      if (uid && navigator.sendBeacon && isOnlinePrivacyEnabled()) {
+        try {
+          const blob = new Blob(
+            [JSON.stringify({ userId: uid, active: false })],
+            { type: "application/json" }
+          );
+          navigator.sendBeacon(apiUrl("/api/presence/heartbeat"), blob);
+        } catch {}
+      }
+    };
 
-  const onOffline = () => {
-    backendReachable = false;
-    broadcastPresenceUpdate();
-  };
+    const onStorageSync = (e: StorageEvent) => {
+      if (e.key === ONLINE_PRIVACY_KEY || e.key === "flick:app-prefs") {
+        void trackSelf(presenceChannel);
+      }
+    };
 
-  const onPageHide = () => {
-    if (navigator.sendBeacon && isOnlinePrivacyEnabled()) {
-      try {
-        const blob = new Blob(
-          [JSON.stringify({ userId, active: false })],
-          { type: "application/json" }
-        );
-        navigator.sendBeacon("/api/presence/heartbeat", blob);
-      } catch {}
-    }
-  };
+    const onPrefsSync = () => {
+      void trackSelf(presenceChannel);
+    };
 
-  const onStorageSync = (e: StorageEvent) => {
-    if (e.key === ONLINE_PRIVACY_KEY || e.key === "flick:app-prefs") {
-      void trackSelf();
-    }
-  };
+    window.addEventListener("focus", onWake);
+    window.addEventListener("pageshow", onWake);
+    window.addEventListener("online", onWake);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("flick:system-resume", onWake);
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("storage", onStorageSync);
+    window.addEventListener("flick:app-prefs-changed", onPrefsSync);
 
-  const onPrefsSync = () => {
-    void trackSelf();
-  };
+    cleanupLifecycleListeners = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      window.removeEventListener("focus", onWake);
+      window.removeEventListener("pageshow", onWake);
+      window.removeEventListener("online", onWake);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("flick:system-resume", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("storage", onStorageSync);
+      window.removeEventListener("flick:app-prefs-changed", onPrefsSync);
+      lifecycleListenersBound = false;
+      cleanupLifecycleListeners = null;
+    };
+  }
 
-  window.addEventListener("focus", onWake);
-  window.addEventListener("pageshow", onWake);
-  window.addEventListener("online", onWake);
-  window.addEventListener("offline", onOffline);
-  window.addEventListener("pagehide", onPageHide);
-  window.addEventListener("flick:system-resume", onWake);
-  document.addEventListener("visibilitychange", onWake);
-  window.addEventListener("storage", onStorageSync);
-  window.addEventListener("flick:app-prefs-changed", onPrefsSync);
-
+  let released = false;
   return () => {
-    if (heartbeatTimer) clearInterval(heartbeatTimer);
-    if (reconnectTimer) clearTimeout(reconnectTimer);
-    window.removeEventListener("focus", onWake);
-    window.removeEventListener("pageshow", onWake);
-    window.removeEventListener("online", onWake);
-    window.removeEventListener("offline", onOffline);
-    window.removeEventListener("pagehide", onPageHide);
-    window.removeEventListener("flick:system-resume", onWake);
-    document.removeEventListener("visibilitychange", onWake);
-    window.removeEventListener("storage", onStorageSync);
-    window.removeEventListener("flick:app-prefs-changed", onPrefsSync);
+    if (released) return;
+    released = true;
+    activeSubscribers = Math.max(0, activeSubscribers - 1);
 
-    if (presenceChannel === ch) {
-      void sendBackendHeartbeat(userId, false);
-      void ch.untrack().catch(() => {});
-      supabase.removeChannel(ch);
+    if (activeSubscribers === 0) {
+      cleanupLifecycleListeners?.();
+      const uid = currentTrackingUserId;
+      const chToRemove = presenceChannel;
+      channelGeneration += 1;
       presenceChannel = null;
       currentTrackingUserId = null;
       socketStatus = "IDLE";
+      if (uid) {
+        void sendBackendHeartbeat(uid, false);
+      }
+      if (chToRemove) {
+        void chToRemove.untrack().catch(() => {});
+        void supabase.removeChannel(chToRemove);
+      }
     }
   };
 }

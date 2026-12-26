@@ -9,6 +9,10 @@ import {
   requestSmartNativePermission,
   sendSmartNativeNotification,
 } from "@/lib/notifications/smartPush";
+import { getInboundChatKindLabel, getInboundChatSnippet } from "@/lib/chat/messageKind";
+import { isPeerMuted, setMuteStoreUser, setPeerMutedLocal, syncMutedPeersFromCloud } from "@/lib/notifications/muteStore";
+import { recordUserActivity } from "@/lib/presence";
+import { isPushCategoryEnabled } from "@/lib/notifications/pushPolicy";
 
 export interface RealtimeNotificationsOptions {
   userId: string;
@@ -150,26 +154,24 @@ export function initRealtimePushEngine({
   // In-memory deduplication cache (by ID AND short-window content fingerprint) so broadcasts + DB inserts + notifs never spam
   const processedIds = new Map<string, number>();
   const processedFingerprints = new Map<string, number>();
+  const lastTypingBannerAt = new Map<string, number>();
 
-  // Real-time muted chats & muted users cache
-  const mutedPeerIds = new Set<string>();
-  const loadMutedPeers = async () => {
-    try {
-      const [{ data: mc }, { data: um }] = await Promise.all([
-        supabase.from("muted_chats").select("peer_id").eq("owner_id", userId),
-        supabase.from("user_mutes").select("muted_user_id").eq("user_id", userId),
-      ]);
-      mutedPeerIds.clear();
-      (mc ?? []).forEach((r: { peer_id: string }) => mutedPeerIds.add(r.peer_id));
-      (um ?? []).forEach((r: { muted_user_id: string }) => mutedPeerIds.add(r.muted_user_id));
-    } catch {}
+  // Hydrate unified synchronous mute store immediately
+  setMuteStoreUser(userId);
+  void syncMutedPeersFromCloud(userId, true);
+
+  const onLocalMuteUpdate = (e: Event) => {
+    const detail = (e as CustomEvent<{ peerId?: string; muted?: boolean }>).detail;
+    if (detail?.peerId && typeof detail.muted === "boolean") {
+      setPeerMutedLocal(detail.peerId, detail.muted, false);
+    } else {
+      void syncMutedPeersFromCloud(userId, true);
+    }
   };
-  void loadMutedPeers();
-
-  const onLocalMuteUpdate = () => void loadMutedPeers();
+  const onCloudMuteSync = () => void syncMutedPeersFromCloud(userId, true);
   window.addEventListener("flick:chat-mute-changed", onLocalMuteUpdate);
-  window.addEventListener("flick:user-muted", onLocalMuteUpdate);
-  window.addEventListener("flick:user-unmuted", onLocalMuteUpdate);
+  window.addEventListener("flick:user-muted", onCloudMuteSync);
+  window.addEventListener("flick:user-unmuted", onCloudMuteSync);
 
   const isDuplicate = (id: string, fingerprint?: string): boolean => {
     const now = Date.now();
@@ -206,6 +208,8 @@ export function initRealtimePushEngine({
     recipient_id?: string;
     content?: string | null;
     media_type?: string | null;
+    media_url?: string | null;
+    is_camera_flick?: boolean | null;
     senderName?: string;
     senderHandle?: string;
     senderAvatar?: string | null;
@@ -225,7 +229,8 @@ export function initRealtimePushEngine({
       isAppVisible &&
       (currentPath === `/messages/${senderId}` || currentPath.startsWith(`/messages/${senderId}/`));
 
-    // Always broadcast new incoming message so active DM threads update in realtime without needing manual tap or reload
+    // Always broadcast new incoming message so active DM threads update in 0ms without needing manual tap or reload
+    recordUserActivity(senderId);
     window.dispatchEvent(new CustomEvent("flick:new-message-received", { detail: msg }));
     window.dispatchEvent(new CustomEvent("flick:dm-unread-updated", { detail: { increment: 1, senderId } }));
 
@@ -235,7 +240,7 @@ export function initRealtimePushEngine({
     }
 
     // Respect realtime muted chats & muted users (message still appears in thread/badge)
-    if (mutedPeerIds.has(senderId)) {
+    if (isPeerMuted(senderId)) {
       return;
     }
 
@@ -263,16 +268,9 @@ export function initRealtimePushEngine({
     senderName = senderName || "Someone";
     senderHandle = senderHandle || "user";
 
-    const mediaSnippet =
-      msg.media_type === "audio"
-        ? "🎙️ Voice message"
-        : msg.media_type === "image"
-          ? "📷 Photo"
-          : msg.media_type === "video"
-            ? "🎥 Video"
-            : "Sent a message";
-
-    const messagePreview = (msg.content && msg.content.trim().length > 0) ? msg.content : mediaSnippet;
+    const kindLabel = getInboundChatKindLabel(msg);
+    const alertTitle = `${senderName} · ${kindLabel}`;
+    const messagePreview = getInboundChatSnippet(msg);
     const threadUrl = `/messages/${senderId}`;
 
     // 1. Light haptic feedback
@@ -299,7 +297,7 @@ export function initRealtimePushEngine({
     // 3. In-app banner (only visible while user is inside Flick)
     triggerNotchNotification({
       kind: "message",
-      title: senderName,
+      title: alertTitle,
       message: messagePreview,
       actor: {
         id: senderId,
@@ -310,11 +308,11 @@ export function initRealtimePushEngine({
       url: threadUrl,
     });
 
-    // 4. External OS Push Notification ONLY when backgrounded/unfocused (prevents double-buzzing inside the app)
-    if (!isAppVisible) {
+    // 4. External OS Push Notification gated by central category policy (NEWS_WIRE only in this release)
+    if (!isAppVisible && isPushCategoryEnabled("message")) {
       void sendSmartNativeNotification({
         kind: "message",
-        title: senderName,
+        title: alertTitle,
         body: messagePreview,
         icon: senderAvatar,
         tag: `dm-${senderId}`,
@@ -332,10 +330,12 @@ export function initRealtimePushEngine({
   };
 
   /**
-   * Channel 1: Instant peer-to-peer broadcast for messages, typing indicators, and duel challenges
+   * SINGLE MULTIPLEXED NOTIFICATION & REALTIME CHANNEL
+   * One socket channel per signed-in user handles DMs, typing, calls, duels,
+   * read receipts, DB notifications, and mute sync with zero channel collisions.
    */
-  const broadcastChannel = supabase
-    .channel(`dm-events-${userId}`, {
+  const unifiedChannel = supabase
+    .channel(`flick-user-stream-${userId}`, {
       config: { broadcast: { self: false } },
     })
     .on("broadcast", { event: "new-message" }, (evt) => {
@@ -349,122 +349,128 @@ export function initRealtimePushEngine({
         senderId?: string;
         displayName?: string;
         handle?: string;
-        avatarUrl?: string;
+        avatarUrl?: string | null;
         isTyping?: boolean;
+        at?: number;
       };
-      if (payload?.senderId) {
-        window.dispatchEvent(
-          new CustomEvent("flick:dm-typing-update", { detail: payload })
-        );
+      if (!payload?.senderId || payload.senderId === userId) return;
+      recordUserActivity(payload.senderId);
+      window.dispatchEvent(new CustomEvent("flick:dm-typing-update", { detail: payload }));
+      window.dispatchEvent(
+        new CustomEvent("flick:peer-typing", {
+          detail: { senderId: payload.senderId, isTyping: payload.isTyping !== false },
+        }),
+      );
+
+      // Typing push banner: 30s cooldown, drop stale (>15s), strictly honor mute + category prefs
+      if (payload.isTyping === false) return;
+      if (typeof payload.at === "number" && Date.now() - payload.at > 15_000) return;
+      if (isPeerMuted(payload.senderId) || !isNotificationCategoryEnabled("typing")) return;
+
+      const currentPath = getCurrentPath ? getCurrentPath() : window.location.pathname;
+      const isAppVisible = document.visibilityState === "visible" && document.hasFocus();
+      if (isAppVisible && currentPath.startsWith(`/messages/${payload.senderId}`)) return;
+
+      const now = Date.now();
+      const prevAt = lastTypingBannerAt.get(payload.senderId) || 0;
+      if (now - prevAt < 30_000) return;
+      lastTypingBannerAt.set(payload.senderId, now);
+
+      const senderName = payload.displayName || payload.handle || "Someone";
+      const chatUrl = `/messages/${payload.senderId}`;
+      if (isAppVisible) {
+        triggerNotchNotification({
+          kind: "typing",
+          title: `${senderName} is typing…`,
+          message: "Tap to jump back into the chat",
+          url: chatUrl,
+          actor: {
+            id: payload.senderId,
+            handle: payload.handle || "user",
+            display_name: senderName,
+            avatar_url: payload.avatarUrl,
+          },
+        });
+      } else {
+        void sendSmartNativeNotification({
+          kind: "typing",
+          title: `${senderName} is typing…`,
+          body: "Tap to open chat",
+          icon: payload.avatarUrl || "/icon-192.png",
+          tag: `typing-${payload.senderId}`,
+          groupKey: `typing-${payload.senderId}`,
+          url: chatUrl,
+          urgency: "normal",
+          onClick: () => navigate(chatUrl),
+        });
       }
     })
     .on("broadcast", { event: "duel-invite" }, (evt) => {
-      const payload = evt.payload as Record<string, unknown>;
-      if (payload) {
-        window.dispatchEvent(
-          new CustomEvent("flick:duel-invite-received", { detail: payload })
-        );
+      if (evt.payload) {
+        window.dispatchEvent(new CustomEvent("flick:duel-invite-received", { detail: evt.payload }));
       }
     })
     .on("broadcast", { event: "duel-response" }, (evt) => {
-      const payload = evt.payload as Record<string, unknown>;
-      if (payload) {
-        window.dispatchEvent(
-          new CustomEvent("flick:duel-response-received", { detail: payload })
-        );
+      if (evt.payload) {
+        window.dispatchEvent(new CustomEvent("flick:duel-response-received", { detail: evt.payload }));
       }
     })
     .on("broadcast", { event: "incoming-call" }, (evt) => {
-      const payload = evt.payload as Record<string, unknown>;
-      if (payload) {
-        window.dispatchEvent(
-          new CustomEvent("flick:incoming-call-signal", { detail: payload })
-        );
+      if (evt.payload) {
+        const callerId = String((evt.payload as Record<string, unknown>).callerId || "");
+        if (callerId && isPeerMuted(callerId)) return;
+        window.dispatchEvent(new CustomEvent("flick:incoming-call-signal", { detail: evt.payload }));
       }
     })
     .on("broadcast", { event: "call-accepted" }, (evt) => {
-      const payload = evt.payload as Record<string, unknown>;
-      if (payload) {
-        window.dispatchEvent(
-          new CustomEvent("flick:call-signal-accepted", { detail: payload })
-        );
+      if (evt.payload) {
+        window.dispatchEvent(new CustomEvent("flick:call-signal-accepted", { detail: evt.payload }));
       }
     })
     .on("broadcast", { event: "call-declined" }, (evt) => {
-      const payload = evt.payload as Record<string, unknown>;
-      if (payload) {
-        window.dispatchEvent(
-          new CustomEvent("flick:call-signal-declined", { detail: payload })
-        );
+      if (evt.payload) {
+        window.dispatchEvent(new CustomEvent("flick:call-signal-declined", { detail: evt.payload }));
       }
     })
     .on("broadcast", { event: "call-ended" }, (evt) => {
-      const payload = evt.payload as Record<string, unknown>;
-      if (payload) {
-        window.dispatchEvent(
-          new CustomEvent("flick:call-signal-ended", { detail: payload })
-        );
+      if (evt.payload) {
+        window.dispatchEvent(new CustomEvent("flick:call-signal-ended", { detail: evt.payload }));
       }
     })
-    .subscribe();
-
-  /**
-   * Channel 1b: Live mute updates across devices/tabs
-   */
-  const muteSyncChannel = supabase
-    .channel(`realtime-mutes-${userId}`)
+    .on("broadcast", { event: "messages-read" }, (evt) => {
+      const payload = evt.payload as { readerId?: string; readAt?: string } | undefined;
+      if (payload?.readerId) {
+        window.dispatchEvent(new CustomEvent("flick:dm-messages-read", { detail: payload }));
+      }
+    })
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "muted_chats", filter: `owner_id=eq.${userId}` },
       () => {
-        void loadMutedPeers();
+        void syncMutedPeersFromCloud(userId, true);
         window.dispatchEvent(new CustomEvent("flick:chat-mute-changed"));
-      }
+      },
     )
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "user_mutes", filter: `user_id=eq.${userId}` },
       () => {
-        void loadMutedPeers();
-      }
+        void syncMutedPeersFromCloud(userId, true);
+      },
     )
-    .subscribe();
-
-  /**
-   * Channel 2: Supabase Postgres database changes on messages table
-   * Listen without restrictive column filter to avoid Postgres replication filter dropouts
-   */
-  const dbMessagesChannel = supabase
-    .channel(`realtime-messages-${userId}`)
     .on(
       "postgres_changes",
-      {
-        event: "INSERT",
-        schema: "public",
-        table: "messages",
-      },
+      { event: "INSERT", schema: "public", table: "messages", filter: `recipient_id=eq.${userId}` },
       (payload) => {
         const msg = payload.new as Record<string, unknown>;
         if (msg && msg.recipient_id === userId) {
           void handleInboundMessage(msg);
         }
-      }
+      },
     )
-    .subscribe();
-
-  /**
-   * Channel 3: Supabase Postgres database changes on notifications table (likes, comments, mentions, stories, and direct messages)
-   */
-  const dbNotifsChannel = supabase
-    .channel(`realtime-inbox-${userId}`)
     .on(
       "postgres_changes",
-      {
-        event: "INSERT",
-        schema: "public",
-        table: "notifications",
-        filter: `user_id=eq.${userId}`,
-      },
+      { event: "INSERT", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` },
       async (payload) => {
         const n = payload.new as {
           id: string;
@@ -481,12 +487,15 @@ export function initRealtimePushEngine({
           | { senderId?: string; actorId?: string; direction?: string; status?: string }
           | undefined;
         if (!n || !n.id || n.actor_id === userId || meta?.senderId === userId || meta?.actorId === userId) return;
-        // Never push alerts for already-read rows or a caller's own outgoing call-history records
         if (n.read_at) return;
         if (n.kind === "call" && meta?.direction === "outgoing") return;
         if (isDuplicate(`notif-${n.id}`)) return;
 
-        // Fetch actor info
+        // Check mute & category prefs immediately before any profile fetch or sound
+        const effectiveActorId = (meta?.senderId || n.actor_id || "") as string;
+        if (effectiveActorId && isPeerMuted(effectiveActorId)) return;
+        if (!isNotificationCategoryEnabled(n.kind || "system")) return;
+
         let actorInfo: { id: string; display_name: string; handle: string; avatar_url: string | null } | undefined;
         if (n.actor_id) {
           try {
@@ -494,20 +503,23 @@ export function initRealtimePushEngine({
               .from("profiles")
               .select("id, display_name, handle, avatar_url")
               .eq("id", n.actor_id)
-              .single();
+              .maybeSingle();
             if (data) actorInfo = data;
           } catch {}
         }
 
-        // Handle message notification with full rich context as reliable backup
         if (n.kind === "message") {
-          const senderId = ((n.data as any)?.senderId || n.actor_id) as string | undefined;
+          const nd = (n.data as Record<string, unknown> | undefined) ?? {};
+          const senderId = (nd.senderId || n.actor_id) as string | undefined;
           if (senderId && senderId !== userId) {
             void handleInboundMessage({
-              id: ((n.data as any)?.dedupe_id || (n.data as any)?.message_id || `notif-${n.id}`) as string,
+              id: (nd.dedupe_id || nd.message_id || `notif-${n.id}`) as string,
               sender_id: senderId,
               recipient_id: userId,
               content: n.body,
+              media_type: typeof nd.media_type === "string" ? nd.media_type : null,
+              media_url: typeof nd.media_url === "string" ? nd.media_url : null,
+              is_camera_flick: nd.is_camera_flick === true,
               senderName: actorInfo?.display_name || n.title,
               senderHandle: actorInfo?.handle,
               senderAvatar: actorInfo?.avatar_url,
@@ -525,14 +537,6 @@ export function initRealtimePushEngine({
           | undefined;
         const isInstitutionalNews = Boolean(newsMeta?.news_category) || kind === "news";
 
-        // Check if user turned off this notification category in Settings or muted the actor
-        if (!isNotificationCategoryEnabled(kind)) {
-          return;
-        }
-        if (n.actor_id && mutedPeerIds.has(n.actor_id)) {
-          return;
-        }
-
         if (isInstitutionalNews) {
           const postIdFromUrl = url.match(/[?&]post=([^&]+)/)?.[1];
           const postId = newsMeta?.post_id || postIdFromUrl || undefined;
@@ -548,10 +552,9 @@ export function initRealtimePushEngine({
                 url,
                 author: actorInfo,
               },
-            })
+            }),
           );
         } else {
-          // Standard system / activity notch
           triggerNotchNotification({
             kind,
             title,
@@ -562,18 +565,15 @@ export function initRealtimePushEngine({
           window.dispatchEvent(new Event("flick:notifications-updated"));
         }
 
-        // Sound chime directly only when backgrounded (NotchNotification plays foreground sound)
         const isForegroundVisible =
           typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
         if (!isForegroundVisible && (soundEngine.isSoundEnabled() || notificationAudio.isVoiceEnabled())) {
           void notificationAudio.playNotificationAudio(kind, actorInfo);
         }
 
-        // Dedupe non-DM alerts by fingerprint too
         const notifFp = `notif:${kind}:${n.actor_id || "sys"}:${message.slice(0, 60)}`;
         if (isDuplicate(`fp-${n.id}`, notifFp)) return;
 
-        // Smart OS Desktop / Browser notification ONLY when backgrounded/unfocused (Notch covers foreground)
         if (!isForegroundVisible) {
           const urgency =
             kind === "message" || kind === "mention"
@@ -590,50 +590,22 @@ export function initRealtimePushEngine({
             groupKey: `${kind}-${url}`,
             url,
             urgency,
-            onClick: () => {
-              navigate(url);
-            },
+            onClick: () => navigate(url),
           });
         }
-      }
+      },
     )
     .subscribe();
 
   /**
-   * Channel 4: Real-time typing indicators
-   */
-  const typingChannel = supabase
-    .channel(`dm-typing-${userId}`)
-    .on("broadcast", { event: "user-typing" }, (evt) => {
-      const p = evt.payload as {
-        senderId: string;
-        isTyping?: boolean;
-      };
-
-      if (!p || !p.senderId || p.senderId === userId) return;
-
-      window.dispatchEvent(
-        new CustomEvent("flick:peer-typing", {
-          detail: {
-            senderId: p.senderId,
-            isTyping: !!p.isTyping,
-          },
-        })
-      );
-    })
-    .subscribe();
-
-  /**
-   * Channel 5: Fail-Safe Inbound Poller
-   * Guarantees message delivery within 3.5 seconds even if WebSockets disconnected
-   * or device was sleeping/minimized.
+   * Lightweight fail-safe poller on wake/reconnect (and 30s when visible)
    */
   const pollUnreadInbound = async () => {
     try {
       const now = new Date().toISOString();
       const { data } = await supabase
         .from("messages")
-        .select("id, sender_id, recipient_id, content, media_type, created_at")
+        .select("id, sender_id, recipient_id, content, media_type, media_url, created_at")
         .eq("recipient_id", userId)
         .is("read_at", null)
         .or(`expires_at.is.null,expires_at.gt.${now}`)
@@ -643,7 +615,6 @@ export function initRealtimePushEngine({
       if (data && data.length > 0) {
         for (const msg of data) {
           const age = Date.now() - new Date(msg.created_at).getTime();
-          // Only push recent messages (under 120 seconds old) that haven't been pushed yet
           if (age < 120000 && !processedIds.has(msg.id)) {
             void handleInboundMessage(msg);
           }
@@ -652,13 +623,10 @@ export function initRealtimePushEngine({
     } catch {}
   };
 
-  // Efficient fail-safe poll: skip idle background polls on web (rely on WS + focus/resume); Electron keeps subtle 12s check
-  const isElectronEnv =
-    typeof window !== "undefined" && Boolean((window as unknown as { electronAPI?: unknown }).electronAPI);
   const pollInterval = window.setInterval(() => {
-    if (typeof document !== "undefined" && document.hidden && !isElectronEnv) return;
+    if (typeof document !== "undefined" && document.hidden) return;
     void pollUnreadInbound();
-  }, isElectronEnv ? 12000 : 10000);
+  }, 30000);
   const onVisibilityChange = () => {
     if (typeof document !== "undefined" && document.visibilityState === "visible") {
       void pollUnreadInbound();
@@ -677,12 +645,8 @@ export function initRealtimePushEngine({
     window.removeEventListener("online", pollUnreadInbound);
     window.removeEventListener("flick:system-resume", pollUnreadInbound);
     window.removeEventListener("flick:chat-mute-changed", onLocalMuteUpdate);
-    window.removeEventListener("flick:user-muted", onLocalMuteUpdate);
-    window.removeEventListener("flick:user-unmuted", onLocalMuteUpdate);
-    supabase.removeChannel(broadcastChannel);
-    supabase.removeChannel(muteSyncChannel);
-    supabase.removeChannel(dbMessagesChannel);
-    supabase.removeChannel(dbNotifsChannel);
-    supabase.removeChannel(typingChannel);
+    window.removeEventListener("flick:user-muted", onCloudMuteSync);
+    window.removeEventListener("flick:user-unmuted", onCloudMuteSync);
+    supabase.removeChannel(unifiedChannel);
   };
 }

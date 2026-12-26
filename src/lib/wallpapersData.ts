@@ -2,6 +2,7 @@
 // Sourced from real community photo & wallpaper archives (Wallhaven 4K, WallpaperCave, and curated Ultra-HD photography)
 // NO AI generation or mock synthetic art.
 // Guarantees unending, non-repeating streams across infinite scroll.
+import { apiUrl } from "@/lib/apiBase";
 
 export type WallpaperPin = {
   id: string;
@@ -746,7 +747,7 @@ export async function searchWallpapersFromApi(
     if (category && category !== "All") params.set("category", category);
     params.set("page", String(page));
 
-    const res = await fetch(`/api/wallpapers?${params.toString()}`);
+    const res = await fetch(apiUrl(`/api/wallpapers?${params.toString()}`));
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.wallpapers) && data.wallpapers.length > 0) {

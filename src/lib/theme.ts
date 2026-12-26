@@ -28,6 +28,14 @@ export const THEMES: Theme[] = [
     accentHex: "#10B981",
     accentGradient: "linear-gradient(135deg, #064E3B 0%, #047857 52%, #10B981 100%)",
   },
+  {
+    id: "neubrutalism",
+    name: "Neubrutalism",
+    tagline: "Bold Ink Borders & Acid Yellow",
+    description: "Crisp zine-style cards with thick ink outlines, hard offset shadows, and tactile pop.",
+    defaultMode: "light",
+    accentHex: "#FFE500",
+  },
 ];
 
 export function applyThemeById(id: string) {

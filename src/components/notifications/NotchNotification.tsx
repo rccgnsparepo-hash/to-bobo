@@ -64,17 +64,21 @@ export function NotchNotification() {
       setReplySent(false);
       setProgress(100);
 
-      if (notificationAudio.isVoiceEnabled() || soundEngine.isSoundEnabled()) {
+      const isTypingNotch = item.kind === "typing";
+
+      if (item.kind !== "typing" && (notificationAudio.isVoiceEnabled() || soundEngine.isSoundEnabled())) {
         const headlineOrContent = item.message || item.title;
         void notificationAudio.playNotificationAudio(item.kind, item.actor, undefined, headlineOrContent);
       }
 
-      try {
-        if ("vibrate" in navigator) navigator.vibrate([35, 50, 35]);
-      } catch {}
+      if (!isTypingNotch) {
+        try {
+          if ("vibrate" in navigator) navigator.vibrate([35, 50, 35]);
+        } catch {}
+      }
 
-      // Countdown timer for progress bar
-      const totalDuration = 6500;
+      // Countdown timer for progress bar (shorter for transient typing alerts)
+      const totalDuration = isTypingNotch ? 3800 : 6500;
       const intervalMs = 100;
       const step = (intervalMs / totalDuration) * 100;
 
@@ -156,7 +160,13 @@ export function NotchNotification() {
       case "like":
         return <Heart className="w-4 h-4 text-pink-400 fill-pink-400" />;
       case "message":
-        return <MessageCircle className="w-4 h-4 text-purple-400 fill-purple-400/30" />;
+        return current?.title?.includes("New Flick") ? (
+          <Camera className="w-4 h-4 text-snap" />
+        ) : (
+          <MessageCircle className="w-4 h-4 text-sky-400 fill-sky-400/20" />
+        );
+      case "typing":
+        return <MessageCircle className="w-4 h-4 text-snap animate-pulse" />;
       case "story":
         return <Camera className="w-4 h-4 text-cyan-400" />;
       case "mention":
@@ -175,7 +185,9 @@ export function NotchNotification() {
   const getCategoryLabel = (k: string) => {
     switch (k) {
       case "message":
-        return "Direct Message";
+        return current?.title?.includes("New Flick") ? "New Flick" : "New Chat";
+      case "typing":
+        return "Live Typing";
       case "like":
         return "New Reaction";
       case "story":

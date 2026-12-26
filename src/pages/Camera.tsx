@@ -8,6 +8,10 @@ import {
   RotateCcw,
   Sparkles,
   Check,
+  Grid3x3,
+  Timer,
+  Zap,
+  ZapOff,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -42,6 +46,11 @@ export default function CameraPage() {
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [showGrid, setShowGrid] = useState(false);
+  const [timerSec, setTimerSec] = useState<0 | 3 | 10>(0);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [screenFlash, setScreenFlash] = useState(false);
+  const [flashingNow, setFlashingNow] = useState(false);
 
   const activeFilter = useMemo(() => {
     return CAMERA_FILTERS.find((f) => f.id === selectedFilterId) || CAMERA_FILTERS[0];
@@ -114,7 +123,7 @@ export default function CameraPage() {
   };
 
   // Photo Capture with Haptic & CSS Filter Baking
-  const capture = () => {
+  const executeCaptureNow = () => {
     void triggerLightHaptic();
     const v = videoRef.current;
     const c = canvasRef.current;
@@ -151,6 +160,38 @@ export default function CameraPage() {
     } else {
       setSnapshot(rawDataUrl);
     }
+  };
+
+  const capture = () => {
+    if (countdown !== null) return;
+    const runWithFlash = () => {
+      if (screenFlash && facing === "user") {
+        setFlashingNow(true);
+        window.setTimeout(() => {
+          executeCaptureNow();
+          window.setTimeout(() => setFlashingNow(false), 180);
+        }, 120);
+      } else {
+        executeCaptureNow();
+      }
+    };
+    if (timerSec === 0) {
+      runWithFlash();
+      return;
+    }
+    let remaining = timerSec;
+    setCountdown(remaining);
+    const interval = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        window.clearInterval(interval);
+        setCountdown(null);
+        runWithFlash();
+      } else {
+        void triggerLightHaptic();
+        setCountdown(remaining);
+      }
+    }, 1000);
   };
 
   // Video Recording with Haptic
@@ -292,9 +333,17 @@ export default function CameraPage() {
   const hasMedia = Boolean(snapshot || recordedVideoUrl);
 
   return (
-    <div className="relative bg-black min-h-screen select-none overflow-hidden flex flex-col justify-between">
-      {/* Top Header */}
-      <header className="absolute top-0 inset-x-0 z-30 flex items-center justify-between p-4 bg-gradient-to-b from-black/80 via-black/40 to-transparent">
+    <div className="relative bg-black h-[100dvh] select-none overflow-hidden flex flex-col justify-between">
+      {/* Selfie Screen Flash Overlay */}
+      {flashingNow && (
+        <div className="fixed inset-0 z-50 bg-white pointer-events-none transition-opacity duration-150" />
+      )}
+
+      {/* Top Header with Android/iOS Safe-Area Clearance */}
+      <header
+        className="absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 pb-4 bg-gradient-to-b from-black/80 via-black/40 to-transparent"
+        style={{ paddingTop: "max(1rem, env(safe-area-inset-top, 0px))" }}
+      >
         <button
           onClick={() => {
             void triggerLightHaptic();
@@ -316,6 +365,58 @@ export default function CameraPage() {
         )}
 
         <div className="flex items-center gap-2">
+          {!hasMedia && !recording && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  void triggerLightHaptic();
+                  setShowGrid((g) => !g);
+                }}
+                className={`p-2.5 backdrop-blur-md rounded-full border transition active:scale-95 ${
+                  showGrid
+                    ? "bg-snap/20 border-snap text-snap"
+                    : "bg-black/50 border-white/10 text-white"
+                }`}
+                title="Toggle rule-of-thirds grid"
+              >
+                <Grid3x3 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void triggerLightHaptic();
+                  setTimerSec((t) => (t === 0 ? 3 : t === 3 ? 10 : 0));
+                }}
+                className={`px-2.5 py-2 backdrop-blur-md rounded-full border transition active:scale-95 flex items-center gap-1 text-[11px] font-bold ${
+                  timerSec > 0
+                    ? "bg-snap/20 border-snap text-snap"
+                    : "bg-black/50 border-white/10 text-white"
+                }`}
+                title="Toggle capture timer"
+              >
+                <Timer className="w-4 h-4" />
+                {timerSec > 0 && <span>{timerSec}s</span>}
+              </button>
+              {facing === "user" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void triggerLightHaptic();
+                    setScreenFlash((f) => !f);
+                  }}
+                  className={`p-2.5 backdrop-blur-md rounded-full border transition active:scale-95 ${
+                    screenFlash
+                      ? "bg-snap/20 border-snap text-snap"
+                      : "bg-black/50 border-white/10 text-white"
+                  }`}
+                  title="Toggle front selfie flash"
+                >
+                  {screenFlash ? <Zap className="w-4 h-4" /> : <ZapOff className="w-4 h-4" />}
+                </button>
+              )}
+            </>
+          )}
           {/* Filter toggle button */}
           {!recording && (
             <button
@@ -396,6 +497,22 @@ export default function CameraPage() {
             }}
             className="w-full h-full object-cover transition-[filter] duration-300"
           />
+        )}
+        {/* Rule-of-thirds composition grid */}
+        {showGrid && !hasMedia && (
+          <div className="absolute inset-0 pointer-events-none z-10 grid grid-cols-3 grid-rows-3">
+            {Array.from({ length: 9 }).map((_, idx) => (
+              <div key={idx} className="border border-white/20" />
+            ))}
+          </div>
+        )}
+        {/* Capture Timer Countdown Overlay */}
+        {countdown !== null && (
+          <div className="absolute inset-0 pointer-events-none z-20 flex items-center justify-center bg-black/25">
+            <span className="font-display text-8xl font-black text-white drop-shadow-[0_6px_24px_rgba(0,0,0,0.8)] animate-pulse">
+              {countdown}
+            </span>
+          </div>
         )}
         <canvas ref={canvasRef} hidden />
       </div>
@@ -496,8 +613,11 @@ export default function CameraPage() {
         </div>
       )}
 
-      {/* Bottom Shutter / Action Controls */}
-      <footer className="absolute bottom-5 inset-x-0 z-30 flex items-center justify-center p-3">
+      {/* Bottom Shutter / Action Controls with Safe-Area Clearance */}
+      <footer
+        className="absolute bottom-0 inset-x-0 z-30 flex items-center justify-center px-3 pt-3"
+        style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom, 0px))" }}
+      >
         {!hasMedia ? (
           mode === "photo" ? (
             <button

@@ -207,6 +207,124 @@ html.dark[data-ui-theme="studio"] .studio-card {
   background: var(--studio-sidebar, var(--background));
 }
 
+/* ===== THEME 3: NEUBRUTALISM (Bold Ink Borders, Acid Yellow & Hard Offset Shadows) ===== */
+html.light[data-ui-theme="neubrutalism"],
+html[data-ui-theme="neubrutalism"] {
+  color-scheme: light;
+  --background: #fffdf5;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0a;
+  --primary: #ffe500;
+  --primary-foreground: #0a0a0a;
+  --secondary: #f4efe0;
+  --secondary-foreground: #0a0a0a;
+  --muted: #efe9d5;
+  --muted-foreground: #44403c;
+  --accent: #ffe500;
+  --accent-foreground: #0a0a0a;
+  --destructive: #ff3b30;
+  --destructive-foreground: #ffffff;
+  --border: #0a0a0a;
+  --input: #ffffff;
+  --ring: #0a0a0a;
+  --snap: #ffe500;
+  --snap-foreground: #0a0a0a;
+  --nb-ink: #0a0a0a;
+  --nb-shadow: #0a0a0a;
+  --nb-pop: #ff6b9d;
+  --nb-cyan: #5ce1e6;
+  --radius: 0.75rem;
+  --shadow-glow: 4px 4px 0 #0a0a0a;
+  --shadow-snap: 4px 4px 0 #0a0a0a;
+}
+
+html.dark[data-ui-theme="neubrutalism"] {
+  color-scheme: dark;
+  --background: #121212;
+  --foreground: #f8f6ec;
+  --card: #1c1c1c;
+  --card-foreground: #f8f6ec;
+  --popover: #1c1c1c;
+  --popover-foreground: #f8f6ec;
+  --primary: #ffe500;
+  --primary-foreground: #0a0a0a;
+  --secondary: #262626;
+  --secondary-foreground: #f8f6ec;
+  --muted: #222222;
+  --muted-foreground: #c4c0b0;
+  --accent: #ffe500;
+  --accent-foreground: #0a0a0a;
+  --destructive: #ff4d4d;
+  --destructive-foreground: #0a0a0a;
+  --border: #f4f4f0;
+  --input: #1c1c1c;
+  --ring: #ffe500;
+  --snap: #ffe500;
+  --snap-foreground: #0a0a0a;
+  --nb-ink: #f4f4f0;
+  --nb-shadow: #ffe500;
+  --nb-pop: #ff6b9d;
+  --nb-cyan: #5ce1e6;
+  --radius: 0.75rem;
+  --shadow-glow: 4px 4px 0 #ffe500;
+  --shadow-snap: 4px 4px 0 #ffe500;
+}
+
+html[data-ui-theme="neubrutalism"] .card-glass,
+html[data-ui-theme="neubrutalism"] .studio-card,
+html[data-ui-theme="neubrutalism"] .bento-surface {
+  background: var(--card) !important;
+  backdrop-filter: none !important;
+  border: 2px solid var(--nb-ink) !important;
+  box-shadow: 4px 4px 0 var(--nb-shadow) !important;
+  border-radius: 14px !important;
+}
+
+html[data-ui-theme="neubrutalism"] .mobile-dock-surface {
+  background: var(--card) !important;
+  backdrop-filter: none !important;
+  border: 2.5px solid var(--nb-ink) !important;
+  box-shadow: 4px 4px 0 var(--nb-shadow) !important;
+}
+
+html[data-ui-theme="neubrutalism"] .dm-bubble-incoming {
+  background: var(--card);
+  color: var(--foreground);
+  border: 2px solid var(--nb-ink);
+  box-shadow: 3px 3px 0 var(--nb-shadow);
+  border-radius: 12px;
+}
+
+html[data-ui-theme="neubrutalism"] .dm-bubble-outgoing {
+  background: #ffe500;
+  color: #0a0a0a;
+  border: 2px solid var(--nb-ink);
+  box-shadow: 3px 3px 0 var(--nb-shadow);
+  border-radius: 12px;
+}
+
+html[data-ui-theme="neubrutalism"] .story-ring {
+  background: #ffe500;
+  border: 2px solid var(--nb-ink);
+  box-shadow: 2.5px 2.5px 0 var(--nb-shadow);
+}
+
+html[data-ui-theme="neubrutalism"] .nb-chip-active {
+  border: 2px solid var(--nb-ink);
+  box-shadow: 3px 3px 0 var(--nb-shadow);
+}
+
+html[data-ui-theme="neubrutalism"] main article {
+  border-color: var(--nb-ink);
+}
+
+html[data-ui-theme="neubrutalism"] main article:hover {
+  background-color: var(--secondary);
+}
+
 .space-cinema {
   color-scheme: dark;
   --background: #070709;
@@ -438,13 +556,32 @@ html.light .story-ring--seen {
 
 /* Safe-area top clearance so Android/iOS status bars never overlap headers */
 .safe-area-top {
-  padding-top: max(0.625rem, env(safe-area-inset-top, 0px));
+  padding-top: max(0.75rem, env(safe-area-inset-top, 0px));
+  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, env(safe-area-inset-right, 0px));
+}
+
+.safe-area-bottom {
+  padding-bottom: max(0.875rem, env(safe-area-inset-bottom, 0px));
+}
+
+.safe-area-x {
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
+/* Smooth scrolling on long feeds by skipping layout/paint for offscreen posts */
+.feed-item-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 360px;
 }
 
 /* Fallback bottom spacing for mobile & tablet dock on WebViews without env() support */
 .mobile-dock-wrap {
   padding-bottom: 0.75rem;
-  padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+  padding-bottom: max(0.875rem, env(safe-area-inset-bottom, 0px));
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
 }
 
 /* Split-screen surfaces (image 3 inspiration) */

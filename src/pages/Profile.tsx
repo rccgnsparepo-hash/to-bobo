@@ -37,6 +37,8 @@ import {
   ChevronLeft,
   ChevronRight,
   BadgeCheck,
+  LayoutGrid,
+  Fingerprint,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ProfileSettings } from "@/components/ProfileSettings";
@@ -561,31 +563,22 @@ export default function ProfilePage() {
           </div>
         </div>
 
-        {/* Quick-access strip with About Creator and all restored Flick features */}
-        <div className="mt-5 flex items-center gap-4 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
+        {/* Simplified quick-access strip — all extras live cleanly inside Flick Hub */}
+        <div className="mt-5 grid grid-cols-4 gap-2 sm:gap-3">
           {[
-            { to: "/creator", icon: Info, label: "About Creator" },
-            { to: "/space", icon: Radio, label: "Live" },
-            { to: "/calls", icon: Phone, label: "Calls" },
-            { to: "/bookmarks", icon: Bookmark, label: "Saved" },
-            { to: "/anonymous", icon: VenetianMask, label: "Anon" },
-            { to: "/challenges", icon: Trophy, label: "Arena" },
-            { to: "/games", icon: Gamepad2, label: "Games" },
-            { to: "/creator-insights", icon: BarChart3, label: "Insights" },
-            { to: "/verification", icon: BadgeCheck, label: "Verify" },
+            { to: "/hub", icon: LayoutGrid, label: "Hub" },
+            { to: "/space?tab=live", icon: Radio, label: "Live" },
+            { to: "/explore?tab=fyop", icon: Fingerprint, label: "FYOP" },
+            { to: "/creator", icon: Info, label: "Creator" },
           ].map((item) => (
             <button
               key={item.to}
               type="button"
               onClick={() => navigate(item.to)}
-              className="flex flex-col items-center gap-1.5 shrink-0 group active:scale-95 transition cursor-pointer"
+              className="flex flex-col items-center gap-1.5 rounded-2xl bg-secondary/50 hover:bg-snap/10 border border-border/80 hover:border-snap/50 py-2.5 px-2 text-foreground hover:text-snap transition active:scale-[0.98] cursor-pointer"
             >
-              <span className="w-12 h-12 rounded-full bg-secondary/70 border border-border/80 group-hover:border-snap/60 group-hover:bg-snap/10 text-foreground group-hover:text-snap grid place-items-center transition">
-                <item.icon className="w-4 h-4" />
-              </span>
-              <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition whitespace-nowrap">
-                {item.label}
-              </span>
+              <item.icon className="w-4 h-4 shrink-0" />
+              <span className="text-[11px] font-semibold truncate">{item.label}</span>
             </button>
           ))}
         </div>

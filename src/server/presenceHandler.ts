@@ -29,6 +29,17 @@ function sendJson(res: ServerResponse, statusCode: number, data: unknown) {
 }
 
 function parseJsonBody<T = Record<string, unknown>>(req: IncomingMessage): Promise<T> {
+  const preParsed = (req as unknown as { body?: unknown }).body;
+  if (preParsed && typeof preParsed === "object") {
+    return Promise.resolve(preParsed as T);
+  }
+  if (typeof preParsed === "string") {
+    try {
+      return Promise.resolve(JSON.parse(preParsed) as T);
+    } catch {
+      return Promise.resolve({} as T);
+    }
+  }
   return new Promise((resolve, reject) => {
     let body = "";
     req.on("data", (chunk) => {

@@ -16,6 +16,17 @@ import {
 } from "./registrationSecurity";
 
 function parseJsonBody<T = any>(req: IncomingMessage): Promise<T> {
+  const preParsed = (req as unknown as { body?: unknown }).body;
+  if (preParsed && typeof preParsed === "object") {
+    return Promise.resolve(preParsed as T);
+  }
+  if (typeof preParsed === "string") {
+    try {
+      return Promise.resolve(JSON.parse(preParsed) as T);
+    } catch {
+      return Promise.reject(new Error("Invalid JSON body"));
+    }
+  }
   return new Promise((resolve, reject) => {
     let body = "";
     req.on("data", (chunk) => {

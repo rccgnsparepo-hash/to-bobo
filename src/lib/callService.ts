@@ -58,14 +58,17 @@ async function sendCallChannelEvent(
         }
       });
     });
-    const res = await ch.send({
+    let res = await ch.send({
       type: "broadcast",
       event,
       payload,
     });
     if (critical && res !== "ok") {
-      await new Promise((r) => window.setTimeout(r, 200));
-      await ch.send({ type: "broadcast", event, payload });
+      for (const delay of [200, 500]) {
+        await new Promise((r) => window.setTimeout(r, delay));
+        res = await ch.send({ type: "broadcast", event, payload });
+        if (res === "ok") break;
+      }
     }
   } catch (err) {
     console.warn(`[callService] Failed to send ${event} on call ${callId}:`, err);
@@ -81,6 +84,31 @@ class CallService {
   private incomingRingAudio = createLoopingAudio("incomingCall", 0.85);
   private terminatedCallIds = new Set<string>();
   private loggedChatCallIds = new Set<string>();
+
+  constructor() {
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem("flick:logged_call_ids_v1");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            parsed.slice(-80).forEach((id) => {
+              if (typeof id === "string") this.loggedChatCallIds.add(id);
+            });
+          }
+        }
+      } catch {}
+    }
+  }
+
+  private persistLoggedCallIds(): void {
+    if (typeof window === "undefined") return;
+    try {
+      const list = Array.from(this.loggedChatCallIds).slice(-80);
+      this.loggedChatCallIds = new Set(list);
+      localStorage.setItem("flick:logged_call_ids_v1", JSON.stringify(list));
+    } catch {}
+  }
 
   public getActiveCall(): CallSignal | null {
     return this.activeCall;
@@ -152,11 +180,32 @@ class CallService {
         .maybeSingle();
 
       if (error) {
-        console.warn("[callService] Could not insert call chat entry:", error.message);
-        this.loggedChatCallIds.delete(params.callId);
+        console.warn("[callService] Could not insert call chat entry (retrying once):", error.message);
+        await new Promise((r) => window.setTimeout(r, 900));
+        const retry = await supabase
+          .from("messages")
+          .insert({
+            sender_id: params.callerId,
+            recipient_id: params.recipientId,
+            content: encoded,
+            media_type: null,
+            media_url: null,
+            expires_at: null,
+          })
+          .select("id, sender_id, recipient_id, content, created_at")
+          .maybeSingle();
+        if (retry.error || !retry.data) {
+          this.loggedChatCallIds.delete(params.callId);
+          return;
+        }
+        this.persistLoggedCallIds();
+        window.dispatchEvent(new CustomEvent("flick:dm-message-updated", { detail: retry.data }));
+        void sendDmBroadcast(params.recipientId, "new-message", retry.data as Record<string, unknown>);
+        void sendDmBroadcast(params.callerId, "new-message", retry.data as Record<string, unknown>);
         return;
       }
 
+      this.persistLoggedCallIds();
       if (inserted) {
         // Notify both local UI and remote peer so the chat updates live
         window.dispatchEvent(new CustomEvent("flick:dm-message-updated", { detail: inserted }));
@@ -189,13 +238,19 @@ class CallService {
       createdAt: Date.now(),
     };
 
+    // Clear any stale previous ringing call so ghost overlays never block a fresh call
+    if (this.activeCall && this.activeCall.status === "ringing") {
+      this.markCallTerminated(this.activeCall.callId);
+      this.stopRingtone();
+    }
+
     this.activeCall = signal;
 
     // 1. Send instant real-time broadcast to recipient's personal dm-events channel
     await sendDmBroadcast(recipient.id, "incoming-call", { ...signal });
 
-    // 2. Also send to dedicated call channel
-    void sendCallChannelEvent(callId, "call:signal", { ...signal });
+    // 2. Also send to dedicated call channel (critical ACK delivery)
+    void sendCallChannelEvent(callId, "call:signal", { ...signal }, true);
 
     // Notify local caller UI
     window.dispatchEvent(new CustomEvent("flick:call-started", { detail: signal }));

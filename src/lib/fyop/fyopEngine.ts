@@ -70,10 +70,31 @@ export function extractFileExtension(url?: string | null): string | null {
   }
 }
 
-function extractHost(url?: string | null): string | null {
-  if (!url) return null;
+export function isInternalMediaHost(urlOrHost?: string | null): boolean {
+  if (!urlOrHost) return false;
+  const raw = urlOrHost.trim().toLowerCase();
+  if (raw.includes("/storage/v1/object/")) return true;
+  let host = raw;
   try {
-    return new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+    if (/^https?:\/\//.test(raw)) {
+      host = new URL(raw).hostname.replace(/^www\./, "").toLowerCase();
+    }
+  } catch {
+    host = raw.split("/")[0].replace(/^www\./, "");
+  }
+  return (
+    host.endsWith(".supabase.co") ||
+    host.endsWith(".supabase.in") ||
+    host.endsWith(".supabase.net") ||
+    host === "supabase.co"
+  );
+}
+
+function extractHost(url?: string | null): string | null {
+  if (!url || isInternalMediaHost(url)) return null;
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+    return isInternalMediaHost(host) ? null : host;
   } catch {
     return null;
   }

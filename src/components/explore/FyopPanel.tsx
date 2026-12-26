@@ -8,12 +8,16 @@ import {
   MapPin,
   ExternalLink,
   Loader2,
-  Sparkles,
+  ShieldCheck,
   Trash2,
   GitBranch,
   Globe,
   Clock,
   Server,
+  Bookmark,
+  Pin,
+  Play,
+  Plus,
 } from "lucide-react";
 import type { PostRow } from "@/components/PostCard";
 import { Avatar } from "@/components/Avatar";
@@ -24,6 +28,18 @@ import {
   runFyopSearch,
   type FyopIndexedPost,
 } from "@/lib/fyop/fyopEngine";
+import {
+  addFyopWatchItem,
+  loadFyopWatchlist,
+  removeFyopWatchItem,
+  updateFyopWatchItem,
+  WATCHLIST_EVENT,
+  type FyopWatchItem,
+} from "@/lib/fyop/watchlists";
+import { FyopCrossPostGraph } from "@/components/explore/FyopCrossPostGraph";
+import { FyopForensicsLab } from "@/components/explore/FyopForensicsLab";
+import { compareTexts } from "@/lib/fyop/osintAlgorithms";
+import { apiUrl } from "@/lib/apiBase";
 import { openNearbyDiscovery } from "@/lib/location/userLocation";
 import { toast } from "sonner";
 
@@ -32,50 +48,71 @@ interface FyopPanelProps {
   initialQuery?: string;
 }
 
-interface WebIntelResult {
-  text: string;
-  sources: Array<{ url: string; title?: string; host?: string }>;
+interface OsintSourceItem {
+  title: string;
+  url: string;
+  host: string;
+  source: string;
+  publishedAt: string | null;
+  observedAt: string;
+  snippet: string;
+  relevanceScore?: number;
+  confidence?: "HIGH" | "MEDIUM" | "LOW";
+  evidence?: string[];
+}
+
+interface OsintDiscoveryResult {
+  engine: string;
+  aiUsed: boolean;
+  searxngConfigured: boolean;
+  observedAt: string;
+  sources: OsintSourceItem[];
+  earliestObserved: { label: string; at: string } | null;
+  matchedInternalCount: number;
 }
 
 const SOCIAL_LAUNCHERS = [
-  { label: "Google", build: (q: string) => `https://www.google.com/search?q=${q}` },
-  { label: "Instagram", build: (q: string) => `https://www.google.com/search?q=site:instagram.com+${q}` },
-  { label: "Facebook", build: (q: string) => `https://www.google.com/search?q=site:facebook.com+${q}` },
-  { label: "X", build: (q: string) => `https://www.google.com/search?q=site:x.com+${q}` },
-  { label: "TikTok", build: (q: string) => `https://www.google.com/search?q=site:tiktok.com+${q}` },
-  { label: "Reddit", build: (q: string) => `https://www.google.com/search?q=site:reddit.com+${q}` },
+  { label: "DuckDuckGo", build: (q: string) => `https://duckduckgo.com/?q=${q}` },
+  { label: "Wayback", build: (q: string) => `https://web.archive.org/web/*/${q}` },
+  { label: "OpenStreetMap", build: (q: string) => `https://www.openstreetmap.org/search?query=${q}` },
+  { label: "Reddit", build: (q: string) => `https://duckduckgo.com/?q=site:reddit.com+${q}` },
+  { label: "X", build: (q: string) => `https://duckduckgo.com/?q=site:x.com+${q}` },
+  { label: "Instagram", build: (q: string) => `https://duckduckgo.com/?q=site:instagram.com+${q}` },
   { label: "YouTube", build: (q: string) => `https://www.youtube.com/results?search_query=${q}` },
 ];
 
-function renderMarkdown(text: string) {
-  return text.split("\n").map((line, i) => {
-    const trimmed = line.trim();
-    if (!trimmed) return <div key={i} className="h-1.5" />;
-    if (trimmed.startsWith("#")) {
-      return (
-        <h4 key={i} className="text-xs font-bold uppercase tracking-wider text-snap mt-3 mb-1">
-          {trimmed.replace(/^#+\s*/, "")}
-        </h4>
-      );
-    }
-    const isBullet = /^[-*]\s+/.test(trimmed);
-    const cleaned = trimmed.replace(/^[-*]\s+/, "");
-    const parts = cleaned.split(/(\*\*[^*]+\*\*)/g).map((seg, j) =>
-      seg.startsWith("**") && seg.endsWith("**") ? (
-        <strong key={j} className="font-semibold text-foreground">
-          {seg.slice(2, -2)}
-        </strong>
-      ) : (
-        <span key={j}>{seg}</span>
-      )
-    );
-    return (
-      <p key={i} className={`text-xs text-muted-foreground leading-relaxed ${isBullet ? "pl-3 relative" : ""}`}>
-        {isBullet && <span className="absolute left-0 text-snap">•</span>}
-        {parts}
-      </p>
-    );
-  });
+function safeExternalHref(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function correlateSources(
+  query: string,
+  sources: OsintSourceItem[],
+  internalIndex: FyopIndexedPost[],
+): OsintDiscoveryResult["sources"] {
+  return sources
+    .map((s) => {
+      const hay = `${s.title} ${s.snippet} ${s.host}`.trim();
+      const sim = compareTexts(query, hay);
+      const internalHits = internalIndex.filter((p) => {
+        if (!p.content) return false;
+        return compareTexts(s.title, p.content).score >= 45;
+      }).length;
+      const evidence = [...sim.evidence];
+      if (internalHits > 0) evidence.push(`${internalHits} local Flick index overlap`);
+      return {
+        ...s,
+        relevanceScore: sim.score,
+        confidence: sim.confidence,
+        evidence,
+      };
+    })
+    .sort((a, b) => (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0));
 }
 
 export function FyopPanel({ posts, initialQuery = "" }: FyopPanelProps) {
@@ -83,14 +120,22 @@ export function FyopPanel({ posts, initialQuery = "" }: FyopPanelProps) {
   const [patternQuery, setPatternQuery] = useState(initialQuery);
   const [selectedExt, setSelectedExt] = useState<string | null>(null);
 
-  // Live Open-Web Pattern Dossier state
+  // Simple zero-AI web lookup state
   const [webLoading, setWebLoading] = useState(false);
-  const [webResult, setWebResult] = useState<WebIntelResult | null>(null);
+  const [webResult, setWebResult] = useState<OsintDiscoveryResult | null>(null);
   const [webError, setWebError] = useState<string | null>(null);
+  const [watchlist, setWatchlist] = useState<FyopWatchItem[]>(() => loadFyopWatchlist());
+  const [showGraph, setShowGraph] = useState(true);
 
   useEffect(() => {
     setIndex(mergeAndSaveFyopCache(posts));
   }, [posts]);
+
+  useEffect(() => {
+    const sync = () => setWatchlist(loadFyopWatchlist());
+    window.addEventListener(WATCHLIST_EVENT, sync);
+    return () => window.removeEventListener(WATCHLIST_EVENT, sync);
+  }, []);
 
   const extStats = useMemo(() => getExtensionStats(index), [index]);
   const results = useMemo(
@@ -136,48 +181,89 @@ export function FyopPanel({ posts, initialQuery = "" }: FyopPanelProps) {
     toast.success("FYOP intelligence cache rebuilt from live feed");
   };
 
-  const handleDeepPatternScan = async () => {
-    const q = patternQuery.trim();
-    if (!q) {
-      toast.info("Type a name, @handle, topic, quote, or clue to build a live dossier");
-      return;
-    }
+  const runOsintDiscovery = async (q: string, watchItemId?: string) => {
     setWebLoading(true);
     setWebError(null);
     setWebResult(null);
     try {
-      const knownPeople = results.people.slice(0, 6).map((p) => `@${p.handle} (${p.displayName})`);
-      const knownHosts = hostStats.slice(0, 5).map((h) => h.host);
-      const knownExtensions = extStats.slice(0, 5).map((e) => `.${e.ext}`);
-      const knownHashtags = Array.from(
-        new Set(results.posts.flatMap((m) => m.post.hashtags))
-      ).slice(0, 8);
-
-      const res = await fetch("/api/gemini/fyop-intel", {
+      const res = await fetch(apiUrl("/api/osint/discover"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: q,
-          knownPeople,
-          knownHosts,
-          knownExtensions,
-          knownHashtags,
-        }),
+        body: JSON.stringify({ query: q, rssFeeds: [] }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        setWebError(data?.error || "Could not run live open-web intelligence scan right now.");
+      if (!res.ok || !data?.ok) {
+        setWebError(data?.error || "Could not run deterministic OSINT discovery right now.");
         return;
       }
-      setWebResult({
-        text: data.text || "",
-        sources: Array.isArray(data.sources) ? data.sources : [],
-      });
+      const rawSources: OsintSourceItem[] = Array.isArray(data.sources) ? data.sources : [];
+      const correlated = correlateSources(q, rawSources, index);
+      const dated = [
+        ...correlated
+          .filter((s) => s.publishedAt)
+          .map((s) => ({ label: s.host || s.title, at: s.publishedAt as string })),
+        ...results.posts
+          .filter((m) => m.post.createdAt)
+          .map((m) => ({ label: `@${m.post.authorHandle}`, at: m.post.createdAt })),
+      ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+
+      const built: OsintDiscoveryResult = {
+        engine: String(data.engine || "deterministic-open-source-osint"),
+        aiUsed: Boolean(data.aiUsed),
+        searxngConfigured: Boolean(data.searxngConfigured),
+        observedAt: String(data.observedAt || new Date().toISOString()),
+        sources: correlated,
+        earliestObserved: dated[0] ?? null,
+        matchedInternalCount: results.posts.length,
+      };
+      setWebResult(built);
+
+      if (watchItemId) {
+        updateFyopWatchItem(watchItemId, {
+          lastSummary: `${correlated.length} open-source hits · ${built.searxngConfigured ? "SearXNG + public feeds" : "public index"} (zero AI)`,
+          lastSourceCount: correlated.length,
+          lastRunAt: new Date().toISOString(),
+        });
+      }
     } catch {
-      setWebError("Network issue while contacting live open-web intelligence.");
+      setWebError("Network issue while contacting deterministic OSINT middleware.");
     } finally {
       setWebLoading(false);
     }
+  };
+
+  const handleDeepPatternScan = async () => {
+    const q = patternQuery.trim();
+    if (!q) {
+      toast.info("Type a name, caption, topic, or link to search the web");
+      return;
+    }
+    await runOsintDiscovery(q);
+  };
+
+  const handleSaveCurrentToWatchlist = () => {
+    const q = patternQuery.trim();
+    if (!q) {
+      toast.info("Type a name, #tag, host, or clue first to save it to your Watchlist");
+      return;
+    }
+    const type = q.startsWith("@") ? "person" : q.startsWith("#") ? "hashtag" : q.includes(".") && !q.includes(" ") ? "host" : "query";
+    addFyopWatchItem({
+      type,
+      label: q,
+      query: q,
+      tags: selectedExt ? [`.${selectedExt}`] : [],
+      lastSummary: webResult
+        ? `${webResult.sources.length} deterministic OSINT hits (zero AI)`
+        : undefined,
+      lastSourceCount: webResult?.sources.length,
+    });
+    toast.success(`Saved “${q}” to FYOP Watchlist`);
+  };
+
+  const handleRunWatchItem = (item: FyopWatchItem) => {
+    setPatternQuery(item.query);
+    void runOsintDiscovery(item.query, item.id);
   };
 
   const encodedQuery = encodeURIComponent(patternQuery.trim() || "flick");
@@ -194,15 +280,15 @@ export function FyopPanel({ posts, initialQuery = "" }: FyopPanelProps) {
               </div>
               <div>
                 <h2 className="font-display text-lg font-bold text-foreground leading-tight">
-                  FYOP Pattern Intelligence
+                  Find Where It’s From
                 </h2>
-                <p className="text-[11px] font-mono text-snap">
-                  {index.length} cached nodes · {hostStats.length} hosts · {extStats.length} file types
+                <p className="text-xs text-muted-foreground">
+                  Free web lookup · No AI · Private
                 </p>
               </div>
             </div>
             <p className="text-xs text-muted-foreground max-w-2xl leading-relaxed pt-1">
-              Correlate people, posts, domains, timestamps, and file extensions (<span className="font-mono text-foreground">.mp4</span>, <span className="font-mono text-foreground">.jpg</span>, <span className="font-mono text-foreground">.png</span>) inside Flick with live open-web intelligence from Google, Instagram, Facebook, X, TikTok, Reddit, and YouTube.
+              Search a caption, name, quote, or photo to see where else it shows up across Flick and the web.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -236,25 +322,36 @@ export function FyopPanel({ posts, initialQuery = "" }: FyopPanelProps) {
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleDeepPatternScan();
               }}
-              placeholder="Trace a person, @handle, #tag, quote, host, or .mp4 / .png…"
+              placeholder="Search a name, @handle, quote, or #tag…"
               className="w-full h-10 rounded-xl bg-secondary/70 border border-border pl-10 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-snap/40"
             />
           </div>
-          <button
-            type="button"
-            onClick={handleDeepPatternScan}
-            disabled={webLoading}
-            className="h-10 px-4 rounded-xl bg-snap text-snap-foreground text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition shrink-0 cursor-pointer disabled:opacity-60"
-          >
-            {webLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            <span>Deep Web Scan</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleSaveCurrentToWatchlist}
+              title="Save search"
+              className="h-10 px-3 rounded-xl bg-secondary hover:bg-accent border border-border text-xs font-semibold text-foreground inline-flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Bookmark className="w-3.5 h-3.5 text-snap" />
+              <span className="hidden sm:inline">Save</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDeepPatternScan}
+              disabled={webLoading}
+              className="h-10 px-4 rounded-xl bg-snap text-snap-foreground text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              {webLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+              <span>Search Web</span>
+            </button>
+          </div>
         </div>
 
-        {/* Cross-Platform Crawler Launchpad */}
+        {/* Cross-Platform Search Links */}
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground mr-1">
-            Crawl:
+          <span className="text-[11px] font-medium text-muted-foreground mr-1">
+            Search on:
           </span>
           {SOCIAL_LAUNCHERS.map((s) => (
             <a
@@ -339,55 +436,193 @@ export function FyopPanel({ posts, initialQuery = "" }: FyopPanelProps) {
         </div>
       </div>
 
-      {/* Live Open-Web Pattern Dossier */}
+      {/* Photo / Text Lookup Lab */}
+      <FyopForensicsLab index={index} />
+
+      {/* Saved Watchlists & Repeatable Investigation Dossiers */}
+      <section className="rounded-2xl border border-border bg-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Bookmark className="w-4 h-4 text-snap" />
+            <h3 className="text-sm font-bold text-foreground">
+              Saved Watchlists &amp; Dossiers ({watchlist.length})
+            </h3>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowGraph((v) => !v)}
+              className="px-2.5 py-1 rounded-lg bg-secondary hover:bg-accent border border-border text-[11px] font-semibold text-foreground cursor-pointer"
+            >
+              {showGraph ? "Hide Graph" : "Show Graph"}
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveCurrentToWatchlist}
+              className="px-2.5 py-1 rounded-lg bg-snap/15 border border-snap/40 text-snap text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" /> Track Clue
+            </button>
+          </div>
+        </div>
+        {watchlist.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            Pin a clue, @handle, #hashtag, host, or post Data Tree dossier to re-run open-web investigations anytime.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {watchlist.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-xl border border-border bg-secondary/35 p-3 space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-snap/15 text-snap font-bold">
+                        {item.type}
+                      </span>
+                      <span className="text-xs font-bold text-foreground truncate">{item.label}</span>
+                    </div>
+                    {item.lastSummary && (
+                      <p className="text-[11px] text-muted-foreground line-clamp-2 mt-1">{item.lastSummary}</p>
+                    )}
+                    {item.lastRunAt && (
+                      <p className="text-[10px] font-mono text-muted-foreground mt-1">
+                        Last run {new Date(item.lastRunAt).toLocaleDateString()}
+                        {typeof item.lastSourceCount === "number" ? ` · ${item.lastSourceCount} sources` : ""}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => updateFyopWatchItem(item.id, { pinned: !item.pinned })}
+                      title={item.pinned ? "Unpin" : "Pin"}
+                      className={`p-1 rounded hover:bg-secondary cursor-pointer ${item.pinned ? "text-snap" : "text-muted-foreground"}`}
+                    >
+                      <Pin className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRunWatchItem(item)}
+                      title="Re-run dossier scan"
+                      className="p-1 rounded hover:bg-snap/20 text-snap cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeFyopWatchItem(item.id)}
+                      title="Remove"
+                      className="p-1 rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                {item.postId && (
+                  <Link
+                    to={`/post/${item.postId}`}
+                    className="text-[11px] font-semibold text-snap hover:underline inline-block"
+                  >
+                    Open source flick →
+                  </Link>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Interactive Cross-Post Correlation Graph */}
+      {showGraph && (
+        <FyopCrossPostGraph
+          index={index}
+          onSelectToken={(tok) => setPatternQuery(tok)}
+        />
+      )}
+
+      {/* Deterministic Zero-AI Open-Source Discovery Results */}
       {(webLoading || webError || webResult) && (
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           className="rounded-2xl border border-snap/40 bg-card p-4 sm:p-5 space-y-3"
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-snap">
               <Globe className="w-3.5 h-3.5" />
-              <span>Live Open-Web Intelligence Dossier</span>
+              <span>Web Matches</span>
             </div>
             {webResult && (
-              <span className="text-[10px] font-mono text-muted-foreground">
-                {webResult.sources.length} verified sources
+              <span className="text-[11px] text-muted-foreground">
+                {webResult.sources.length} found
               </span>
             )}
           </div>
           {webLoading && (
             <p className="text-xs text-muted-foreground inline-flex items-center gap-2 py-2">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-snap" />
-              Correlating Flick cache with Google, Instagram, Facebook, X, Reddit &amp; news for “{patternQuery}”…
+              Looking across Reddit, archives, news &amp; public pages for “{patternQuery}”…
             </p>
           )}
           {webError && <p className="text-xs text-destructive">{webError}</p>}
           {webResult && (
             <>
-              <div className="rounded-xl bg-background/70 border border-border p-3.5 space-y-1">
-                {renderMarkdown(webResult.text)}
-              </div>
-              {webResult.sources.length > 0 && (
+
+              {webResult.earliestObserved && (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                  <strong className="font-semibold">Earliest observed record:</strong>{" "}
+                  {new Date(webResult.earliestObserved.at).toLocaleString()} ({webResult.earliestObserved.label}).{" "}
+                  <span className="opacity-80">
+                    Earliest observed publication is not guaranteed to be the original creator.
+                  </span>
+                </div>
+              )}
+
+              {webResult.sources.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-2">
+                  No matching records returned from public non-AI sources. Try a broader query or use the DuckDuckGo / Wayback links above.
+                </p>
+              ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-border">
-                  {webResult.sources.map((src) => (
-                    <a
-                      key={src.url}
-                      href={src.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center justify-between gap-2 rounded-xl border border-border bg-secondary/40 hover:border-snap/50 hover:bg-secondary px-3 py-2 text-xs text-foreground hover:text-snap transition"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-medium">{src.title || src.url}</div>
-                        {src.host && (
-                          <div className="text-[10px] font-mono text-muted-foreground truncate">{src.host}</div>
+                  {webResult.sources.map((src) => {
+                    const href = safeExternalHref(src.url);
+                    if (!href) return null;
+                    return (
+                      <a
+                        key={href}
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-secondary/40 hover:border-snap/50 hover:bg-secondary px-3 py-2.5 text-xs text-foreground hover:text-snap transition"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate font-medium">{src.title || href}</div>
+                            <div className="text-[10px] font-mono text-muted-foreground truncate">
+                              {src.host} · {src.source}
+                            </div>
+                          </div>
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+                        </div>
+                        {src.snippet && (
+                          <p className="text-[11px] text-muted-foreground line-clamp-2">{src.snippet}</p>
                         )}
-                      </div>
-                      <ExternalLink className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
-                    </a>
-                  ))}
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-muted-foreground">
+                          {typeof src.relevanceScore === "number" && (
+                            <span className="px-1.5 py-0.5 rounded bg-snap/15 text-snap font-bold">
+                              {src.relevanceScore}% · {src.confidence || "LOW"}
+                            </span>
+                          )}
+                          {src.publishedAt && (
+                            <span>Pub {new Date(src.publishedAt).toLocaleDateString()}</span>
+                          )}
+                        </div>
+                      </a>
+                    );
+                  })}
                 </div>
               )}
             </>
@@ -399,10 +634,10 @@ export function FyopPanel({ posts, initialQuery = "" }: FyopPanelProps) {
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-            Correlated Flickers ({results.people.length})
+            People Posting Similar Things ({results.people.length})
           </h3>
-          <span className="text-[11px] font-mono text-muted-foreground">
-            {index.length} cached records
+          <span className="text-[11px] text-muted-foreground">
+            {index.length} posts
           </span>
         </div>
 
@@ -458,7 +693,7 @@ export function FyopPanel({ posts, initialQuery = "" }: FyopPanelProps) {
       {results.posts.length > 0 && (
         <section className="space-y-3">
           <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-            Matched Metadata Tree Nodes ({results.posts.length})
+            Matching Posts ({results.posts.length})
           </h3>
           <div className="space-y-2">
             {results.posts.slice(0, 14).map(({ post, signals }) => (

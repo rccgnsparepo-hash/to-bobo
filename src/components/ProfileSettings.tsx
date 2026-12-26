@@ -80,7 +80,13 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
         {
           icon: mode === "light" ? Sun : Moon,
           label: "Appearance",
-          sub: `${uiTheme === "studio" ? "Studio" : "Classic"} · ${mode === "light" ? "Light" : "Dark"}`,
+          sub: `${
+            uiTheme === "neubrutalism"
+              ? "Neubrutalism"
+              : uiTheme === "studio"
+                ? "Studio"
+                : "Classic"
+          } · ${mode === "light" ? "Light" : "Dark"}`,
           onClick: () => setPanel("appearance"),
         },
         { icon: RefreshCw, label: "App Refresh", sub: "Refresh files & clear cache", onClick: () => setPanel("updates") },

@@ -16,6 +16,9 @@ import {
   VolumeX,
   Pin,
   PinOff,
+  GitBranch,
+  ShieldCheck,
+  FileText,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
@@ -39,6 +42,9 @@ export function PostActions({
   authorId,
   authorHandle,
   postContent,
+  onOpenIntelTree,
+  onOpenFactCheck,
+  onToggleContextNote,
 }: {
   postId: string;
   mediaUrl?: string | null;
@@ -51,6 +57,9 @@ export function PostActions({
   authorId?: string;
   authorHandle?: string;
   postContent?: string;
+  onOpenIntelTree?: () => void;
+  onOpenFactCheck?: () => void;
+  onToggleContextNote?: () => void;
 }) {
   const { user } = useAuth();
   const [saved, setSaved] = useState(false);
@@ -190,6 +199,51 @@ export function PostActions({
                     <span>QR code share link</span>
                   </button>
                 </li>
+
+                {onOpenIntelTree && (
+                  <li>
+                    <button
+                      className="flex items-center gap-3 py-3 w-full text-left hover:text-snap transition"
+                      onClick={() => {
+                        onClose();
+                        onOpenIntelTree();
+                      }}
+                    >
+                      <GitBranch className="w-4 h-4 text-snap" />
+                      <span>Where is this post from?</span>
+                    </button>
+                  </li>
+                )}
+
+                {onOpenFactCheck && (
+                  <li>
+                    <button
+                      className="flex items-center gap-3 py-3 w-full text-left hover:text-snap transition"
+                      onClick={() => {
+                        onClose();
+                        onOpenFactCheck();
+                      }}
+                    >
+                      <ShieldCheck className="w-4 h-4 text-muted-foreground" />
+                      <span>Check origin &amp; verify</span>
+                    </button>
+                  </li>
+                )}
+
+                {onToggleContextNote && (
+                  <li>
+                    <button
+                      className="flex items-center gap-3 py-3 w-full text-left hover:text-snap transition"
+                      onClick={() => {
+                        onClose();
+                        onToggleContextNote();
+                      }}
+                    >
+                      <FileText className="w-4 h-4 text-muted-foreground" />
+                      <span>Add context note</span>
+                    </button>
+                  </li>
+                )}
 
                 {!isAuthor && authorId && (
                   <>

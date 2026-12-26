@@ -1,4 +1,4 @@
-// Theme mode ("dark" | "light") and UI Theme ("classic" | "studio") synced per logged-in user
+// Theme mode ("dark" | "light") and UI Theme ("classic" | "studio" | "neubrutalism") synced per logged-in user
 // via Supabase user_settings.theme and cached in localStorage for instant zero-flash startup
 // on Web, Android APK, and Windows EXE.
 import { useEffect, useState } from "react";
@@ -6,7 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 
 export type ThemeMode = "dark" | "light";
-export type UiTheme = "classic" | "studio";
+export type UiTheme = "classic" | "studio" | "neubrutalism";
 
 export const THEME_MODE_KEY = "flick:theme-mode";
 export const UI_THEME_KEY = "flick:ui-theme";
@@ -25,7 +25,9 @@ function normalizeThemeMode(raw: unknown): ThemeMode {
 }
 
 function normalizeUiTheme(raw: unknown): UiTheme {
-  return raw === "studio" ? "studio" : "classic";
+  if (raw === "studio") return "studio";
+  if (raw === "neubrutalism") return "neubrutalism";
+  return "classic";
 }
 
 export function getThemeMode(): ThemeMode {
@@ -58,13 +60,17 @@ export function applyThemeModeToDOM(mode: ThemeMode, uiTheme?: UiTheme) {
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) {
     const color =
-      activeUi === "studio"
+      activeUi === "neubrutalism"
         ? mode === "light"
-          ? "#eef4f0"
-          : "#050907"
-        : mode === "light"
-          ? "#ffffff"
-          : "#090a0c";
+          ? "#fffdf5"
+          : "#121212"
+        : activeUi === "studio"
+          ? mode === "light"
+            ? "#eef4f0"
+            : "#050907"
+          : mode === "light"
+            ? "#ffffff"
+            : "#090a0c";
     themeMeta.setAttribute("content", color);
   }
 }
@@ -140,7 +146,11 @@ export function setUiTheme(uiTheme: UiTheme, opts?: { skipCloud?: boolean; autoM
       /* noop */
     }
   }
-  const nextMode: ThemeMode = opts?.autoMode ? "dark" : getThemeMode();
+  const nextMode: ThemeMode = opts?.autoMode
+    ? normalized === "neubrutalism"
+      ? "light"
+      : "dark"
+    : getThemeMode();
 
   if (opts?.autoMode && typeof window !== "undefined") {
     try {
@@ -180,16 +190,18 @@ export async function syncThemeModeFromCloud(userId: string): Promise<ThemeMode>
     const resolvedMode: ThemeMode =
       remoteMode === "light" || remoteMode === "dark" ? remoteMode : localMode;
     const resolvedUi: UiTheme =
-      remoteUi === "studio" || remoteUi === "classic" ? remoteUi : localUi;
+      remoteUi === "studio" || remoteUi === "classic" || remoteUi === "neubrutalism"
+        ? remoteUi
+        : localUi;
 
-    if (remoteUi === "studio" || remoteUi === "classic") {
+    if (remoteUi === "studio" || remoteUi === "classic" || remoteUi === "neubrutalism") {
       setUiTheme(resolvedUi, { skipCloud: true });
     }
     if (remoteMode === "light" || remoteMode === "dark") {
       setThemeMode(resolvedMode, { skipCloud: true });
     }
 
-    if (!remoteMode && !remoteUi && (localMode === "light" || localUi === "studio")) {
+    if (!remoteMode && !remoteUi && (localMode === "light" || localUi !== "classic")) {
       scheduleCloudSave({ mode: localMode, ui_theme: localUi });
     }
 
@@ -274,6 +286,7 @@ export function useUiTheme() {
     uiTheme,
     isStudio: uiTheme === "studio",
     isClassic: uiTheme === "classic",
+    isNeubrutalism: uiTheme === "neubrutalism",
     setUiTheme: updateUiTheme,
   };
 }

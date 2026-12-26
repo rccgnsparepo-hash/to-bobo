@@ -1,3 +1,4 @@
+import { apiUrl } from "@/lib/apiBase";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -106,13 +107,19 @@ export function NearbyPulseManager() {
       setError(null);
     }
     try {
-      const res = await fetch("/api/gemini/nearby", {
+      const res = await fetch(apiUrl("/api/osint/nearby"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ latitude: lat, longitude: lng, city, category: selectedCategory }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 429 || res.status === 400 || res.status === 403 || res.status === 503) {
+          try {
+            localStorage.setItem(PULSE_DISMISS_KEY, String(Date.now() + 12 * 60 * 60 * 1000));
+            localStorage.setItem(PULSE_LAST_FETCH_KEY, String(Date.now() + 12 * 60 * 60 * 1000));
+          } catch {}
+        }
         if (!silent) setError(data?.error || "Could not fetch live nearby spots.");
         return null;
       }
@@ -284,7 +291,7 @@ export function NearbyPulseManager() {
                   <div className="min-w-0">
                     <h2 className="text-base font-bold text-foreground truncate">Around You Live</h2>
                     <p className="text-xs text-muted-foreground truncate">
-                      {location ? location.label : "Powered by live Google Maps"}
+                      {location ? location.label : "Powered by OpenStreetMap · No API key"}
                     </p>
                   </div>
                 </div>
@@ -374,7 +381,7 @@ export function NearbyPulseManager() {
                         {result.places.length > 0 && (
                           <div className="space-y-2">
                             <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                              Google Maps Places ({result.places.length})
+                              Nearby Places ({result.places.length})
                             </p>
                             <div className="grid grid-cols-1 gap-2">
                               {result.places.map((place) => (
@@ -388,7 +395,7 @@ export function NearbyPulseManager() {
                                   <div className="flex items-start justify-between gap-3">
                                     <div className="min-w-0">
                                       <p className="text-sm font-semibold text-foreground group-hover:text-snap transition truncate">
-                                        {place.name || "Open on Google Maps"}
+                                        {place.name || "Open on Map"}
                                       </p>
                                       {place.reviewSnippets && place.reviewSnippets.length > 0 && (
                                         <p className="text-xs text-muted-foreground mt-1 line-clamp-2 italic">

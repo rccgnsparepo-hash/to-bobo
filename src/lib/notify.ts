@@ -2,6 +2,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { triggerNotchNotification, type NotchNotificationItem } from "@/lib/notchNotification";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
 import { sendSmartNativeNotification } from "@/lib/notifications/smartPush";
+import { isPeerMuted } from "@/lib/notifications/muteStore";
+import { isPushCategoryEnabled } from "@/lib/notifications/pushPolicy";
 
 export type NotifyKind =
   | "post"
@@ -137,8 +139,19 @@ async function insertInboxRowsIfNeeded(rows: any[]) {
 const recentLocalNotifications = new Map<string, number>();
 
 export async function notify(input: NotifyInput) {
-  // Typing must never create database rows, push notifications, or OS alerts
+  // Typing events never dispatch remote OS pushes when push policy disables TYPING.
   if (input.kind === "typing") {
+    if (!isPushCategoryEnabled("typing")) return;
+    const actorId = input.actor?.id ?? null;
+    const clean = (input.recipients ?? []).filter((r) => Boolean(r) && r !== actorId);
+    if (clean.length === 0) return;
+    if (input.dedupe_id) {
+      const last = recentLocalNotifications.get(input.dedupe_id);
+      const now = Date.now();
+      if (last && now - last < 25_000) return;
+      recentLocalNotifications.set(input.dedupe_id, now);
+    }
+    void send({ ...input, recipients: clean }, 1);
     return;
   }
 
@@ -184,7 +197,7 @@ export async function notify(input: NotifyInput) {
           : sanitizedInput.kind === "reaction"
             ? `${who} reacted to your flick`
             : sanitizedInput.kind === "message"
-              ? `${who} sent you a message`
+              ? `${who} · New Chat`
               : sanitizedInput.kind === "story"
                 ? `${who} posted a story`
                 : sanitizedInput.kind === "post"
@@ -197,7 +210,7 @@ export async function notify(input: NotifyInput) {
                         ? `${who} updated verification`
                         : `${who} sent an update`;
 
-    // 1. Insert in-app inbox rows strictly for OTHER users (never actor themselves)
+    // 1. Insert in-app inbox rows strictly for OTHER users (non-blocking so callers never stall)
     if (cleanRecipients.length > 0) {
       const rows = cleanRecipients.map((user_id) => ({
         user_id,
@@ -208,12 +221,13 @@ export async function notify(input: NotifyInput) {
         url: sanitizedInput.url ?? null,
         data: { ...(sanitizedInput.data ?? {}), dedupe_id: sanitizedInput.dedupe_id ?? null } as never,
       }));
-      await insertInboxRowsIfNeeded(rows);
+      void insertInboxRowsIfNeeded(rows);
     }
 
-    // 2. Only show a local banner / OS notification if the current signed-in user is NOT the actor
-    //    AND is actually an intended recipient.
-    let shouldShowNotchLocally = isNotificationCategoryEnabled(sanitizedInput.kind);
+    // 2. Only show a local banner / OS notification if the current signed-in user is NOT the actor,
+    //    is actually an intended recipient, AND has not muted this sender.
+    let shouldShowNotchLocally =
+      isNotificationCategoryEnabled(sanitizedInput.kind) && !(actorId && isPeerMuted(actorId));
     try {
       const { data: authData } = await supabase.auth.getUser();
       const currentUserId = authData?.user?.id ?? null;
@@ -297,7 +311,7 @@ export async function notify(input: NotifyInput) {
         typeof document !== "undefined" &&
         document.visibilityState === "visible" &&
         document.hasFocus();
-      if (!isAppVisible) {
+      if (!isAppVisible && isPushCategoryEnabled(sanitizedInput.kind)) {
         void sendSmartNativeNotification({
           kind: sanitizedInput.kind,
           title: sanitizedInput.title ?? fallbackTitle,
@@ -321,16 +335,23 @@ export async function notify(input: NotifyInput) {
       }
     }
 
-    // 3. Dispatch to external push gateway (Web Push / OneSignal / Android FCM) for OTHER recipients
+    // 3. Dispatch to external push gateway ONLY for categories enabled in central push policy (NEWS_WIRE).
+    //    All other events (messages, likes, comments, stories, etc.) are already stored in the database.
+    if (!isPushCategoryEnabled(sanitizedInput.kind)) {
+      return;
+    }
     if (!navigator.onLine) {
       enqueue(sanitizedInput);
       return;
     }
-    const ok = await send(sanitizedInput);
-    if (!ok) enqueue(sanitizedInput);
-    else void flushNotifyQueue();
+    void send(sanitizedInput).then((ok) => {
+      if (!ok) enqueue(sanitizedInput);
+      else void flushNotifyQueue();
+    });
   } catch (e) {
     console.warn("notify failed", e);
-    enqueue(sanitizedInput);
+    if (isPushCategoryEnabled(sanitizedInput.kind)) {
+      enqueue(sanitizedInput);
+    }
   }
 }

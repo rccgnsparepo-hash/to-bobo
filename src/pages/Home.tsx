@@ -3,6 +3,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { StoriesBar, type StoryGroup } from "@/components/StoriesBar";
 import { StoryViewer } from "@/components/StoryViewer";
 import { TopFlickersBar } from "@/components/home/TopFlickersBar";
+import { HomeShortcutBar } from "@/components/home/HomeShortcutBar";
+import { rankForYouPosts } from "@/lib/feed/feedRanking";
 import { Composer } from "@/components/Composer";
 import { PostCard, type PostRow } from "@/components/PostCard";
 import { Avatar } from "@/components/Avatar";
@@ -71,7 +73,14 @@ export default function HomePage() {
     const cached = getOfflineFeed();
     return !(cached?.posts && cached.posts.length > 0);
   });
-  const [likeCounts, setLikeCounts] = useState<Record<string, number>>({});
+  const [likeCounts, setLikeCounts] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem("flick:home_likes_v1");
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
   const [viewer, setViewer] = useState<{ groups: StoryGroup[]; index: number } | null>(null);
   const [watchingLiveSession, setWatchingLiveSession] = useState<LiveBroadcastSession | null>(null);
   const [showNewsTopicPicker, setShowNewsTopicPicker] = useState(false);
@@ -80,6 +89,24 @@ export default function HomePage() {
     if (tabParam?.toLowerCase() === "news") return "News";
     return "For You";
   });
+  const [tabDirection, setTabDirection] = useState<1 | -1>(1);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const selectChip = (next: typeof CHIPS[number]) => {
+    const prevIdx = CHIPS.indexOf(chip);
+    const nextIdx = CHIPS.indexOf(next);
+    if (nextIdx !== prevIdx) {
+      setTabDirection(nextIdx > prevIdx ? 1 : -1);
+    }
+    setChip(next);
+    if (next === "News") {
+      if (homeCategoryFilter === "none") {
+        setHomeCategoryFilter(followedCategories.length > 0 ? "followed" : "all_news");
+      }
+    } else if (homeCategoryFilter !== "none") {
+      setHomeCategoryFilter("none");
+    }
+  };
 
   useEffect(() => {
     if (tabParam?.toLowerCase() === "following") {
@@ -156,8 +183,17 @@ export default function HomePage() {
     });
     if (replace) {
       setLikeCounts(counts);
+      try {
+        localStorage.setItem("flick:home_likes_v1", JSON.stringify(counts));
+      } catch {}
     } else {
-      setLikeCounts((prev) => ({ ...prev, ...counts }));
+      setLikeCounts((prev) => {
+        const merged = { ...prev, ...counts };
+        try {
+          localStorage.setItem("flick:home_likes_v1", JSON.stringify(merged));
+        } catch {}
+        return merged;
+      });
     }
   };
 
@@ -500,18 +536,15 @@ export default function HomePage() {
         return scoreB - scoreA;
       });
     }
-    // "For You" discovery algorithm
-    return [...followFiltered].sort((a, b) => {
-      const likesA = likeCounts[a.id] ?? 0;
-      const likesB = likeCounts[b.id] ?? 0;
-      const now = Date.now();
-      const ageHoursA = Math.max(0.1, (now - new Date(a.created_at).getTime()) / 3600000);
-      const ageHoursB = Math.max(0.1, (now - new Date(b.created_at).getTime()) / 3600000);
-      const scoreA = (likesA * 2 + 3) / Math.pow(ageHoursA + 2, 0.9);
-      const scoreB = (likesB * 2 + 3) / Math.pow(ageHoursB + 2, 0.9);
-      return scoreB - scoreA;
+    // "For You" personalized discovery algorithm with diversity damping
+    return rankForYouPosts(followFiltered, {
+      likeCounts,
+      followingIds,
+      currentUserId: user?.id,
+      followedCategories,
+      getNewsCategory: (content) => parseNewsPost(content)?.category ?? null,
     });
-  }, [followFiltered, chip, likeCounts]);
+  }, [followFiltered, chip, likeCounts, followingIds, user?.id, followedCategories, parseNewsPost]);
 
   // Automatically expand visible slice and fetch older posts when scrolling near bottom
   useEffect(() => {
@@ -613,6 +646,9 @@ export default function HomePage() {
       {/* Top Flickers Hall of Fame */}
       {!searching && <TopFlickersBar />}
 
+      {/* Customizable Hub Shortcut Bar */}
+      {!searching && <HomeShortcutBar />}
+
       {/* Composer */}
       {!searching && <Composer onPosted={load} />}
 
@@ -668,37 +704,35 @@ export default function HomePage() {
       {/* Home Feed Tabs & News Topic Toggle */}
       <div className="px-4 sm:px-6 pt-2.5 pb-1.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex gap-2 overflow-x-auto no-scrollbar">
+          <div className="flex gap-2 overflow-x-auto no-scrollbar py-0.5">
             {CHIPS.map((c) => {
               const isActive = chip === c;
               return (
                 <motion.button
                   key={c}
-                  whileTap={{ scale: 0.96 }}
-                  onClick={() => {
-                    setChip(c);
-                    if (c === "News") {
-                      if (homeCategoryFilter === "none") {
-                        setHomeCategoryFilter(
-                          followedCategories.length > 0 ? "followed" : "all_news"
-                        );
-                      }
-                    } else if (homeCategoryFilter !== "none") {
-                      setHomeCategoryFilter("none");
-                    }
-                  }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition flex items-center gap-1.5 ${
+                  whileTap={{ scale: 0.94 }}
+                  onClick={() => selectChip(c)}
+                  className={`relative px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer ${
                     isActive
-                      ? "bg-snap text-snap-foreground"
+                      ? "text-snap-foreground"
                       : "bg-secondary/60 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/70"
                   }`}
                 >
-                  {c === "Trending" && <Flame className="w-3.5 h-3.5" />}
-                  {c === "For You" && <Sparkles className="w-3.5 h-3.5" />}
-                  {c === "Following" && <UserPlus className="w-3.5 h-3.5" />}
-                  {c === "Recent" && <Compass className="w-3.5 h-3.5" />}
-                  {c === "News" && <Building2 className="w-3.5 h-3.5" />}
-                  <span>{c}</span>
+                  {isActive && (
+                    <motion.span
+                      layoutId="home-feed-tab-pill"
+                      transition={{ type: "spring", stiffness: 440, damping: 32, mass: 0.78 }}
+                      className="absolute inset-0 rounded-xl bg-snap nb-chip-active"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-1.5">
+                    {c === "Trending" && <Flame className="w-3.5 h-3.5" />}
+                    {c === "For You" && <Sparkles className="w-3.5 h-3.5" />}
+                    {c === "Following" && <UserPlus className="w-3.5 h-3.5" />}
+                    {c === "Recent" && <Compass className="w-3.5 h-3.5" />}
+                    {c === "News" && <Building2 className="w-3.5 h-3.5" />}
+                    <span>{c}</span>
+                  </span>
                 </motion.button>
               );
             })}
@@ -957,9 +991,9 @@ export default function HomePage() {
                       setTimeout(() => el.classList.remove("ring-2", "ring-snap"), 2000);
                     }
                   }}
-                  className="card-glass rounded-3xl overflow-hidden shrink-0 w-[220px] shadow-xl cursor-pointer group border border-border/80 hover:border-snap/50 transition-all"
+                  className="card-glass rounded-3xl overflow-hidden shrink-0 w-[244px] shadow-xl cursor-pointer group border border-border/80 hover:border-snap/50 transition-all"
                 >
-                  <div className="relative h-[200px] bg-secondary">
+                  <div className="relative h-[218px] bg-secondary">
                     {p.media_type === "video" && src ? (
                       <video
                         src={src}
@@ -1053,8 +1087,29 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* Feed */}
-      <section className={`${isStudio ? "px-4 sm:px-6 xl:px-0 pt-3 pb-28 xl:pb-24" : "px-2 xl:px-0 pt-4 pb-28 xl:pb-20"}`}>
+      {/* Feed (supports gentle horizontal swipe between feed tabs with spring + fade physics) */}
+      <section
+        onTouchStart={(e) => {
+          if (searching) return;
+          const t = e.touches[0];
+          swipeStartRef.current = { x: t.clientX, y: t.clientY };
+        }}
+        onTouchEnd={(e) => {
+          if (searching || !swipeStartRef.current) return;
+          const t = e.changedTouches[0];
+          const dx = t.clientX - swipeStartRef.current.x;
+          const dy = t.clientY - swipeStartRef.current.y;
+          swipeStartRef.current = null;
+          if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.55) return;
+          const curIdx = CHIPS.indexOf(chip);
+          if (dx < 0 && curIdx < CHIPS.length - 1) {
+            selectChip(CHIPS[curIdx + 1]);
+          } else if (dx > 0 && curIdx > 0) {
+            selectChip(CHIPS[curIdx - 1]);
+          }
+        }}
+        className={`${isStudio ? "px-4 sm:px-6 xl:px-0 pt-3 pb-28 xl:pb-24" : "px-2 xl:px-0 pt-4 pb-28 xl:pb-20"}`}
+      >
         <div className={`flex items-baseline justify-between mb-3 ${isStudio ? "px-0" : "px-3 xl:px-1"}`}>
           <h2 className="font-display text-lg text-foreground">
             {searching
@@ -1081,63 +1136,77 @@ export default function HomePage() {
           </span>
         </div>
 
-        {loadingFeed && ordered.length === 0 && (
-          <FeedSkeleton count={3} />
-        )}
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`${chip}-${homeCategoryFilter}-${searching ? "s" : "f"}`}
+            initial={{ opacity: 0, x: tabDirection * 22 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: tabDirection * -14 }}
+            transition={{ type: "spring", stiffness: 390, damping: 32, mass: 0.78 }}
+          >
+            {loadingFeed && ordered.length === 0 && (
+              <FeedSkeleton count={3} />
+            )}
 
-        {!loadingFeed && ordered.length === 0 && (
-          <div className="text-center py-16 px-4 space-y-3">
-            <p className="text-sm text-muted-foreground">
-              {searching
-                ? "Nothing here yet."
-                : homeCategoryFilter === "followed" && followedCategories.length === 0
-                  ? "You are not following any institutional news categories yet."
-                  : chip === "News" || homeCategoryFilter !== "none"
-                    ? "No institutional news bulletins match this category filter yet."
-                    : chip === "Following"
-                      ? "Follow flickers or news topics above to see their posts."
-                      : "No flicks yet. Be the first."}
-            </p>
-            {(chip === "News" || homeCategoryFilter !== "none") && (
-              <div className="flex items-center justify-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setShowNewsTopicPicker(true)}
-                  className="px-4 py-2 rounded-xl bg-secondary border border-border text-xs font-bold text-foreground hover:bg-secondary/80 transition"
-                >
-                  Choose Categories to Follow
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    window.dispatchEvent(
-                      new CustomEvent("flick:open-post-modal", {
-                        detail: { mode: "institution" },
-                      })
-                    )
-                  }
-                  className="px-4 py-2 rounded-xl bg-snap text-snap-foreground text-xs font-bold hover:opacity-90 transition"
-                >
-                  Publish Institution Bulletin
-                </button>
+            {!loadingFeed && ordered.length === 0 && (
+              <div className="text-center py-16 px-4 space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  {searching
+                    ? "Nothing here yet."
+                    : homeCategoryFilter === "followed" && followedCategories.length === 0
+                      ? "You are not following any institutional news categories yet."
+                      : chip === "News" || homeCategoryFilter !== "none"
+                        ? "No institutional news bulletins match this category filter yet."
+                        : chip === "Following"
+                          ? "Follow flickers or news topics above to see their posts."
+                          : "No flicks yet. Be the first."}
+                </p>
+                {(chip === "News" || homeCategoryFilter !== "none") && (
+                  <div className="flex items-center justify-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setShowNewsTopicPicker(true)}
+                      className="px-4 py-2 rounded-xl bg-secondary border border-border text-xs font-bold text-foreground hover:bg-secondary/80 transition"
+                    >
+                      Choose Categories to Follow
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        window.dispatchEvent(
+                          new CustomEvent("flick:open-post-modal", {
+                            detail: { mode: "institution" },
+                          })
+                        )
+                      }
+                      className="px-4 py-2 rounded-xl bg-snap text-snap-foreground text-xs font-bold hover:opacity-90 transition"
+                    >
+                      Publish Institution Bulletin
+                    </button>
+                  </div>
+                )}
               </div>
             )}
-          </div>
-        )}
 
-        <div
-          className={
-            isStudio
-              ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start"
-              : "lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-5 lg:items-start space-y-4 lg:space-y-0"
-          }
-        >
-          {ordered.slice(0, visibleCount).map((p) => (
-            <div key={p.id} id={`post-${p.id}`} className={targetPostId === p.id ? "ring-2 ring-snap rounded-3xl" : ""}>
-              <PostCard post={p} />
+            <div
+              className={
+                isStudio
+                  ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start"
+                  : "lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-5 lg:items-start space-y-4 lg:space-y-0"
+              }
+            >
+              {ordered.slice(0, visibleCount).map((p) => (
+                <div
+                  key={p.id}
+                  id={`post-${p.id}`}
+                  className={`feed-item-cv ${targetPostId === p.id ? "ring-2 ring-snap rounded-3xl" : ""}`}
+                >
+                  <PostCard post={p} />
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          </motion.div>
+        </AnimatePresence>
 
         {/* Seamless Infinite Scroll Sentinel & Status Footer */}
         <div ref={loadMoreSentinelRef} className="pt-6 pb-4">

@@ -113,21 +113,36 @@ export function initOneSignal(): Promise<OneSignalStatic | null> {
           try {
             const ev = raw as {
               notification?: { additionalData?: NotifPayload; launchURL?: string };
+              result?: { actionId?: string; url?: string };
             };
             const data = ev?.notification?.additionalData ?? {};
-            const path =
+            const actionId = ev?.result?.actionId;
+            const senderId = String((data as Record<string, unknown>).senderId || (data as Record<string, unknown>).actorId || "");
+
+            if (actionId === "mark_read" && senderId) {
+              window.dispatchEvent(new CustomEvent("flick:mark-read", { detail: { senderId } }));
+              return;
+            }
+
+            const basePath =
               payloadToPath(data) ??
-              (ev?.notification?.launchURL
+              (ev?.notification?.launchURL || ev?.result?.url
                 ? (() => {
                     try {
-                      const u = new URL(ev.notification.launchURL, "https://itzflick.vercel.app");
+                      const rawUrl = ev?.notification?.launchURL || ev?.result?.url || "/";
+                      const u = new URL(rawUrl, "https://itzflick.vercel.app");
                       return u.pathname + u.search + u.hash;
                     } catch {
-                      return ev.notification.launchURL;
+                      return ev?.notification?.launchURL || ev?.result?.url || null;
                     }
                   })()
                 : null);
-            if (path) {
+
+            if (basePath) {
+              const path =
+                actionId === "reply" && !basePath.includes("focusReply=")
+                  ? `${basePath}${basePath.includes("?") ? "&" : "?"}focusReply=1`
+                  : basePath;
               queuePendingDeepLink(path);
               window.dispatchEvent(new CustomEvent("flick:notification-open", { detail: { path } }));
             }

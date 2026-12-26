@@ -166,3 +166,71 @@ export function getOfflineWallpapers(): unknown[] {
     return [];
   }
 }
+
+/* ===== Persistent Offline DM Outbox Queue ===== */
+
+export interface OutboxMessage {
+  localId: string;
+  senderId: string;
+  recipientId: string;
+  content: string;
+  replyToId?: string | null;
+  replySnippet?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  attempts: number;
+  lastError?: string;
+}
+
+const OUTBOX_KEY = "flick:offline:dm_outbox";
+export const OUTBOX_EVENT = "flick:outbox-updated";
+
+function emitOutboxUpdate(items: OutboxMessage[]) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(OUTBOX_EVENT, { detail: { count: items.length, items } }));
+}
+
+export function getOutboxMessages(recipientId?: string): OutboxMessage[] {
+  try {
+    const raw = localStorage.getItem(OUTBOX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const items = parsed as OutboxMessage[];
+    return recipientId ? items.filter((m) => m.recipientId === recipientId) : items;
+  } catch {
+    return [];
+  }
+}
+
+function saveOutboxMessages(items: OutboxMessage[]) {
+  try {
+    localStorage.setItem(OUTBOX_KEY, JSON.stringify(items.slice(-60)));
+  } catch {
+    /* storage full */
+  }
+  emitOutboxUpdate(items);
+}
+
+export function enqueueOutboxMessage(msg: Omit<OutboxMessage, "attempts">): OutboxMessage[] {
+  const existing = getOutboxMessages();
+  if (existing.some((m) => m.localId === msg.localId)) return existing;
+  const next = [...existing, { ...msg, attempts: 1 }];
+  saveOutboxMessages(next);
+  return next;
+}
+
+export function removeOutboxMessage(localId: string): OutboxMessage[] {
+  const next = getOutboxMessages().filter((m) => m.localId !== localId);
+  saveOutboxMessages(next);
+  return next;
+}
+
+export function markOutboxMessageAttempt(localId: string, lastError?: string): OutboxMessage[] {
+  const next = getOutboxMessages().map((m) =>
+    m.localId === localId ? { ...m, attempts: (m.attempts || 0) + 1, lastError } : m
+  );
+  saveOutboxMessages(next);
+  return next;
+}
+

@@ -88,27 +88,51 @@ export function payloadToPath(data: NotifPayload | null | undefined): string | n
     case "like_story":
       return id ? `/?story=${encodeURIComponent(id)}` : "/";
     case "news":
-      return id ? `/news/read?id=${encodeURIComponent(id)}` : "/news";
+    case "news_wire":
+    case "NEWS_WIRE": {
+      const nwId = String(data.newsWireId ?? data.articleId ?? data.resourceId ?? "");
+      return nwId ? `/news/read?id=${encodeURIComponent(nwId)}` : "/news";
+    }
     default:
       return null;
   }
 }
 
-/** Strip a flick:// scheme prefix and normalize to a relative path. */
+const ALLOWED_ORIGINS = new Set([
+  "https://itzflick.vercel.app",
+  "http://localhost:3000",
+]);
+
+/** Strip a flick:// scheme prefix and normalize to a safe relative in-app path. */
 export function normalizePath(input: string): string {
   let s = input.trim();
+  if (!s) return "/";
+
+  const lower = s.toLowerCase();
+  if (lower.startsWith("javascript:") || lower.startsWith("data:") || lower.startsWith("vbscript:")) {
+    return "/";
+  }
+
   const schemeDouble = `${APP_URL_SCHEME}://`;
   const schemeSingle = `${APP_URL_SCHEME}:/`;
   if (s.startsWith(schemeDouble)) s = "/" + s.slice(schemeDouble.length);
   else if (s.startsWith(schemeSingle)) s = "/" + s.slice(schemeSingle.length);
+
   if (s.startsWith("http://") || s.startsWith("https://")) {
     try {
       const u = new URL(s);
+      const currentOrigin = typeof window !== "undefined" ? window.location.origin : "";
+      if (!ALLOWED_ORIGINS.has(u.origin) && u.origin !== currentOrigin) {
+        return "/";
+      }
       s = u.pathname + u.search + u.hash;
     } catch {
-      /* noop */
+      return "/";
     }
   }
+
+  // Block protocol-relative open redirects like "//evil.com"
+  if (s.startsWith("//")) return "/";
   s = s.replace(/^\/+/, "/");
   if (!s.startsWith("/")) s = "/" + s;
   return s;

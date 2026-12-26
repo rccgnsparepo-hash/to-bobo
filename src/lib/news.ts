@@ -232,7 +232,17 @@ export function startNewsNotificationChannel(): () => void {
 
       const { triggerNotchNotification } = await import("@/lib/notchNotification");
       const { notificationAudio } = await import("@/lib/notificationAudio");
-      const { sendSmartNativeNotification } = await import("@/lib/notifications/smartPush");
+
+      const isAppVisible =
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible" &&
+        document.hasFocus();
+      if (!isAppVisible) {
+        // Background/closed/reboot delivery is owned by the server-side
+        // News Wire outbox -> OneSignal pipeline, not client setInterval timers.
+        return;
+      }
+
       void notificationAudio.playNewsWirePushSound(0.95);
 
       const wireTitle =
@@ -249,23 +259,6 @@ export function startNewsNotificationChannel(): () => void {
         url: readerPath(fresh),
         actor: { id: "news", handle: "news", display_name: fresh.source },
       });
-
-      const isAppVisible =
-        typeof document !== "undefined" &&
-        document.visibilityState === "visible" &&
-        document.hasFocus();
-      if (readAppPrefs().newsExternal && !isAppVisible) {
-        void sendSmartNativeNotification({
-          kind: "news",
-          title: wireTitle,
-          body: fresh.title,
-          icon: fresh.image || "/icon-192.png",
-          tag: `news-${fresh.id}`,
-          groupKey: `news-${fresh.category}`,
-          url: readerPath(fresh),
-          urgency: "low",
-        });
-      }
     } catch (e) {
       console.warn("[newsChannel] Fetch error:", e);
     }

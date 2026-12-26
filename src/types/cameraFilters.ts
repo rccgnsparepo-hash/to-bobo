@@ -70,4 +70,25 @@ export const CAMERA_FILTERS: CameraFilter[] = [
     cssFilter: "hue-rotate(35deg) saturate(1.2) contrast(1.1)",
     badgeBg: "from-blue-600 via-sky-600 to-indigo-700",
   },
+  {
+    id: "golden",
+    name: "Golden",
+    tagline: "Sunset Glow",
+    cssFilter: "sepia(0.28) saturate(1.55) brightness(1.08) contrast(1.08) hue-rotate(-8deg)",
+    badgeBg: "from-yellow-400 via-amber-500 to-orange-600",
+  },
+  {
+    id: "emerald",
+    name: "Emerald",
+    tagline: "Studio Film",
+    cssFilter: "contrast(1.16) saturate(1.28) hue-rotate(24deg) brightness(0.98)",
+    badgeBg: "from-emerald-500 via-teal-600 to-green-900",
+  },
+  {
+    id: "dreamy",
+    name: "Dreamy",
+    tagline: "Soft Pastel",
+    cssFilter: "brightness(1.12) contrast(0.92) saturate(1.18) sepia(0.12)",
+    badgeBg: "from-pink-400 via-violet-400 to-sky-400",
+  },
 ];

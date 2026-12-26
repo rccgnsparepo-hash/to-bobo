@@ -53,6 +53,7 @@ import { notificationAudio } from "@/lib/notificationAudio";
 import { soundEngine } from "@/lib/soundEngine";
 import { isOnlinePrivacyEnabled, setOnlinePrivacyEnabled } from "@/lib/presence";
 import { unmuteUser } from "@/lib/safety/safetyService";
+import { setPeerMutedLocal } from "@/lib/notifications/muteStore";
 import { copyAppLink, getAppHomeUrl, getProfileShareUrl, shareOrCopyAppLink } from "@/lib/appLinks";
 import { PWAInstallButton } from "@/components/pwa/PWAInstallButton";
 import {
@@ -411,26 +412,28 @@ export function SettingsDetail({
 
   const unmuteChat = async (peerId: string) => {
     if (!user) return;
+    const prev = mutedChats;
+    setMutedChats((cur) => cur.filter((p) => p.id !== peerId));
+    setPeerMutedLocal(peerId, false, true);
     const { error } = await supabase
       .from("muted_chats")
       .delete()
       .eq("owner_id", user.id)
       .eq("peer_id", peerId);
     if (error) {
+      setMutedChats(prev);
+      setPeerMutedLocal(peerId, true, true);
       toast.error("Failed to unmute chat");
       return;
     }
-    setMutedChats((prev) => prev.filter((p) => p.id !== peerId));
-    window.dispatchEvent(
-      new CustomEvent("flick:chat-mute-changed", { detail: { peerId, muted: false } })
-    );
     toast.success("Chat unmuted");
   };
 
   const unmuteAccount = async (targetId: string) => {
     if (!user) return;
-    await unmuteUser(user.id, targetId);
     setMutedAccounts((prev) => prev.filter((p) => p.id !== targetId));
+    setPeerMutedLocal(targetId, false, true);
+    await unmuteUser(user.id, targetId);
     toast.success("Account unmuted");
   };
 
@@ -539,10 +542,10 @@ export function SettingsDetail({
                 <ListRowSkeleton count={5} />
               ))}
 
-            {/* ===== 0. APPEARANCE (2 THEMES + DARK & LIGHT MODE) ===== */}
+            {/* ===== 0. APPEARANCE (3 THEMES + DARK & LIGHT MODE) ===== */}
             {panel === "appearance" && (
               <div className="p-4 space-y-6">
-                {/* UI Theme Picker: 2 Distinct Rebrand Themes */}
+                {/* UI Theme Picker: 3 Distinct Rebrand Themes */}
                 <div className="space-y-3">
                   <div>
                     <h4 className="text-sm font-bold text-foreground">App Theme</h4>
@@ -551,7 +554,7 @@ export function SettingsDetail({
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {/* Theme 1: Flick Classic (Noir Lime) */}
                     <button
                       type="button"
@@ -657,6 +660,46 @@ export function SettingsDetail({
                           </div>
                         </div>
                         {uiTheme === "studio" && (
+                          <Check className="w-4 h-4 text-snap shrink-0 mt-0.5" />
+                        )}
+                      </div>
+                    </button>
+
+                    {/* Theme 3: Neubrutalism (Bold Ink Borders & Acid Yellow) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUiTheme("neubrutalism", { autoMode: true });
+                        toast.success("Neubrutalism theme enabled");
+                      }}
+                      className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                        uiTheme === "neubrutalism"
+                          ? "border-snap ring-2 ring-snap/30 bg-card"
+                          : "border-border bg-card/40 hover:bg-card/70"
+                      }`}
+                    >
+                      <div className="h-28 rounded-xl bg-[#fffdf5] border-2 border-[#0a0a0a] shadow-[3px_3px_0_#0a0a0a] p-2 flex flex-col gap-2 mb-3 overflow-hidden">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-5 h-5 rounded-full bg-[#ffe500] border-2 border-[#0a0a0a]" />
+                          <span className="w-5 h-5 rounded-full bg-[#ff6b9d] border-2 border-[#0a0a0a]" />
+                          <span className="w-5 h-5 rounded-full bg-[#5ce1e6] border-2 border-[#0a0a0a]" />
+                        </div>
+                        <div className="flex-1 rounded-lg bg-white border-2 border-[#0a0a0a] shadow-[2px_2px_0_#0a0a0a] p-1.5 flex flex-col justify-between">
+                          <div className="space-y-1">
+                            <div className="h-1.5 w-1/2 rounded bg-[#0a0a0a]" />
+                            <div className="h-1.5 w-4/5 rounded bg-[#0a0a0a]/30" />
+                          </div>
+                          <div className="h-4 w-12 rounded bg-[#ffe500] border-2 border-[#0a0a0a]" />
+                        </div>
+                      </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-bold text-foreground">Neubrutalism</div>
+                          <div className="text-[11px] text-muted-foreground mt-0.5">
+                            Ink outlines · Acid yellow pop
+                          </div>
+                        </div>
+                        {uiTheme === "neubrutalism" && (
                           <Check className="w-4 h-4 text-snap shrink-0 mt-0.5" />
                         )}
                       </div>

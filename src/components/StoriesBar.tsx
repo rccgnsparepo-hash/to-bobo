@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { Plus, Radio, Mic } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import { Plus, Radio, Mic, RefreshCw } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Avatar } from "./Avatar";
@@ -45,6 +46,8 @@ export function StoriesBar({
   const { profile } = useAuth();
   const { isStudio } = useUiTheme();
   const [groups, setGroups] = useState<StoryGroup[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [liveSessions, setLiveSessions] = useState<LiveBroadcastSession[]>(() =>
     SpaceService.getActiveLiveSessions()
   );
@@ -52,39 +55,53 @@ export function StoriesBar({
     SpaceService.getAudioRooms().filter((r) => r.isActive)
   );
 
-  const load = async () => {
-    const { data } = await supabase
-      .from("stories")
-      .select("id, author_id, image_url, media_type, caption, created_at, expires_at, author:profiles!stories_author_id_fkey (id, handle, display_name, avatar_url)")
-      .order("created_at", { ascending: true })
-      .limit(200);
-    const rows = (data ?? []) as unknown as Row[];
-    const byAuthor = new Map<string, StoryGroup>();
-    rows.forEach((r) => {
-      const author = r.author || { id: r.author_id, handle: "user", display_name: "Flicker", avatar_url: null };
-      const g = byAuthor.get(r.author_id) ?? { author, segments: [] };
-      g.segments.push({
-        id: r.id,
-        author_id: r.author_id,
-        image_url: r.image_url,
-        media_type: r.media_type,
-        caption: r.caption,
-        created_at: r.created_at,
-        expires_at: r.expires_at,
+  const load = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setRefreshing(true);
+    try {
+      const { data } = await supabase
+        .from("stories")
+        .select("id, author_id, image_url, media_type, caption, created_at, expires_at, author:profiles!stories_author_id_fkey (id, handle, display_name, avatar_url)")
+        .order("created_at", { ascending: true })
+        .limit(200);
+      const rows = (data ?? []) as unknown as Row[];
+      const byAuthor = new Map<string, StoryGroup>();
+      rows.forEach((r) => {
+        const author = r.author || { id: r.author_id, handle: "user", display_name: "Flicker", avatar_url: null };
+        const g = byAuthor.get(r.author_id) ?? { author, segments: [] };
+        g.segments.push({
+          id: r.id,
+          author_id: r.author_id,
+          image_url: r.image_url,
+          media_type: r.media_type,
+          caption: r.caption,
+          created_at: r.created_at,
+          expires_at: r.expires_at,
+        });
+        byAuthor.set(r.author_id, g);
       });
-      byAuthor.set(r.author_id, g);
-    });
-    // newest authors first by latest segment
-    setGroups([...byAuthor.values()].sort((a, b) =>
-      new Date(b.segments[b.segments.length - 1].created_at).getTime() -
-      new Date(a.segments[a.segments.length - 1].created_at).getTime()
-    ));
-  };
+      // newest authors first by latest segment
+      setGroups([...byAuthor.values()].sort((a, b) =>
+        new Date(b.segments[b.segments.length - 1].created_at).getTime() -
+        new Date(a.segments[a.segments.length - 1].created_at).getTime()
+      ));
+      setRefreshTick((t) => t + 1);
+    } finally {
+      if (showSpinner) {
+        window.setTimeout(() => setRefreshing(false), 320);
+      }
+    }
+  }, []);
 
   useEffect(() => {
-    load();
+    void load(false);
+    const onFeedRefresh = () => {
+      void load(true);
+    };
+    window.addEventListener("flick:feed-refresh", onFeedRefresh);
     const ch = supabase.channel("stories-feed")
-      .on("postgres_changes", { event: "*", schema: "public", table: "stories" }, load)
+      .on("postgres_changes", { event: "*", schema: "public", table: "stories" }, () => {
+        void load(true);
+      })
       .subscribe();
 
     const unsubLive = SpaceService.subscribeToLiveSessions((sessions) => {
@@ -96,21 +113,36 @@ export function StoriesBar({
     });
 
     return () => {
+      window.removeEventListener("flick:feed-refresh", onFeedRefresh);
       supabase.removeChannel(ch);
       unsubLive();
       unsubRooms();
     };
-  }, []);
+  }, [load]);
 
   return (
     <div className={isStudio ? "pt-2 pb-4" : "border-b border-border"}>
       {isStudio && (
-        <h2 className="px-4 sm:px-6 xl:px-0 mb-3 font-display text-lg text-foreground">
-          Stories
-        </h2>
+        <div className="px-4 sm:px-6 xl:px-0 mb-3 flex items-center justify-between gap-2">
+          <h2 className="font-display text-lg text-foreground">
+            Stories
+          </h2>
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.88 }}
+            onClick={() => void load(true)}
+            aria-label="Refresh stories"
+            title="Refresh stories"
+            className="w-8 h-8 rounded-full bg-secondary/70 hover:bg-secondary text-muted-foreground hover:text-snap grid place-items-center transition cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 transition-transform duration-500 ${refreshing ? "animate-spin text-snap" : ""}`} />
+          </motion.button>
+        </div>
       )}
-      <div
-        className={`flex gap-4 overflow-x-auto no-scrollbar ${
+      <motion.div
+        animate={{ opacity: refreshing ? 0.62 : 1 }}
+        transition={{ duration: 0.22, ease: "easeOut" }}
+        className={`flex gap-4 overflow-x-auto no-scrollbar items-start ${
           isStudio ? "px-4 sm:px-6 xl:px-0 py-1" : "px-4 py-4"
         }`}
       >
@@ -209,10 +241,21 @@ export function StoriesBar({
           </button>
         ))}
 
-        {/* Stories from creators */}
+        {/* Stories from creators with staggered spring + fade refresh physics */}
         {groups.map((g, i) => (
-          <button
-            key={g.author.id}
+          <motion.button
+            key={`${g.author.id}-${refreshTick}`}
+            initial={{ opacity: refreshTick > 1 ? 0.2 : 0, scale: 0.88, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.94 }}
+            transition={{
+              type: "spring",
+              stiffness: 400,
+              damping: 26,
+              mass: 0.75,
+              delay: Math.min(i * 0.032, 0.22),
+            }}
             onClick={() => onView(groups, i)}
             className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer group"
           >
@@ -252,9 +295,28 @@ export function StoriesBar({
             <span className="text-[11px] font-medium text-foreground/85 truncate max-w-[68px]">
               @{g.author.handle}
             </span>
-          </button>
+          </motion.button>
         ))}
-      </div>
+
+        {/* Compact inline refresh trigger on Classic / Neubrutalism bar */}
+        {!isStudio && (
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.88 }}
+            onClick={() => void load(true)}
+            className="flex flex-col items-center gap-1.5 shrink-0 group text-center cursor-pointer"
+            aria-label="Refresh stories"
+            title="Refresh stories"
+          >
+            <div className="w-16 h-16 rounded-full bg-secondary/70 border border-border grid place-items-center group-hover:border-snap transition">
+              <RefreshCw className={`w-5 h-5 text-muted-foreground group-hover:text-snap transition ${refreshing ? "animate-spin text-snap" : ""}`} />
+            </div>
+            <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition">
+              Refresh
+            </span>
+          </motion.button>
+        )}
+      </motion.div>
     </div>
   );
 }

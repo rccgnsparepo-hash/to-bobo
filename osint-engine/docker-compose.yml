@@ -1,0 +1,142 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fyop_osint
+      POSTGRES_USER: fyop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./schema.sql:/schema/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fyop -d fyop_osint"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: valkey/valkey:7-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  opensearch:
+    image: opensearchproject/opensearch:2.17.1
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${OPENSEARCH_INITIAL_ADMIN_PASSWORD:?Set strong OPENSEARCH_INITIAL_ADMIN_PASSWORD in .env}
+      OPENSEARCH_JAVA_OPTS: "-Xms2g -Xmx2g"
+      plugins.security.disabled: "false"
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    ports:
+      - "127.0.0.1:9200:9200"
+
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      SEARXNG_BASE_URL: ${SEARXNG_PUBLIC_URL:-http://localhost:8080/}
+    volumes:
+      - searxng_config:/etc/searxng
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  api:
+    image: python:3.12-slim
+    restart: unless-stopped
+    working_dir: /app
+    command: >
+      sh -c "pip install --no-cache-dir -r requirements.txt &&
+             uvicorn api_main:app --host 0.0.0.0 --port 8000"
+    environment:
+      DATABASE_URL: postgresql://fyop:${POSTGRES_PASSWORD}@postgres:5432/fyop_osint
+      REDIS_URL: redis://redis:6379/0
+      OPENSEARCH_URL: https://opensearch:9200
+      SEARXNG_BASE_URL: http://searxng:8080
+      EVIDENCE_DIR: /evidence
+    volumes:
+      - .:/app
+      - evidence_store:/evidence:rw
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  worker:
+    image: python:3.12-slim
+    restart: unless-stopped
+    working_dir: /app
+    command: >
+      sh -c "apt-get update && apt-get install -y --no-install-recommends
+             libimage-exiftool-perl ffmpeg tesseract-ocr &&
+             rm -rf /var/lib/apt/lists/* &&
+             pip install --no-cache-dir -r requirements.txt &&
+             celery -A worker_tasks worker --loglevel=info --concurrency=2"
+    environment:
+      DATABASE_URL: postgresql://fyop:${POSTGRES_PASSWORD}@postgres:5432/fyop_osint
+      REDIS_URL: redis://redis:6379/0
+      OPENSEARCH_URL: https://opensearch:9200
+      SEARXNG_BASE_URL: http://searxng:8080
+      EVIDENCE_DIR: /evidence
+      CRAWL_RATE_LIMIT_PER_DOMAIN_SEC: "2"
+      CRAWL_MAX_DEPTH: "2"
+      CRAWL_RESPECT_ROBOTS: "true"
+    volumes:
+      - .:/app
+      - evidence_store:/evidence:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  beat:
+    image: python:3.12-slim
+    restart: unless-stopped
+    working_dir: /app
+    command: >
+      sh -c "pip install --no-cache-dir -r requirements.txt &&
+             celery -A worker_tasks beat --loglevel=info"
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://fyop:${POSTGRES_PASSWORD}@postgres:5432/fyop_osint
+    volumes:
+      - .:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  playwright-crawler:
+    image: mcr.microsoft.com/playwright/python:v1.49.1-noble
+    restart: unless-stopped
+    profiles: ["crawler"]
+    working_dir: /app
+    command: ["sleep", "infinity"]
+    environment:
+      DATABASE_URL: postgresql://fyop:${POSTGRES_PASSWORD}@postgres:5432/fyop_osint
+      REDIS_URL: redis://redis:6379/0
+      CRAWL_RESPECT_ROBOTS: "true"
+    volumes:
+      - .:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pg_data:
+  redis_data:
+  opensearch_data:
+  searxng_config:
+  evidence_store:

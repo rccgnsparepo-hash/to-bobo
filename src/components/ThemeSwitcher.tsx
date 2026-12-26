@@ -12,14 +12,15 @@ export function ThemeSwitcher() {
       <div>
         <h3 className="font-display text-lg">Appearance</h3>
         <p className="text-sm text-muted-foreground mt-0.5">
-          Choose between Flick Classic and Studio for your Flicks, Flickers, and Flicking. Saved to your account automatically.
+          Choose Flick Classic, Studio, or Neubrutalism. Saved to your account automatically.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {THEMES.map((t) => {
           const active = uiTheme === t.id;
           const isStudio = t.id === "studio";
+          const isNeo = t.id === "neubrutalism";
           return (
             <button
               key={t.id}
@@ -36,11 +37,19 @@ export function ThemeSwitcher() {
             >
               <div
                 className={`h-24 rounded-xl mb-3 p-3 flex items-end ${
-                  isStudio ? "bg-[#050907] border border-emerald-500/25" : "bg-[#090a0c] border border-white/10"
+                  isNeo
+                    ? "bg-[#fffdf5] border-2 border-[#0a0a0a] shadow-[3px_3px_0_#0a0a0a]"
+                    : isStudio
+                      ? "bg-[#050907] border border-emerald-500/25"
+                      : "bg-[#090a0c] border border-white/10"
                 }`}
               >
                 <span
-                  className="h-3 w-16 rounded-full"
+                  className={
+                    isNeo
+                      ? "h-4 w-16 rounded-md border-2 border-[#0a0a0a]"
+                      : "h-3 w-16 rounded-full"
+                  }
                   style={{ background: t.accentGradient || t.accentHex }}
                 />
               </div>

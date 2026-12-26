@@ -8,29 +8,31 @@ import { AppShell } from "@/components/AppShell";
 import { PageTransition } from "@/components/PageTransition";
 
 const ExplorePage = lazy(() => import("@/pages/Explore"));
+import HubPage from "@/pages/Hub";
+import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 const PrivacyCenterPage = lazy(() => import("@/pages/PrivacyCenter"));
 const BookmarksPage = lazy(() => import("@/pages/Bookmarks"));
 const AdminModerationPage = lazy(() => import("@/pages/AdminModerationPage"));
 const AnonymousPage = lazy(() => import("@/pages/Anonymous"));
 const AboutCreatorPage = lazy(() => import("@/pages/AboutCreator"));
+const CameraPage = lazy(() => import("@/pages/Camera"));
+const MessagesPage = lazy(() => import("@/pages/Messages"));
+const ThreadPage = lazy(() => import("@/pages/Thread"));
+const ProfilePage = lazy(() => import("@/pages/Profile"));
+const StoryComposerPage = lazy(() => import("@/pages/StoryComposer"));
+const ChallengesPage = lazy(() => import("@/pages/Challenges"));
+const SpacePage = lazy(() => import("@/pages/Space"));
+const FlickGamesPage = lazy(() => import("@/pages/FlickGames"));
+const NewsReaderPage = lazy(() => import("@/pages/NewsReader"));
+const UserProfilePage = lazy(() => import("@/pages/UserProfile"));
+const VerificationPage = lazy(() => import("@/pages/Verification"));
+const CreatorInsightsPage = lazy(() => import("@/pages/CreatorInsights"));
+const PostDetailPage = lazy(() => import("@/pages/PostDetail"));
+const OAuthConsentPage = lazy(() => import("@/pages/OAuthConsent"));
 import HomePage from "@/pages/Home";
-import CameraPage from "@/pages/Camera";
-import MessagesPage from "@/pages/Messages";
-import ThreadPage from "@/pages/Thread";
-import ProfilePage from "@/pages/Profile";
-import StoryComposerPage from "@/pages/StoryComposer";
-import ChallengesPage from "@/pages/Challenges";
-import SpacePage from "@/pages/Space";
-import FlickGamesPage from "@/pages/FlickGames";
 import AuthPage from "@/pages/Auth";
-import OAuthConsentPage from "@/pages/OAuthConsent";
 import IntroPage from "@/pages/Intro";
 import NotFound from "@/pages/NotFound";
-import NewsReaderPage from "@/pages/NewsReader";
-import UserProfilePage from "@/pages/UserProfile";
-import VerificationPage from "@/pages/Verification";
-import CreatorInsightsPage from "@/pages/CreatorInsights";
-import PostDetailPage from "@/pages/PostDetail";
 import { ScrollToTop } from "@/components/ScrollToTop";
 
 import { SystemLifeCycle } from "@/components/SystemLifeCycle";
@@ -55,9 +57,18 @@ function IntroGate() {
   const [checked, setChecked] = useState(false);
   useEffect(() => {
     if (checked) return;
-    const seen = sessionStorage.getItem("flick:intro");
+    let seen: string | null = null;
+    try {
+      seen = localStorage.getItem("flick:intro");
+    } catch {
+      seen = null;
+    }
     if (!seen && pathname !== "/intro" && !pathname.startsWith("/.lovable/")) {
-      sessionStorage.setItem("flick:intro", "1");
+      try {
+        localStorage.setItem("flick:intro", "1");
+      } catch {
+        /* ignore */
+      }
       nav("/intro", { replace: true });
     }
     setChecked(true);
@@ -78,6 +89,8 @@ function AnimatedRoutes() {
   const location = useLocation();
 
   return (
+    <RouteErrorBoundary resetKey={location.pathname}>
+    <Suspense fallback={<FullPageSkeleton />}>
     <AnimatePresence mode="wait" initial={false}>
       <Routes location={location} key={location.pathname}>
         <Route
@@ -172,44 +185,44 @@ function AnimatedRoutes() {
             }
           />
           <Route
+            path="/hub"
+            element={
+              <PageTransition>
+                <HubPage />
+              </PageTransition>
+            }
+          />
+          <Route
             path="/explore"
             element={
-              <Suspense fallback={<FullPageSkeleton />}>
-                <PageTransition>
-                  <ExplorePage />
-                </PageTransition>
-              </Suspense>
+              <PageTransition>
+                <ExplorePage />
+              </PageTransition>
             }
           />
           <Route
             path="/settings/privacy"
             element={
-              <Suspense fallback={<FullPageSkeleton />}>
-                <PageTransition>
-                  <PrivacyCenterPage />
-                </PageTransition>
-              </Suspense>
+              <PageTransition>
+                <PrivacyCenterPage />
+              </PageTransition>
             }
           />
           <Route path="/privacy" element={<Navigate to="/settings/privacy" replace />} />
           <Route
             path="/bookmarks"
             element={
-              <Suspense fallback={<FullPageSkeleton />}>
-                <PageTransition>
-                  <BookmarksPage />
-                </PageTransition>
-              </Suspense>
+              <PageTransition>
+                <BookmarksPage />
+              </PageTransition>
             }
           />
           <Route
             path="/admin/moderation"
             element={
-              <Suspense fallback={<FullPageSkeleton />}>
-                <PageTransition>
-                  <AdminModerationPage />
-                </PageTransition>
-              </Suspense>
+              <PageTransition>
+                <AdminModerationPage />
+              </PageTransition>
             }
           />
           <Route path="/me" element={<Navigate to="/profile" replace />} />
@@ -260,22 +273,18 @@ function AnimatedRoutes() {
           <Route
             path="/anonymous"
             element={
-              <Suspense fallback={<FullPageSkeleton />}>
-                <PageTransition>
-                  <AnonymousPage />
-                </PageTransition>
-              </Suspense>
+              <PageTransition>
+                <AnonymousPage />
+              </PageTransition>
             }
           />
           <Route path="/anon" element={<Navigate to="/anonymous" replace />} />
           <Route
             path="/creator"
             element={
-              <Suspense fallback={<FullPageSkeleton />}>
-                <PageTransition>
-                  <AboutCreatorPage />
-                </PageTransition>
-              </Suspense>
+              <PageTransition>
+                <AboutCreatorPage />
+              </PageTransition>
             }
           />
           <Route path="/about" element={<Navigate to="/creator" replace />} />
@@ -308,6 +317,8 @@ function AnimatedRoutes() {
         />
       </Routes>
     </AnimatePresence>
+    </Suspense>
+    </RouteErrorBoundary>
   );
 }
 

@@ -130,9 +130,27 @@ export default function ExplorePage() {
   // Results
   const [peopleResults, setPeopleResults] = useState<SuggestedAccount[]>([]);
   const [postResults, setPostResults] = useState<PostRow[]>([]);
-  const [discoverPosts, setDiscoverPosts] = useState<PostRow[]>([]);
+  const [discoverPosts, setDiscoverPosts] = useState<PostRow[]>(() => {
+    try {
+      const raw = localStorage.getItem("flick:explore_discover_v1");
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as { posts?: PostRow[] };
+      return Array.isArray(parsed.posts) ? parsed.posts : [];
+    } catch {
+      return [];
+    }
+  });
   const [newsPosts, setNewsPosts] = useState<PostRow[]>([]);
-  const [suggestedAccounts, setSuggestedAccounts] = useState<SuggestedAccount[]>([]);
+  const [suggestedAccounts, setSuggestedAccounts] = useState<SuggestedAccount[]>(() => {
+    try {
+      const raw = localStorage.getItem("flick:explore_discover_v1");
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as { accounts?: SuggestedAccount[] };
+      return Array.isArray(parsed.accounts) ? parsed.accounts : [];
+    } catch {
+      return [];
+    }
+  });
   const [creatorFilter, setCreatorFilter] = useState<CreatorFilter>("all");
   const [showAllCreators, setShowAllCreators] = useState(false);
   const [searchRetryKey, setSearchRetryKey] = useState(0);
@@ -162,9 +180,10 @@ export default function ExplorePage() {
     });
   }, [user]);
 
-  // Load discover posts & suggested accounts on mount
+  // Load discover posts & suggested accounts on mount (silent refresh when cached)
   const loadDiscover = async () => {
-    setLoading(true);
+    const hasCached = discoverPosts.length > 0;
+    if (!hasCached) setLoading(true);
     setError(null);
     try {
       // 1. Discover posts (fetch wider window so hashtag discovery & active counts are real)
@@ -232,8 +251,14 @@ export default function ExplorePage() {
         .sort((a, b) => (b.postsCount || 0) * 2 + (b.followersCount || 0) - ((a.postsCount || 0) * 2 + (a.followersCount || 0)));
 
       setSuggestedAccounts(mapped);
+      try {
+        localStorage.setItem(
+          "flick:explore_discover_v1",
+          JSON.stringify({ posts: rows.slice(0, 40), accounts: mapped.slice(0, 24), savedAt: Date.now() })
+        );
+      } catch {}
     } catch {
-      setError("Unable to load explore content. Please check your connection.");
+      if (!hasCached) setError("Unable to load explore content. Please check your connection.");
     } finally {
       setLoading(false);
     }

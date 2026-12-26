@@ -13,10 +13,11 @@ import java.lang.reflect.Method;
  */
 public class FlickBootReceiver extends BroadcastReceiver {
     private static final String TAG = "FlickBootReceiver";
+    private static final String ONESIGNAL_APP_ID = "050ecfbd-c43d-453d-a578-2f3ece4649ea";
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null || intent.getAction() == null) return;
+        if (context == null || intent == null || intent.getAction() == null) return;
         String action = intent.getAction();
         if (
             Intent.ACTION_BOOT_COMPLETED.equals(action) ||
@@ -25,8 +26,21 @@ public class FlickBootReceiver extends BroadcastReceiver {
         ) {
             Log.i(TAG, "Push readiness wake on action: " + action);
             try {
-                // Re-opt-in OneSignal push subscription via reflection if SDK is present
+                Context appCtx = context.getApplicationContext();
                 Class<?> osClass = Class.forName("com.onesignal.OneSignal");
+
+                // Cold reboot process: initialize OneSignal context before re-opting subscription
+                try {
+                    Method initMethod = osClass.getMethod("initWithContext", Context.class, String.class);
+                    initMethod.invoke(null, appCtx, ONESIGNAL_APP_ID);
+                } catch (Throwable ignored) {
+                    try {
+                        Method initOnlyCtx = osClass.getMethod("initWithContext", Context.class);
+                        initOnlyCtx.invoke(null, appCtx);
+                    } catch (Throwable ignoredInner) {}
+                }
+
+                // Re-opt-in OneSignal push subscription via reflection
                 Method getUser = osClass.getMethod("getUser");
                 Object user = getUser.invoke(null);
                 if (user != null) {
@@ -38,7 +52,7 @@ public class FlickBootReceiver extends BroadcastReceiver {
                     }
                 }
             } catch (Throwable ignored) {
-                // Safe no-op if OneSignal has not been initialized yet in this process
+                // Safe no-op if OneSignal SDK is not linked in this build
             }
         }
     }

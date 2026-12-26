@@ -1,5 +1,5 @@
 import { useParams, Link, useSearchParams } from "react-router-dom";
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import {
   ArrowLeft,
   Send,
@@ -39,6 +39,8 @@ import {
   Bell,
   BellOff,
   MoreVertical,
+  RotateCcw,
+  Clock,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -56,6 +58,8 @@ import { getFollowedUserIds } from "@/lib/follow";
 import { MicPermissionModal } from "@/components/chat/MicPermissionModal";
 import { QuickRepliesBar } from "@/components/chat/QuickRepliesBar";
 import { MediaViewerModal } from "@/components/chat/MediaViewerModal";
+import { SwipeToReplyBubble } from "@/components/chat/SwipeToReplyBubble";
+import { FlickChatComposer } from "@/components/chat/FlickChatComposer";
 import { SpaceService } from "@/lib/space/spaceService";
 import { LiveWatchView } from "@/components/space/LiveWatchView";
 import type { LiveBroadcastSession } from "@/lib/space/types";
@@ -90,6 +94,15 @@ import {
   type ActiveTyper,
   type ActivePresenceUser,
 } from "@/lib/chat/typingPresenceService";
+import { CAMERA_FLICK_PREFIX, getDisplayMediaCaption } from "@/lib/chat/messageKind";
+import { extractImagesFromDataTransfer, formatBytesShort } from "@/lib/chat/clipboardImages";
+import {
+  enqueueOutboxMessage,
+  getOutboxMessages,
+  removeOutboxMessage,
+  markOutboxMessageAttempt,
+} from "@/lib/offlineManager";
+import { isPeerMuted, setPeerMutedLocal } from "@/lib/notifications/muteStore";
 
 type Msg = {
   id: string;
@@ -104,6 +117,8 @@ type Msg = {
   reply_to_id: string | null;
   reply_snippet: string | null;
   reactions?: Record<string, string[]>; // emoji -> array of user_ids
+  deliveryState?: "sending" | "queued" | "failed";
+  deliveryError?: string;
 };
 
 type Profile = { id: string; handle: string; display_name: string; avatar_url: string | null };
@@ -130,6 +145,12 @@ export default function ThreadPage() {
   const [vnDraftPlaying, setVnDraftPlaying] = useState(false);
   const [sendingVnDraft, setSendingVnDraft] = useState(false);
 
+  // Pasted / staged image preview state (supports Ctrl/Cmd+V & mobile clipboard image paste)
+  const [pendingImages, setPendingImages] = useState<Array<{ id: string; file: File; url: string }>>([]);
+  const [sendingPendingImages, setSendingPendingImages] = useState(false);
+  const pendingImagesRef = useRef<Array<{ id: string; file: File; url: string }>>([]);
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
+
   const textRef = useRef<string>(text);
   const isRecordingRef = useRef<boolean>(false);
   const recordSecondsRef = useRef<number>(0);
@@ -145,7 +166,7 @@ export default function ThreadPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [showTimerMenu, setShowTimerMenu] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
-  const [chatMuted, setChatMuted] = useState(false);
+  const [chatMuted, setChatMuted] = useState(() => (userId ? isPeerMuted(userId) : false));
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
   const [recording, setRecording] = useState(false);
@@ -183,6 +204,95 @@ export default function ThreadPage() {
     return () => window.removeEventListener("flick:privacy-updated", onPrivacy);
   }, [user?.id]);
 
+  // Keep ref synced for unmount cleanup and revoke staged preview URLs when leaving thread
+  useEffect(() => {
+    pendingImagesRef.current = pendingImages;
+  }, [pendingImages]);
+
+  useEffect(() => {
+    return () => {
+      pendingImagesRef.current.forEach((item) => URL.revokeObjectURL(item.url));
+      pendingImagesRef.current = [];
+    };
+  }, []);
+
+  const stagePastedImages = useCallback((files: File[]) => {
+    const valid = files.filter((f) => f.type.startsWith("image/"));
+    if (valid.length === 0) return;
+
+    const oversized = valid.filter((f) => f.size > 25 * 1024 * 1024);
+    if (oversized.length > 0) {
+      toast.error("Image over 25MB");
+    }
+    const allowed = valid.filter((f) => f.size <= 25 * 1024 * 1024);
+    if (allowed.length === 0) return;
+
+    const added = allowed.map((file) => ({
+      id: `paste-${crypto.randomUUID()}`,
+      file,
+      url: URL.createObjectURL(file),
+    }));
+
+    setPendingImages((prev) => {
+      const next = [...prev, ...added].slice(0, 6);
+      // Revoke any overflow objects beyond max 6
+      if (prev.length + added.length > 6) {
+        const overflow = [...prev, ...added].slice(6);
+        overflow.forEach((item) => URL.revokeObjectURL(item.url));
+        toast.info("Up to 6 images can be pasted at once");
+      }
+      return next;
+    });
+
+    setShowEmojiPicker(false);
+    triggerLightHaptic();
+    requestAnimationFrame(() => composerInputRef.current?.focus());
+  }, []);
+
+  const removePendingImage = useCallback((id: string) => {
+    setPendingImages((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.url);
+      return prev.filter((item) => item.id !== id);
+    });
+  }, []);
+
+  const clearPendingImages = useCallback(() => {
+    setPendingImages((prev) => {
+      prev.forEach((item) => URL.revokeObjectURL(item.url));
+      return [];
+    });
+  }, []);
+
+  // Thread-wide paste listener so Ctrl/Cmd+V works even when input isn't focused
+  useEffect(() => {
+    const onWindowPaste = (e: ClipboardEvent) => {
+      if (showSettings || profileOpen || activeCall.open) return;
+      const target = e.target as HTMLElement | null;
+      const isComposer = target === composerInputRef.current;
+      const isOtherField =
+        !isComposer &&
+        !!target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+      if (isOtherField) return;
+
+      const images = extractImagesFromDataTransfer(e.clipboardData);
+      if (images.length > 0) {
+        e.preventDefault();
+        stagePastedImages(images);
+      }
+    };
+    window.addEventListener("paste", onWindowPaste);
+    return () => window.removeEventListener("paste", onWindowPaste);
+  }, [stagePastedImages, showSettings, profileOpen, activeCall.open]);
+
+  // Clear staged images when switching conversation partner
+  useEffect(() => {
+    clearPendingImages();
+  }, [userId, clearPendingImages]);
+
   // Load and stay in sync with cloud mute status for this chat peer
   useEffect(() => {
     if (!user || !userId) {
@@ -190,6 +300,7 @@ export default function ThreadPage() {
       return;
     }
     let alive = true;
+    setChatMuted(isPeerMuted(userId));
     void supabase
       .from("muted_chats")
       .select("peer_id")
@@ -197,7 +308,11 @@ export default function ThreadPage() {
       .eq("peer_id", userId)
       .maybeSingle()
       .then(({ data }) => {
-        if (alive) setChatMuted(Boolean(data));
+        if (alive) {
+          const isM = Boolean(data);
+          setChatMuted(isM);
+          setPeerMutedLocal(userId, isM, false);
+        }
       });
     const onMuteChanged = (e: Event) => {
       const detail = (e as CustomEvent<{ peerId?: string; muted?: boolean }>).detail;
@@ -216,12 +331,14 @@ export default function ThreadPage() {
     if (!user || !userId) return;
     const nextMuted = !chatMuted;
     setChatMuted(nextMuted);
+    setPeerMutedLocal(userId, nextMuted, true);
     if (nextMuted) {
       const { error } = await supabase
         .from("muted_chats")
         .upsert({ owner_id: user.id, peer_id: userId }, { onConflict: "owner_id,peer_id" });
       if (error) {
         setChatMuted(false);
+        setPeerMutedLocal(userId, false, true);
         toast.error("Failed to mute chat");
         return;
       }
@@ -234,14 +351,12 @@ export default function ThreadPage() {
         .eq("peer_id", userId);
       if (error) {
         setChatMuted(true);
+        setPeerMutedLocal(userId, true, true);
         toast.error("Failed to unmute chat");
         return;
       }
       toast.success("Chat unmuted");
     }
-    window.dispatchEvent(
-      new CustomEvent("flick:chat-mute-changed", { detail: { peerId: userId, muted: nextMuted } })
-    );
   };
 
   useEffect(() => {
@@ -325,6 +440,7 @@ export default function ThreadPage() {
   const lastSentTypingRef = useRef<number>(0);
   const isActivelyTypingRef = useRef<boolean>(false);
   const typingInactivityTimerRef = useRef<number | null>(null);
+  const lastTypingPushAtRef = useRef<Record<string, number>>({});
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordIntervalRef = useRef<number | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -403,14 +519,52 @@ export default function ThreadPage() {
       });
     }
 
-    // Direct broadcast to recipient's personal typing channel (shows strictly in-app)
+    // Direct broadcast to recipient's personal typing channel (instant in-app + minimized local push)
+    const typingAt = Date.now();
     void sendDmBroadcast(userId, "user-typing", {
       senderId: user.id,
       displayName: profile?.display_name || profile?.handle || "Someone",
       handle: profile?.handle || "user",
       avatarUrl: profile?.avatar_url,
       isTyping,
+      at: typingAt,
     });
+
+    // Native remote push for typing when recipient is outside the app (strict 30s cooldown, zero spam, 12s TTL)
+    if (isTyping && typingPresenceService.isTypingEnabled()) {
+      const storageKey = `flick:typing_push:${user.id}:${userId}`;
+      let lastPush = lastTypingPushAtRef.current[userId] || 0;
+      try {
+        const stored = Number(localStorage.getItem(storageKey) || "0");
+        if (stored > lastPush) lastPush = stored;
+      } catch {}
+      if (typingAt - lastPush >= 30_000) {
+        lastTypingPushAtRef.current[userId] = typingAt;
+        try {
+          localStorage.setItem(storageKey, String(typingAt));
+        } catch {}
+        const senderLabel = profile?.display_name || (profile?.handle ? `@${profile.handle}` : "Someone");
+        void notify({
+          kind: "typing",
+          title: `${senderLabel} is typing…`,
+          message: "Tap to open chat",
+          actor: {
+            id: user.id,
+            display_name: profile?.display_name || "User",
+            handle: profile?.handle || "user",
+            avatar_url: profile?.avatar_url,
+          },
+          data: {
+            recipient_id: userId,
+            senderId: user.id,
+            created_at: typingAt,
+          },
+          recipients: [userId],
+          url: `/messages/${user.id}`,
+          dedupe_id: `typing:${user.id}:${userId}:${Math.floor(typingAt / 30_000)}`,
+        });
+      }
+    }
   };
 
   const scrollToBottom = (instant = false) => {
@@ -434,46 +588,128 @@ export default function ThreadPage() {
     container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
   };
 
+  const loadingThreadRef = useRef(false);
+  const queuedReloadRef = useRef<{ pending: boolean; shouldScroll: boolean }>({
+    pending: false,
+    shouldScroll: false,
+  });
+  const loadDebounceRef = useRef<number | null>(null);
+
   const load = async (shouldScroll = true) => {
     if (!user || !userId) return;
-    const now = new Date().toISOString();
-    const { data } = await supabase
-      .from("messages")
-      .select("*")
-      .or(
-        `and(sender_id.eq.${user.id},recipient_id.eq.${userId}),and(sender_id.eq.${userId},recipient_id.eq.${user.id})`,
-      )
-      .or(`expires_at.is.null,expires_at.gt.${now}`)
-      .order("created_at", { ascending: true });
-    setMsgs((data ?? []) as Msg[]);
-    if (shouldScroll) {
-      setTimeout(() => scrollToBottom(true), 30);
-      setTimeout(() => scrollToBottom(false), 120);
+    if (loadingThreadRef.current) {
+      queuedReloadRef.current = {
+        pending: true,
+        shouldScroll: queuedReloadRef.current.shouldScroll || shouldScroll,
+      };
+      return;
     }
-    // Enforce reciprocal read receipts: only mark inbound as read when user enabled read_receipts
-    if (myReadReceiptsRef.current) {
-      setMsgs((rows) =>
-        rows.map((m) =>
-          m.recipient_id === user.id && m.sender_id === userId && !m.read_at ? { ...m, read_at: now } : m,
-        ),
-      );
-      await supabase
+    loadingThreadRef.current = true;
+    try {
+      const now = new Date().toISOString();
+      const { data, error } = await supabase
         .from("messages")
-        .update({ read_at: now })
-        .eq("recipient_id", user.id)
-        .eq("sender_id", userId)
-        .is("read_at", null);
+        .select("*")
+        .or(
+          `and(sender_id.eq.${user.id},recipient_id.eq.${userId}),and(sender_id.eq.${userId},recipient_id.eq.${user.id})`,
+        )
+        .or(`expires_at.is.null,expires_at.gt.${now}`)
+        .order("created_at", { ascending: true });
+
+      // Never wipe existing messages on transient error or empty response
+      if (error || !data) return;
+
+      const remoteRows = data as Msg[];
+      const hasUnreadInbound = remoteRows.some(
+        (m) => m.recipient_id === user.id && m.sender_id === userId && !m.read_at,
+      );
+
+      setMsgs((prev) => {
+        const remoteIds = new Set(remoteRows.map((m) => m.id));
+        // Preserve optimistic / queued / failed local messages until confirmed in DB
+        const localPending = prev.filter((m) => {
+          if (!m.id.startsWith("local-")) return false;
+          if (remoteIds.has(m.id)) return false;
+          // If an identical message from us already landed recently, drop the duplicate local stub
+          const mTime = new Date(m.created_at).getTime();
+          const matchedRemote = remoteRows.some(
+            (r) =>
+              r.sender_id === m.sender_id &&
+              r.recipient_id === m.recipient_id &&
+              (r.content ?? "") === (m.content ?? "") &&
+              Math.abs(new Date(r.created_at).getTime() - mTime) < 15_000,
+          );
+          return !matchedRemote;
+        });
+        const merged = remoteRows.map((m) =>
+          myReadReceiptsRef.current &&
+          m.recipient_id === user.id &&
+          m.sender_id === userId &&
+          !m.read_at
+            ? { ...m, read_at: now }
+            : m,
+        );
+        return localPending.length ? [...merged, ...localPending] : merged;
+      });
+
+      if (shouldScroll) {
+        setTimeout(() => scrollToBottom(true), 30);
+        setTimeout(() => scrollToBottom(false), 120);
+      }
+
+      let didClearUnread = false;
+
+      // Enforce reciprocal read receipts: only mark inbound as read when user enabled read_receipts
+      if (myReadReceiptsRef.current && hasUnreadInbound) {
+        const { error: readErr } = await supabase
+          .from("messages")
+          .update({ read_at: now })
+          .eq("recipient_id", user.id)
+          .eq("sender_id", userId)
+          .is("read_at", null);
+        if (!readErr) {
+          didClearUnread = true;
+          void sendDmBroadcast(userId, "messages-read", { readerId: user.id, readAt: now });
+        }
+      }
+
+      // Only notify listeners when unread DM notifications actually got cleared (prevents infinite reload loop)
+      if (hasUnreadInbound || shouldScroll) {
+        const { data: clearedNotifs } = await supabase
+          .from("notifications")
+          .update({ read_at: now })
+          .eq("user_id", user.id)
+          .eq("actor_id", userId)
+          .eq("kind", "message")
+          .is("read_at", null)
+          .select("id");
+        if (clearedNotifs && clearedNotifs.length > 0) {
+          didClearUnread = true;
+          window.dispatchEvent(new Event("flick:notifications-updated"));
+        }
+      }
+
+      if (didClearUnread) {
+        window.dispatchEvent(new CustomEvent("flick:dm-unread-updated"));
+      }
+    } finally {
+      loadingThreadRef.current = false;
+      if (queuedReloadRef.current.pending) {
+        const nextScroll = queuedReloadRef.current.shouldScroll;
+        queuedReloadRef.current = { pending: false, shouldScroll: false };
+        void load(nextScroll);
+      }
     }
-    // Also clear the notifications-bell counter for DM notifications from this peer.
-    await supabase
-      .from("notifications")
-      .update({ read_at: now })
-      .eq("user_id", user.id)
-      .eq("actor_id", userId)
-      .eq("kind", "message")
-      .is("read_at", null);
-    window.dispatchEvent(new Event("flick:notifications-updated"));
-    window.dispatchEvent(new CustomEvent("flick:dm-unread-updated"));
+  };
+
+  const scheduleLoad = (shouldScroll = false, delayMs = 250) => {
+    if (loadDebounceRef.current) {
+      window.clearTimeout(loadDebounceRef.current);
+    }
+    loadDebounceRef.current = window.setTimeout(() => {
+      loadDebounceRef.current = null;
+      void load(shouldScroll);
+    }, delayMs);
   };
 
   useEffect(() => {
@@ -511,44 +747,102 @@ export default function ThreadPage() {
         .eq("blocked_id", userId)
         .maybeSingle()
         .then(({ data }) => setBlocked(!!data));
-    load(true);
+    void load(true);
     const ch = supabase
       .channel(`dm-${[user?.id, userId].sort().join("-")}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
-        const row = (payload.new ?? payload.old) as Partial<Msg>;
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (payload) => {
+        const row = payload.new as Partial<Msg>;
         if (!row || !user) return;
         const relevant =
           (row.sender_id === user.id && row.recipient_id === userId) ||
           (row.sender_id === userId && row.recipient_id === user.id);
         if (relevant) {
-          load(true);
+          if (row.id) {
+            setMsgs((prev) =>
+              prev.some((m) => m.id === row.id) ? prev : [...prev, row as Msg],
+            );
+          }
+          scheduleLoad(true, 200);
         }
+      })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (payload) => {
+        const row = payload.new as Partial<Msg>;
+        if (!row || !user) return;
+        const relevant =
+          (row.sender_id === user.id && row.recipient_id === userId) ||
+          (row.sender_id === userId && row.recipient_id === user.id);
+        if (relevant) {
+          scheduleLoad(false, 250);
+        }
+      })
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, () => {
+        scheduleLoad(false, 250);
       })
       .subscribe();
 
     // Event listener for in-app broadcast of incoming messages & unread updates
     const onNewIncomingMessage = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      const sId = detail?.sender_id || detail?.senderId;
-      const rId = detail?.recipient_id || detail?.recipientId;
-      if (!detail || (sId === userId && rId === user?.id) || (sId === user?.id && rId === userId)) {
-        load(true);
+      const detail = (e as CustomEvent).detail as Record<string, unknown> | undefined;
+      if (!detail || !user) return;
+      const sId = String(detail.sender_id || detail.senderId || "");
+      const rId = String(detail.recipient_id || detail.recipientId || "");
+      if ((sId === userId && rId === user.id) || (sId === user.id && rId === userId)) {
+        const incomingId = detail.id ? String(detail.id) : "";
+        if (incomingId && !incomingId.startsWith("local-")) {
+          const optimistic: Msg = {
+            id: incomingId,
+            sender_id: sId,
+            recipient_id: rId,
+            content: typeof detail.content === "string" ? detail.content : null,
+            media_url: typeof detail.media_url === "string" ? detail.media_url : null,
+            media_type: typeof detail.media_type === "string" ? detail.media_type : null,
+            created_at:
+              typeof detail.created_at === "string" ? detail.created_at : new Date().toISOString(),
+            expires_at: typeof detail.expires_at === "string" ? detail.expires_at : null,
+            read_at: typeof detail.read_at === "string" ? detail.read_at : null,
+            reply_to_id: typeof detail.reply_to_id === "string" ? detail.reply_to_id : null,
+            reply_snippet: typeof detail.reply_snippet === "string" ? detail.reply_snippet : null,
+          };
+          setMsgs((prev) => (prev.some((m) => m.id === incomingId) ? prev : [...prev, optimistic]));
+          setTimeout(() => scrollToBottom(false), 40);
+        }
+        scheduleLoad(true, 250);
       }
     };
 
-    const onDmUnread = () => {
-      load(false);
+    const onMessagesRead = (e: Event) => {
+      const detail = (e as CustomEvent<{ readerId?: string; readAt?: string }>).detail;
+      if (detail?.readerId === userId) {
+        const readTs = detail.readAt || new Date().toISOString();
+        setMsgs((rows) =>
+          rows.map((m) =>
+            m.sender_id === user?.id && m.recipient_id === userId && !m.read_at
+              ? { ...m, read_at: readTs }
+              : m,
+          ),
+        );
+      }
+    };
+
+    const onWakeSync = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        scheduleLoad(false, 200);
+      }
     };
 
     window.addEventListener("flick:new-message-received", onNewIncomingMessage);
-    window.addEventListener("flick:dm-unread-updated", onDmUnread);
+    window.addEventListener("flick:dm-messages-read", onMessagesRead);
+    window.addEventListener("focus", onWakeSync);
+    window.addEventListener("online", onWakeSync);
+    window.addEventListener("flick:system-resume", onWakeSync);
+    document.addEventListener("visibilitychange", onWakeSync);
 
-    // Fast sync poller (2.5s) while actively looking at this conversation
+    // Relaxed background safety sync (12s, visible-only) while actively viewing thread
     const livePoll = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        load(false);
+        void load(false);
       }
-    }, 2500);
+    }, 12_000);
 
     // Typing presence
     if (user && typingRoomId) {
@@ -588,8 +882,16 @@ export default function ThreadPage() {
       supabase.removeChannel(ch);
       if (typingChannelRef.current) supabase.removeChannel(typingChannelRef.current);
       if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
+      if (loadDebounceRef.current) {
+        window.clearTimeout(loadDebounceRef.current);
+        loadDebounceRef.current = null;
+      }
       window.removeEventListener("flick:new-message-received", onNewIncomingMessage);
-      window.removeEventListener("flick:dm-unread-updated", onDmUnread);
+      window.removeEventListener("flick:dm-messages-read", onMessagesRead);
+      window.removeEventListener("focus", onWakeSync);
+      window.removeEventListener("online", onWakeSync);
+      window.removeEventListener("flick:system-resume", onWakeSync);
+      document.removeEventListener("visibilitychange", onWakeSync);
       clearInterval(livePoll);
       clearInterval(cull);
     };
@@ -674,6 +976,27 @@ export default function ThreadPage() {
     return () => window.clearTimeout(t);
   }, [targetMsgParam, msgs.length, searchParams, setSearchParams]);
 
+  // Handle cold-start inline lock-screen reply (?quickReply=...) opened by Service Worker or OneSignal
+  useEffect(() => {
+    const quickReplyParam = searchParams.get("quickReply");
+    const focusReplyParam = searchParams.get("focusReply");
+    if (!quickReplyParam && !focusReplyParam) return;
+    if (!user?.id || !userId) return;
+
+    const next = new URLSearchParams(searchParams);
+    next.delete("quickReply");
+    next.delete("focusReply");
+    setSearchParams(next, { replace: true });
+
+    if (quickReplyParam && quickReplyParam.trim()) {
+      window.dispatchEvent(
+        new CustomEvent("flick:quick-reply", {
+          detail: { recipientId: userId, replyText: quickReplyParam.trim() },
+        }),
+      );
+    }
+  }, [searchParams, setSearchParams, user?.id, userId]);
+
   const searchMatches = useMemo(() => {
     const term = searchQuery.trim().toLowerCase();
     if (!term) return [];
@@ -727,11 +1050,58 @@ export default function ThreadPage() {
     !u ? null : /^https?:\/\//.test(u) ? u : (signed[u] ?? null);
 
   const send = async () => {
-    if (!user || !userId || !text.trim()) return;
+    if (!user || !userId) return;
+    if (pendingImages.length === 0 && !text.trim()) return;
     if (blocked) {
       toast.error("You have blocked this user. Unblock to send.");
       return;
     }
+    if (peerDmBlockedReason) {
+      toast.error(peerDmBlockedReason);
+      return;
+    }
+
+    // If user pasted one or more images, send them with the typed text as an optional caption
+    if (pendingImages.length > 0) {
+      if (sendingPendingImages) return;
+      const batch = [...pendingImages];
+      const caption = text.trim();
+      const activeReply = replyTo;
+
+      setSendingPendingImages(true);
+      setPendingImages([]);
+      setText("");
+      textRef.current = "";
+      if (userId) {
+        clearChatTextDraft(userId);
+      }
+      setReplyTo(null);
+      setShowEmojiPicker(false);
+
+      if (isActivelyTypingRef.current) {
+        isActivelyTypingRef.current = false;
+        emitTypingSignal(false);
+      }
+      if (typingRoomId) {
+        typingPresenceService.onMessageSent(typingRoomId);
+      }
+
+      try {
+        for (let i = 0; i < batch.length; i++) {
+          const item = batch[i];
+          await uploadAndSend(item.file, "image", false, {
+            caption: i === 0 ? caption : "",
+            hideFilenameCaption: true,
+            replyToMsg: i === 0 ? activeReply : null,
+          });
+          URL.revokeObjectURL(item.url);
+        }
+      } finally {
+        setSendingPendingImages(false);
+      }
+      return;
+    }
+
     const content = text.trim();
     const reply_to_id = replyTo?.id ?? null;
     const reply_snippet = replyTo
@@ -740,10 +1110,6 @@ export default function ThreadPage() {
           140,
         )
       : null;
-    if (peerDmBlockedReason) {
-      toast.error(peerDmBlockedReason);
-      return;
-    }
     setText("");
     textRef.current = "";
     if (userId) {
@@ -763,20 +1129,40 @@ export default function ThreadPage() {
       typingInactivityTimerRef.current = null;
     }
     const expires_at = disappearSec ? new Date(Date.now() + disappearSec * 1000).toISOString() : null;
+    const localId = `local-${crypto.randomUUID()}`;
+    const created_at = new Date().toISOString();
+    const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
     const optimistic: Msg = {
-      id: `local-${crypto.randomUUID()}`,
+      id: localId,
       sender_id: user.id,
       recipient_id: userId,
       content,
       media_url: null,
       media_type: null,
-      created_at: new Date().toISOString(),
+      created_at,
       expires_at: expires_at ?? "",
       read_at: null,
       reply_to_id,
       reply_snippet,
+      deliveryState: isOffline ? "queued" : "sending",
     };
     setMsgs((rows) => [...rows, optimistic]);
+
+    if (isOffline) {
+      enqueueOutboxMessage({
+        localId,
+        senderId: user.id,
+        recipientId: userId,
+        content,
+        replyToId: reply_to_id,
+        replySnippet: reply_snippet,
+        expiresAt: expires_at,
+        createdAt: created_at,
+      });
+      toast.info("Queued offline — will send automatically when back online");
+      return;
+    }
+
     const { data, error } = await supabase
       .from("messages")
       .insert({
@@ -790,24 +1176,40 @@ export default function ThreadPage() {
       .select("*")
       .single();
     if (error) {
-      setMsgs((rows) => rows.filter((m) => m.id !== optimistic.id));
-      toast.error(error.message);
+      enqueueOutboxMessage({
+        localId,
+        senderId: user.id,
+        recipientId: userId,
+        content,
+        replyToId: reply_to_id,
+        replySnippet: reply_snippet,
+        expiresAt: expires_at,
+        createdAt: created_at,
+        lastError: error.message,
+      });
+      setMsgs((rows) =>
+        rows.map((m) =>
+          m.id === localId ? { ...m, deliveryState: "failed", deliveryError: error.message } : m,
+        ),
+      );
+      toast.error("Message couldn't send — tap Retry when connected");
       return;
     }
-    setMsgs((rows) => rows.map((m) => (m.id === optimistic.id ? (data as Msg) : m)));
+    removeOutboxMessage(localId);
+    setMsgs((rows) => rows.map((m) => (m.id === localId ? (data as Msg) : m)));
 
     // Send push notification to recipient with actual user handle / ID
     const senderTag = profile?.handle ? `@${profile.handle}` : profile?.display_name || user.id.slice(0, 8);
     notify({
       kind: "message",
-      title: `${senderTag} sent a chat`,
+      title: `${senderTag} · New Chat`,
       message: content.slice(0, 120),
       actor: {
         id: user.id,
         display_name: profile?.display_name || "User",
         handle: profile?.handle || "user",
       },
-      data: { recipient_id: userId, senderId: user.id },
+      data: { recipient_id: userId, senderId: user.id, is_camera_flick: false },
       recipients: [userId],
       url: `/messages/${user.id}`,
       dedupe_id: `message:${user.id}:${data.id}`,
@@ -826,6 +1228,136 @@ export default function ThreadPage() {
       senderAvatar: profile?.avatar_url,
     });
   };
+
+  const retryOutboxMessage = async (target: Msg) => {
+    if (!user || !userId || !target.content) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      toast.info("Still offline — message stays queued");
+      return;
+    }
+    setMsgs((rows) =>
+      rows.map((m) => (m.id === target.id ? { ...m, deliveryState: "sending", deliveryError: undefined } : m)),
+    );
+    const { data, error } = await supabase
+      .from("messages")
+      .insert({
+        sender_id: user.id,
+        recipient_id: userId,
+        content: target.content,
+        reply_to_id: target.reply_to_id,
+        reply_snippet: target.reply_snippet,
+        expires_at: target.expires_at || null,
+      })
+      .select("*")
+      .single();
+    if (error) {
+      markOutboxMessageAttempt(target.id, error.message);
+      setMsgs((rows) =>
+        rows.map((m) =>
+          m.id === target.id ? { ...m, deliveryState: "failed", deliveryError: error.message } : m,
+        ),
+      );
+      toast.error(error.message);
+      return;
+    }
+    removeOutboxMessage(target.id);
+    setMsgs((rows) => rows.map((m) => (m.id === target.id ? (data as Msg) : m)));
+    const senderTag = profile?.handle ? `@${profile.handle}` : profile?.display_name || user.id.slice(0, 8);
+    notify({
+      kind: "message",
+      title: `${senderTag} · New Chat`,
+      message: target.content.slice(0, 120),
+      actor: { id: user.id, display_name: profile?.display_name || "User", handle: profile?.handle || "user" },
+      data: { recipient_id: userId, senderId: user.id, is_camera_flick: false },
+      recipients: [userId],
+      url: `/messages/${user.id}`,
+      dedupe_id: `message:${user.id}:${data.id}`,
+    });
+    void sendDmBroadcast(userId, "new-message", {
+      id: data.id,
+      sender_id: user.id,
+      recipient_id: userId,
+      content: target.content,
+      media_type: null,
+      media_url: null,
+      senderName: profile?.display_name || profile?.handle || "Someone",
+      senderHandle: profile?.handle || "user",
+      senderAvatar: profile?.avatar_url,
+    });
+  };
+
+  const discardOutboxMessage = (localId: string) => {
+    removeOutboxMessage(localId);
+    setMsgs((rows) => rows.filter((m) => m.id !== localId));
+  };
+
+  // Hydrate persisted offline outbox messages and auto-flush when connection returns
+  useEffect(() => {
+    if (!user || !userId) return;
+    const queued = getOutboxMessages(userId).filter((q) => q.senderId === user.id);
+    if (queued.length > 0) {
+      setMsgs((prev) => {
+        const existing = new Set(prev.map((m) => m.id));
+        const additions: Msg[] = queued
+          .filter((q) => !existing.has(q.localId))
+          .map((q) => ({
+            id: q.localId,
+            sender_id: q.senderId,
+            recipient_id: q.recipientId,
+            content: q.content,
+            media_url: null,
+            media_type: null,
+            created_at: q.createdAt,
+            expires_at: q.expiresAt ?? "",
+            read_at: null,
+            reply_to_id: q.replyToId ?? null,
+            reply_snippet: q.replySnippet ?? null,
+            deliveryState: q.lastError ? "failed" : "queued",
+            deliveryError: q.lastError,
+          }));
+        return additions.length > 0 ? [...prev, ...additions] : prev;
+      });
+    }
+
+    const flushQueued = async () => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      const pending = getOutboxMessages(userId).filter((q) => q.senderId === user.id);
+      for (const q of pending) {
+        const { data, error } = await supabase
+          .from("messages")
+          .insert({
+            sender_id: q.senderId,
+            recipient_id: q.recipientId,
+            content: q.content,
+            reply_to_id: q.replyToId ?? null,
+            reply_snippet: q.replySnippet ?? null,
+            expires_at: q.expiresAt ?? null,
+          })
+          .select("*")
+          .single();
+        if (error || !data) {
+          markOutboxMessageAttempt(q.localId, error?.message);
+          continue;
+        }
+        removeOutboxMessage(q.localId);
+        setMsgs((rows) => {
+          const hasLocal = rows.some((m) => m.id === q.localId);
+          if (hasLocal) return rows.map((m) => (m.id === q.localId ? (data as Msg) : m));
+          return rows.some((m) => m.id === data.id) ? rows : [...rows, data as Msg];
+        });
+      }
+    };
+
+    if (typeof navigator === "undefined" || navigator.onLine) {
+      void flushQueued();
+    }
+    window.addEventListener("online", flushQueued);
+    window.addEventListener("flick:system-resume", flushQueued);
+    return () => {
+      window.removeEventListener("online", flushQueued);
+      window.removeEventListener("flick:system-resume", flushQueued);
+    };
+  }, [user?.id, userId]);
 
   const sendQuickReply = async (quickText: string, targetMsg: Msg) => {
     if (!user || !userId || !quickText.trim() || isSendingQuickReplyRef.current) return;
@@ -972,7 +1504,12 @@ export default function ThreadPage() {
     }, 3500);
   };
 
-  const uploadAndSend = async (f: File, type: "audio" | "file" | "image") => {
+  const uploadAndSend = async (
+    f: File,
+    type: "audio" | "file" | "image",
+    isCameraSnap = false,
+    options?: { caption?: string; hideFilenameCaption?: boolean; replyToMsg?: Msg | null },
+  ) => {
     if (!user || !userId) return;
     if (blocked) {
       toast.error("You have blocked this user.");
@@ -992,11 +1529,32 @@ export default function ThreadPage() {
             : f.type.startsWith("audio/")
               ? "audio"
               : "file";
+    const isCameraFlick = isCameraSnap && (detected === "image" || detected === "video");
     const folder = [user.id, userId].sort().join("__");
-    const path = `${folder}/dm-${crypto.randomUUID()}-${f.name}`;
+    const safeUploadName = (f.name || `upload-${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, "_");
+    const cleanFileName = isCameraFlick
+      ? `${CAMERA_FLICK_PREFIX}${crypto.randomUUID()}.${detected === "video" ? "mp4" : "jpg"}`
+      : `dm-${crypto.randomUUID()}-${safeUploadName}`;
+    const path = `${folder}/${cleanFileName}`;
+    const customCaption = options?.caption?.trim();
+    const displayContent = isCameraFlick
+      ? cleanFileName
+      : customCaption
+        ? customCaption
+        : options?.hideFilenameCaption
+          ? ""
+          : f.name;
+    const replyTarget = options?.replyToMsg ?? null;
+    const reply_to_id = replyTarget?.id ?? null;
+    const reply_snippet = replyTarget
+      ? (replyTarget.content ?? (replyTarget.media_type ? `📎 ${replyTarget.media_type}` : "media")).slice(
+          0,
+          140,
+        )
+      : null;
     const { error: e1 } = await supabase.storage
       .from("dm-media")
-      .upload(path, f, { contentType: f.type });
+      .upload(path, f, { contentType: f.type || (detected === "image" ? "image/png" : "application/octet-stream") });
     if (e1) {
       toast.error(e1.message);
       return;
@@ -1007,14 +1565,14 @@ export default function ThreadPage() {
       id: `local-${crypto.randomUUID()}`,
       sender_id: user.id,
       recipient_id: userId,
-      content: f.name,
+      content: displayContent,
       media_url: url,
       media_type: detected,
       created_at: new Date().toISOString(),
       expires_at: expires_at ?? "",
       read_at: null,
-      reply_to_id: null,
-      reply_snippet: null,
+      reply_to_id,
+      reply_snippet,
     };
     setMsgs((rows) => [...rows, optimistic]);
     const { data, error } = await supabase
@@ -1022,10 +1580,11 @@ export default function ThreadPage() {
       .insert({
         sender_id: user.id,
         recipient_id: userId,
-        content: f.name,
+        content: displayContent,
         media_url: url,
         media_type: detected,
         expires_at,
+        ...(reply_to_id ? { reply_to_id, reply_snippet } : {}),
       })
       .select("*")
       .single();
@@ -1036,13 +1595,18 @@ export default function ThreadPage() {
     }
     setMsgs((rows) => rows.map((m) => (m.id === optimistic.id ? (data as Msg) : m)));
     const senderTag = profile?.handle ? `@${profile.handle}` : profile?.display_name || user.id.slice(0, 8);
-    const mediaTitle =
-      detected === "audio"
-        ? `${senderTag} sent a voice note`
+    const mediaTitle = isCameraFlick
+      ? `${senderTag} · New Flick`
+      : `${senderTag} · New Chat`;
+    const mediaDesc = isCameraFlick
+      ? detected === "video"
+        ? "🎥 Sent you a Flick"
+        : "📸 Sent you a Flick"
+      : detected === "audio"
+        ? "🎙️ Voice note"
         : detected === "image"
-          ? `${senderTag} sent a photo`
-          : `${senderTag} sent a video`;
-    const mediaDesc = detected === "audio" ? "🎙️ Voice message" : detected === "image" ? "📷 Photo" : "🎥 Video";
+          ? "📷 Photo"
+          : "🎥 Video";
     notify({
       kind: "message",
       title: mediaTitle,
@@ -1052,7 +1616,7 @@ export default function ThreadPage() {
         display_name: profile?.display_name || "User",
         handle: profile?.handle || "user",
       },
-      data: { recipient_id: userId, senderId: user.id },
+      data: { recipient_id: userId, senderId: user.id, is_camera_flick: isCameraFlick, media_type: detected, media_url: url },
       recipients: [userId],
       url: `/messages/${user.id}`,
       dedupe_id: `message:${user.id}:${data.id}`,
@@ -1063,9 +1627,10 @@ export default function ThreadPage() {
       id: data.id,
       sender_id: user.id,
       recipient_id: userId,
-      content: f.name,
+      content: displayContent,
       media_type: detected,
       media_url: url,
+      is_camera_flick: isCameraFlick,
       senderName: profile?.display_name || profile?.handle || "Someone",
       senderHandle: profile?.handle || "user",
       senderAvatar: profile?.avatar_url,
@@ -1387,6 +1952,18 @@ export default function ThreadPage() {
           ? { backgroundImage: `url(${bg})`, backgroundSize: "cover", backgroundPosition: "center" }
           : {}),
         fontFamily: FONT_MAP[fontFamily] ?? undefined,
+      }}
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer.types || []).includes("Files")) {
+          e.preventDefault();
+        }
+      }}
+      onDrop={(e) => {
+        const images = extractImagesFromDataTransfer(e.dataTransfer);
+        if (images.length > 0) {
+          e.preventDefault();
+          stagePastedImages(images);
+        }
       }}
     >
       {/* Subtle wallpaper darkening scrim so chat bubbles and UI elements remain high-contrast */}
@@ -1888,8 +2465,14 @@ export default function ThreadPage() {
         )}
 
         <AnimatePresence initial={false}>
-          {msgs.map((m) => {
+          {msgs.map((m, idx) => {
             const mine = m.sender_id === user?.id;
+            const prevMsg = idx > 0 ? msgs[idx - 1] : null;
+            const nextMsg = idx < msgs.length - 1 ? msgs[idx + 1] : null;
+            const prevIsCall = prevMsg ? Boolean(parseCallMessage(prevMsg.content)) : false;
+            const nextIsCall = nextMsg ? Boolean(parseCallMessage(nextMsg.content)) : false;
+            const isPrevSame = Boolean(prevMsg && !prevIsCall && prevMsg.sender_id === m.sender_id);
+            const isNextSame = Boolean(nextMsg && !nextIsCall && nextMsg.sender_id === m.sender_id);
             const callEvent = parseCallMessage(m.content);
             if (callEvent) {
               const isOutgoing = callEvent.callerId === user?.id;
@@ -1926,10 +2509,10 @@ export default function ThreadPage() {
                   className="w-full flex justify-center py-1"
                 >
                   <div
-                    className={`inline-flex items-center gap-3 px-3.5 py-2 rounded-2xl border text-xs shadow-sm ${
+                    className={`inline-flex items-center gap-3 px-3.5 py-2 rounded-2xl border backdrop-blur-md text-xs shadow-md ${
                       isMissed && !isOutgoing
-                        ? "bg-rose-500/10 border-rose-500/30"
-                        : "bg-card border-border"
+                        ? "bg-card/90 border-rose-500/40"
+                        : "bg-card/90 border-border/80"
                     }`}
                   >
                     <span
@@ -1973,29 +2556,54 @@ export default function ThreadPage() {
 
             const reactions = reactionsMap[m.id];
 
+            const bubbleCorners = mine
+              ? `${isPrevSame ? "rounded-tr-md" : "rounded-tr-3xl"} ${
+                  isNextSame ? "rounded-br-md" : "rounded-br-md"
+                } rounded-l-3xl`
+              : `${isPrevSame ? "rounded-tl-md" : "rounded-tl-3xl"} ${
+                  isNextSame ? "rounded-bl-md" : "rounded-bl-md"
+                } rounded-r-3xl`;
+
             return (
               <motion.div
                 key={m.id}
                 id={`msg-${m.id}`}
-                initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                layout="position"
+                initial={{ opacity: 0, y: 20, scale: 0.78 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.9 }}
-                transition={{ duration: 0.18 }}
-                className={`flex flex-col group ${mine ? "items-end" : "items-start"}`}
+                exit={{ opacity: 0, scale: 0.86, y: -6 }}
+                transition={{
+                  type: "spring",
+                  stiffness: 460,
+                  damping: 28,
+                  mass: 0.72,
+                  layout: { type: "spring", stiffness: 380, damping: 30 },
+                }}
+                style={{ transformOrigin: mine ? "bottom right" : "bottom left" }}
+                className={`flex flex-col w-full group ${mine ? "items-end" : "items-start"} ${
+                  isPrevSame ? "!mt-1" : "!mt-3"
+                }`}
               >
+                <SwipeToReplyBubble
+                  direction={mine ? "left" : "right"}
+                  onReply={() => setReplyTo(m)}
+                >
                 {/* Replying quote badge if linked */}
                 {m.reply_to_id && m.reply_snippet && (
                   <button
+                    type="button"
                     onClick={() => {
                       const el = document.getElementById(`msg-${m.reply_to_id}`);
                       if (el) {
                         scrollElementIntoStreamCenter(el);
                         el.classList.add("ring-2", "ring-snap");
                         setTimeout(() => el.classList.remove("ring-2", "ring-snap"), 1200);
+                      } else {
+                        toast.info("Original message is outside loaded history");
                       }
                     }}
-                    className={`text-left max-w-[82%] sm:max-w-[70%] mb-1 px-3 py-1 rounded-2xl text-[11px] truncate flex items-center gap-1.5 ${
-                      mine ? "bg-snap/10 text-snap border border-snap/20" : "bg-secondary text-muted-foreground border border-border"
+                    className={`text-left max-w-[88%] sm:max-w-[74%] mb-1 px-3 py-1 rounded-2xl text-[11px] truncate flex items-center gap-1.5 cursor-pointer ${
+                      mine ? "bg-snap/15 text-snap border border-snap/25" : "bg-secondary/95 text-muted-foreground border border-border"
                     }`}
                   >
                     <Reply className="w-3 h-3 shrink-0" />
@@ -2003,10 +2611,14 @@ export default function ThreadPage() {
                   </button>
                 )}
 
-                <div className={`relative flex items-end gap-2 w-full max-w-[82%] sm:max-w-[68%] ${mine ? "ml-auto justify-end flex-row-reverse" : "mr-auto justify-start flex-row"}`}>
-                  {/* Left Avatar for incoming peer messages with '+' quick action button */}
+                <div
+                  className={`relative flex items-end gap-2.5 w-full max-w-[88%] sm:max-w-[74%] ${
+                    mine ? "justify-end" : "justify-start"
+                  }`}
+                >
+                  {/* Left Avatar shown on last message of an incoming burst */}
                   {!mine && (
-                    <div className="relative shrink-0 mb-1">
+                    <div className={`relative shrink-0 mb-0.5 w-9 ${isNextSame ? "opacity-0 pointer-events-none" : ""}`}>
                       <div className="relative">
                         <Avatar url={other?.avatar_url} name={other?.display_name} size={36} />
                         <button
@@ -2099,7 +2711,7 @@ export default function ThreadPage() {
 
                   {/* Left Action for Mine (Quick Reply & Quote Reply) */}
                   {mine && (
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition shrink-0">
+                    <div className="hidden sm:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition shrink-0">
                       {m.content && (
                         <button
                           type="button"
@@ -2143,27 +2755,30 @@ export default function ThreadPage() {
                     )}
                   </AnimatePresence>
 
-                  {/* Message Bubble - Light White Frosted for Incoming, Deep Cyber Graphite for Outgoing */}
+                  {/* Message Bubble - Grouped pill stack with smooth spring pop */}
                   <div
                     onDoubleClick={() => setActiveReactionMsgId((curr) => (curr === m.id ? null : m.id))}
-                    className={`min-w-[104px] max-w-full overflow-hidden transition-all border ${
+                    className={`min-w-[84px] max-w-full overflow-hidden transition-all duration-200 border ${bubbleCorners} ${
                       mine
-                        ? "dm-bubble-outgoing rounded-2xl rounded-br-sm border-white/10"
-                        : "dm-bubble-incoming rounded-2xl rounded-bl-sm border-border/80"
+                        ? "dm-bubble-outgoing border-white/10"
+                        : "dm-bubble-incoming border-border/80"
                     }`}
                   >
-                    {/* Header inside bubble: Sender name & timestamp */}
-                    <div className="flex items-center justify-between px-4 pt-2.5 pb-1 gap-4">
-                      <span className={`text-[11px] font-bold tracking-tight ${mine ? "text-snap" : "opacity-90"}`}>
-                        {mine ? "You" : other?.display_name || "Friend"}
-                      </span>
-                      <span className="text-[10px] opacity-60">
-                        {new Date(m.created_at).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                    </div>
+                    {/* Header inside bubble: show cleanly on first message of a sender burst */}
+                    {!isPrevSame && (
+                      <div className="flex items-center justify-between px-4 pt-2 pb-0.5 gap-4">
+                        <span className={`text-[11px] font-bold tracking-tight ${mine ? "text-snap" : "opacity-90"}`}>
+                          {mine ? "You" : other?.display_name || "Friend"}
+                        </span>
+                        <span className="text-[10px] opacity-60">
+                          {new Date(m.created_at).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      </div>
+                    )}
+                    {isPrevSame && <div className="pt-1.5" />}
 
                     {/* Media Render */}
                     {m.media_url && !mediaSrc(m.media_url) ? (
@@ -2277,8 +2892,8 @@ export default function ThreadPage() {
                     )}
 
                     {/* Media Caption */}
-                    {m.content && (m.media_type === "image" || m.media_type === "video") && (
-                      <div className="px-4 py-1.5 text-xs opacity-85">{m.content}</div>
+                    {(m.media_type === "image" || m.media_type === "video") && getDisplayMediaCaption(m.content) && (
+                      <div className="px-4 py-1.5 text-xs opacity-85">{getDisplayMediaCaption(m.content)}</div>
                     )}
 
                     {/* Bottom Metadata: Read Status Indicator */}
@@ -2288,8 +2903,35 @@ export default function ThreadPage() {
                       }`}
                     >
                       {mine && (
-                        <span className="flex items-center gap-0.5">
-                          {myReadReceipts && m.read_at ? (
+                        <span className="flex items-center gap-1">
+                          {m.deliveryState === "failed" ? (
+                            <>
+                              <span className="text-[9px] font-semibold text-rose-400">Failed</span>
+                              <button
+                                type="button"
+                                onClick={() => void retryOutboxMessage(m)}
+                                className="inline-flex items-center gap-0.5 text-[9px] font-bold text-snap hover:underline"
+                              >
+                                <RotateCcw className="w-2.5 h-2.5" />
+                                <span>Retry</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => discardOutboxMessage(m.id)}
+                                className="text-[9px] text-zinc-400 hover:text-rose-400"
+                                title="Remove unsent message"
+                              >
+                                <X className="w-2.5 h-2.5" />
+                              </button>
+                            </>
+                          ) : m.deliveryState === "queued" ? (
+                            <>
+                              <Clock className="w-2.5 h-2.5 text-amber-400" />
+                              <span className="text-[9px] font-medium text-amber-400">Queued</span>
+                            </>
+                          ) : m.deliveryState === "sending" ? (
+                            <span className="text-[9px] text-zinc-400">Sending…</span>
+                          ) : myReadReceipts && m.read_at ? (
                             <>
                               <span className="text-[9px] font-medium text-snap">Read</span>
                               <span title="Read" className="inline-flex">
@@ -2311,7 +2953,7 @@ export default function ThreadPage() {
 
                   {/* Right Action for Peer (Quick Reply & Quote Reply & Copy) */}
                   {!mine && (
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition shrink-0">
+                    <div className="hidden sm:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition shrink-0">
                       {m.content && (
                         <button
                           type="button"
@@ -2369,20 +3011,27 @@ export default function ThreadPage() {
                   </AnimatePresence>
                 </div>
 
-                {/* Attached Reactions Pills */}
+                {/* Attached Reactions Pills with spring pop-in */}
                 {reactions && Object.keys(reactions).length > 0 && (
-                  <div className={`flex gap-1 mt-1 ${mine ? "mr-2" : "ml-2"}`}>
-                    {Object.entries(reactions).map(([emoji, count]) => (
-                      <span
-                        key={emoji}
-                        className="bg-card border border-white/20 rounded-full px-2 py-0.5 text-[11px] shadow-sm flex items-center gap-1"
-                      >
-                        <span>{emoji}</span>
-                        {count > 1 && <span className="font-bold text-muted-foreground">{count}</span>}
-                      </span>
-                    ))}
+                  <div className={`flex gap-1 -mt-2 relative z-20 ${mine ? "mr-2" : "ml-12"}`}>
+                    <AnimatePresence>
+                      {Object.entries(reactions).map(([emoji, count]) => (
+                        <motion.span
+                          key={emoji}
+                          initial={{ scale: 0, rotate: -14, y: 6 }}
+                          animate={{ scale: 1, rotate: 0, y: 0 }}
+                          exit={{ scale: 0 }}
+                          transition={{ type: "spring", stiffness: 520, damping: 22 }}
+                          className="bg-card border border-border rounded-full px-2 py-0.5 text-[11px] shadow-md flex items-center gap-1"
+                        >
+                          <span>{emoji}</span>
+                          {count > 1 && <span className="font-bold text-muted-foreground">{count}</span>}
+                        </motion.span>
+                      ))}
+                    </AnimatePresence>
                   </div>
                 )}
+                </SwipeToReplyBubble>
               </motion.div>
             );
           })}
@@ -2479,13 +3128,13 @@ export default function ThreadPage() {
             initial={{ opacity: 0, y: 10, height: 0 }}
             animate={{ opacity: 1, y: 0, height: "auto" }}
             exit={{ opacity: 0, y: 10, height: 0 }}
-            className="sticky bottom-[60px] z-20 mx-3 sm:mx-4 mb-2 p-2.5 rounded-2xl bg-[#141828]/95 border border-amber-500/40 backdrop-blur-xl flex items-center justify-between gap-3 shadow-2xl"
+            className="shrink-0 z-20 mx-3 sm:mx-4 mb-1.5 p-2.5 rounded-2xl bg-card/95 border border-amber-500/40 backdrop-blur-xl flex items-center justify-between gap-3 shadow-lg"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={togglePlayVnDraft}
-                className="w-8 h-8 rounded-full bg-amber-400 text-black flex items-center justify-center hover:scale-105 active:scale-95 transition shrink-0 shadow"
+                className="w-9 h-9 rounded-full bg-amber-400 text-black flex items-center justify-center hover:scale-105 active:scale-95 transition shrink-0 shadow"
                 title={vnDraftPlaying ? "Pause voice note preview" : "Play voice note draft"}
               >
                 {vnDraftPlaying ? (
@@ -2496,15 +3145,15 @@ export default function ThreadPage() {
               </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-amber-300 flex items-center gap-1">
+                  <span className="text-xs font-bold text-amber-500 dark:text-amber-300 flex items-center gap-1">
                     <Mic className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Unsent Voice Note Draft</span>
+                    <span>Voice Draft</span>
                   </span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 font-mono font-bold">
+                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-600 dark:text-amber-300 font-mono font-bold">
                     {Math.floor(vnDraft.duration / 60)}:{String(vnDraft.duration % 60).padStart(2, "0")}
                   </span>
                 </div>
-                <p className="text-[10px] text-zinc-400 truncate">Saved draft in storage · ready to send</p>
+                <p className="text-[11px] text-muted-foreground truncate">Saved draft · ready to send</p>
               </div>
             </div>
 
@@ -2512,7 +3161,7 @@ export default function ThreadPage() {
               <button
                 type="button"
                 onClick={discardVnDraft}
-                className="p-1.5 text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition"
+                className="p-2 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 rounded-full transition"
                 title="Discard voice draft"
               >
                 <Trash2 className="w-4 h-4" />
@@ -2523,9 +3172,65 @@ export default function ThreadPage() {
                 disabled={sendingVnDraft}
                 className="px-3.5 py-1.5 rounded-full bg-amber-400 text-black text-xs font-extrabold flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition shadow-sm disabled:opacity-50"
               >
-                <Send className="w-3 h-3 stroke-[2.5]" />
+                <Send className="w-3.5 h-3.5 stroke-[2.5]" />
                 <span>Send</span>
               </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Pasted Image Preview Strip */}
+      <AnimatePresence>
+        {pendingImages.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 8, height: 0 }}
+            animate={{ opacity: 1, y: 0, height: "auto" }}
+            exit={{ opacity: 0, y: 8, height: 0 }}
+            className="shrink-0 z-20 mx-3 sm:mx-4 mb-1.5 px-3 py-2 rounded-2xl bg-card/95 border border-border/80 backdrop-blur-xl shadow-lg"
+          >
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-foreground truncate">
+                  {pendingImages.length === 1
+                    ? `Pasted image · ${formatBytesShort(pendingImages[0].file.size)}`
+                    : `${pendingImages.length} pasted images`}
+                </p>
+                <p className="text-[11px] text-muted-foreground truncate">
+                  Add a caption or press Send
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={clearPendingImages}
+                className="p-1.5 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 rounded-full transition shrink-0"
+                title="Remove pasted images"
+                aria-label="Remove pasted images"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+              {pendingImages.map((item) => (
+                <div
+                  key={item.id}
+                  className="relative shrink-0 w-16 h-16 rounded-xl overflow-hidden border border-border bg-secondary"
+                >
+                  <img
+                    src={item.url}
+                    alt="Pasted preview"
+                    className="w-full h-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removePendingImage(item.id)}
+                    aria-label="Remove pasted image"
+                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-black transition"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
             </div>
           </motion.div>
         )}
@@ -2537,134 +3242,31 @@ export default function ThreadPage() {
         onApplyCorrection={(updated) => onType(updated, true)}
       />
 
-      {/* Bottom Floating Composer Rebrand */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
+      {/* Signature Unique Flick Bottom Composer (memoized & flush above soft keyboard) */}
+      <FlickChatComposer
+        text={text}
+        onTextChange={(val) => onType(val)}
+        onBlur={() => {
+          if (typingRoomId) typingPresenceService.onComposerBlur(typingRoomId);
+          emitTypingSignal(false);
         }}
-        className="shrink-0 relative z-30 bg-[#0d0f17]/95 border-t border-white/10 px-3 sm:px-4 py-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] flex items-center gap-2 min-w-0"
-      >
-        {/* User avatar on composer left (as in design) */}
-        <div className="shrink-0 hidden sm:block">
-          <Avatar url={profile?.avatar_url} name={profile?.display_name || user?.email} size={34} />
-        </div>
-
-        {/* Quick Camera Snap */}
-        <label
-          className="p-2 text-zinc-400 hover:text-snap hover:bg-white/5 rounded-full cursor-pointer transition shrink-0"
-          title="Snap photo"
-        >
-          <Camera className="w-5 h-5" />
-          <input
-            ref={cameraRef}
-            type="file"
-            hidden
-            accept="image/*"
-            capture="environment"
-            onChange={(e) => e.target.files?.[0] && uploadAndSend(e.target.files[0], "image")}
-          />
-        </label>
-
-        {/* Attach File */}
-        <button
-          type="button"
-          onClick={() => fileRef.current?.click()}
-          className="p-2 text-zinc-400 hover:text-snap hover:bg-white/5 rounded-full transition shrink-0"
-          title="Attach file"
-        >
-          <Paperclip className="w-5 h-5" />
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          hidden
-          onChange={(e) => e.target.files?.[0] && uploadAndSend(e.target.files[0], "file")}
-        />
-
-        {/* Voice Note Recording Controls with Live Timer & Save Draft */}
-        {recording ? (
-          <div className="flex-1 flex items-center gap-2 bg-red-950/40 border border-red-500/50 rounded-full px-3 py-1.5 min-w-0">
-            <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping shrink-0" />
-            <span className="text-xs font-mono font-bold text-red-400 shrink-0">
-              {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, "0")}
-            </span>
-            <div className="flex-1" />
-            <button
-              type="button"
-              onClick={cancelRecordingVoice}
-              className="p-1.5 text-zinc-400 hover:text-white rounded-full transition"
-              title="Cancel recording"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={stopAndDraftVoice}
-              className="px-2.5 py-1 bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-full text-xs font-bold hover:bg-amber-500/30 transition flex items-center gap-1"
-              title="Save voice note as draft to review or send later"
-            >
-              <Bookmark className="w-3 h-3 text-amber-300" />
-              <span className="hidden sm:inline">Save Draft</span>
-            </button>
-            <button
-              type="button"
-              onClick={stopAndSendVoice}
-              className="px-3 py-1 bg-red-500 text-white rounded-full text-xs font-bold shadow hover:bg-red-600 transition flex items-center gap-1"
-            >
-              <span>Send</span>
-              <Send className="w-3 h-3 stroke-[2.5]" />
-            </button>
-          </div>
-        ) : (
-          <>
-            {/* Input Capsule */}
-            <div className="flex-1 min-w-0 flex items-center bg-[#151824] rounded-full px-3.5 py-1.5 border border-white/10 focus-within:border-snap/70 focus-within:ring-1 focus-within:ring-snap/30 shadow-inner">
-              <input
-                value={text}
-                onChange={(e) => onType(e.target.value)}
-                onBlur={() => {
-                  if (typingRoomId) typingPresenceService.onComposerBlur(typingRoomId);
-                  emitTypingSignal(false);
-                }}
-                placeholder="Send a flick message…"
-                className="bg-transparent flex-1 text-sm focus:outline-none placeholder:text-zinc-500 min-w-0 text-white"
-              />
-              <button
-                type="button"
-                onClick={() => setShowEmojiPicker((v) => !v)}
-                className={`p-1.5 rounded-full transition text-zinc-400 hover:text-snap ${
-                  showEmojiPicker ? "text-snap" : ""
-                }`}
-                title="Emoji"
-              >
-                <Smile className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Mic trigger */}
-            <button
-              type="button"
-              onClick={recordVoice}
-              className="p-2 rounded-full text-zinc-400 hover:text-snap hover:bg-white/5 transition shrink-0"
-              title="Record voice note"
-            >
-              <Mic className="w-5 h-5" />
-            </button>
-
-            {/* Rebranded High-Impact SEND Button */}
-            <button
-              type="submit"
-              disabled={!text.trim()}
-              className="h-10 px-4 rounded-full bg-snap text-black font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 disabled:opacity-30 disabled:scale-95 hover:scale-105 active:scale-95 transition shadow-lg shadow-snap/20 shrink-0"
-              aria-label="Send"
-            >
-              <span>SEND</span>
-              <Send className="w-3.5 h-3.5 stroke-[2.5]" />
-            </button>
-          </>
-        )}
-      </form>
+        onSubmit={() => void send()}
+        avatarUrl={profile?.avatar_url}
+        avatarName={profile?.display_name || user?.email}
+        showEmojiPicker={showEmojiPicker}
+        onToggleEmojiPicker={() => setShowEmojiPicker((v) => !v)}
+        onAttachFile={(file) => void uploadAndSend(file, "file")}
+        onCapturePhoto={(file) => void uploadAndSend(file, "image", true)}
+        onPasteImages={stagePastedImages}
+        hasPendingMedia={pendingImages.length > 0}
+        recording={recording}
+        recordSeconds={recordSeconds}
+        onStartRecord={() => void recordVoice()}
+        onCancelRecord={cancelRecordingVoice}
+        onDraftVoice={stopAndDraftVoice}
+        onSendVoice={stopAndSendVoice}
+        inputRef={composerInputRef}
+      />
 
       {/* Chat Settings Modal */}
       <AnimatePresence>

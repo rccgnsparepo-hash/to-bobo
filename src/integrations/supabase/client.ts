@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./types";
-import { brokeredPreviewStorage } from "./previewAuthStorage";
+import { nativeAuthStorage } from "./nativeAuthStorage";
 
 // Real Supabase Production Credentials for Flick
 const DEFAULT_SUPABASE_URL = "https://lyuwkxfqgknaddmmigek.supabase.co";
@@ -38,8 +38,9 @@ if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
 
 export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
-    storage: brokeredPreviewStorage(),
+    storage: nativeAuthStorage(),
     persistSession: true,
     autoRefreshToken: true,
+    detectSessionInUrl: true,
   },
 });

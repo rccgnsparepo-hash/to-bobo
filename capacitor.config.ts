@@ -5,7 +5,13 @@ const config: CapacitorConfig = {
   appName: "Flick",
   webDir: "dist",
   backgroundColor: "#0a0a0a",
+  server: {
+    // Strictly serve bundled dist/ files inside the APK — never a remote browser URL
+    androidScheme: "https",
+    cleartext: false,
+  },
   android: {
+    path: "android",
     backgroundColor: "#0a0a0a",
     allowMixedContent: false,
     captureInput: true,

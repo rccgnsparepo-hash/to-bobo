@@ -19,6 +19,9 @@ import {
   Reply,
   Phone,
   PhoneMissed,
+  BellOff,
+  Layers,
+  LayoutList,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -37,13 +40,20 @@ import { typingPresenceService } from "@/lib/chat/typingPresenceService";
 import { ChatListSkeleton } from "@/components/ui/flick-skeletons";
 import { CallsView } from "@/components/space/CallsView";
 import { CALL_MSG_PREFIX, formatCallSnippet, parseCallMessage } from "@/lib/callMessage";
+import { isCameraFlickMessage } from "@/lib/chat/messageKind";
+import { ChatDeckView } from "@/components/chat/ChatDeckView";
+import { getMutedPeerIds, syncMutedPeersFromCloud } from "@/lib/notifications/muteStore";
 
 type Profile = {
   id: string;
   handle: string;
   display_name: string;
   avatar_url: string | null;
+  created_at?: string;
 };
+
+const INACTIVE_CUTOFF_DAYS = 90;
+const INACTIVE_CUTOFF_MS = INACTIVE_CUTOFF_DAYS * 24 * 60 * 60 * 1000;
 
 type ConversationMeta = {
   lastTime: number;
@@ -55,6 +65,7 @@ type ConversationMeta = {
   isRead: boolean;
   isCallEvent?: boolean;
   isMissedCall?: boolean;
+  isCameraFlick?: boolean;
 };
 
 type MessageSearchHit = {
@@ -89,6 +100,25 @@ export default function MessagesPage() {
   >(() => getAllChatDrafts());
   const [q, setQ] = useState("");
   const [listMode, setListMode] = useState<"chats" | "calls">("chats");
+  const [chatViewStyle, setChatViewStyle] = useState<"list" | "deck">(() => {
+    try {
+      return localStorage.getItem("flick:chat-view-style") === "deck" ? "deck" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const toggleChatViewStyle = (next: "list" | "deck") => {
+    void triggerLightHaptic();
+    setChatViewStyle(next);
+    try {
+      localStorage.setItem("flick:chat-view-style", next);
+    } catch {}
+  };
+  const [mutedIds, setMutedIds] = useState<string[]>(() => getMutedPeerIds());
+  const mutedSet = useMemo(() => new Set(mutedIds), [mutedIds]);
+  const loadingConvRef = useRef(false);
+  const convReloadQueuedRef = useRef(false);
+  const convDebounceRef = useRef<number | null>(null);
   const { pathname } = useLocation();
   const showList = pathname === "/messages";
   const { isUserOnline, connectionState } = useOnlinePresence();
@@ -276,134 +306,254 @@ export default function MessagesPage() {
     }
   };
 
-  // Load contacts and conversations ordered by latest message
+  const cacheKey = user?.id ? `flick:chat-list-cache:${user.id}` : null;
+
+  // Hydrate cached conversations immediately so /messages never flashes empty
+  useEffect(() => {
+    if (!cacheKey) return;
+    try {
+      const raw = localStorage.getItem(cacheKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          people?: Profile[];
+          metaMap?: Record<string, ConversationMeta>;
+        };
+        if (Array.isArray(parsed.people) && parsed.people.length > 0) {
+          setPeople(parsed.people);
+          setAllDbProfiles(parsed.people);
+          setLoadingChats(false);
+        }
+        if (parsed.metaMap && typeof parsed.metaMap === "object") {
+          setMetaMap(parsed.metaMap);
+        }
+      }
+    } catch {
+      /* ignore corrupted cache */
+    }
+  }, [cacheKey]);
+
+  // Keep muted peer indicators in sync synchronously with muteStore
+  useEffect(() => {
+    if (!user?.id) {
+      setMutedIds([]);
+      return;
+    }
+    setMutedIds(getMutedPeerIds());
+    void syncMutedPeersFromCloud(user.id).then((ids) => setMutedIds(ids));
+    const onMuteChange = () => setMutedIds(getMutedPeerIds());
+    window.addEventListener("flick:chat-mute-changed", onMuteChange);
+    return () => window.removeEventListener("flick:chat-mute-changed", onMuteChange);
+  }, [user?.id]);
+
+  // Load contacts and conversations ordered by latest message (serialized + error-safe)
   const loadConversations = async () => {
     if (!user) return;
+    if (loadingConvRef.current) {
+      convReloadQueuedRef.current = true;
+      return;
+    }
+    loadingConvRef.current = true;
     try {
+      // 1. Fetch real profiles, recent messages, and 90-day feed/story activity in parallel
+      const nowMs = Date.now();
+      const now = new Date(nowMs).toISOString();
+      const cutoffIso = new Date(nowMs - INACTIVE_CUTOFF_MS).toISOString();
+      const [profilesRes, messagesRes, recentPostsRes, recentStoriesRes] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("id, handle, display_name, avatar_url, created_at")
+          .neq("id", user.id)
+          .limit(200),
+        supabase
+          .from("messages")
+          .select("id, sender_id, recipient_id, content, media_type, media_url, created_at, read_at, reply_snippet")
+          .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
+          .or(`expires_at.is.null,expires_at.gt.${now}`)
+          .order("created_at", { ascending: false })
+          .limit(300),
+        supabase
+          .from("posts")
+          .select("author_id, created_at")
+          .gte("created_at", cutoffIso)
+          .limit(500),
+        supabase
+          .from("stories")
+          .select("author_id, created_at")
+          .gte("created_at", cutoffIso)
+          .limit(300),
+      ]);
 
-    // 1. Fetch real profiles from Supabase database
-    const { data: dbProfiles } = await supabase
-      .from("profiles")
-      .select("id, handle, display_name, avatar_url")
-      .neq("id", user.id)
-      .limit(150);
-
-    const profileList = (dbProfiles ?? []) as Profile[];
-    setAllDbProfiles(profileList);
-
-    // 2. Fetch all real messages for the current user
-    const now = new Date().toISOString();
-    const { data: messages } = await supabase
-      .from("messages")
-      .select("id, sender_id, recipient_id, content, media_type, created_at, read_at, reply_snippet")
-      .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
-      .or(`expires_at.is.null,expires_at.gt.${now}`)
-      .order("created_at", { ascending: false })
-      .limit(300);
-
-    // Find any peers in messages not yet in profileList
-    const peerIds = Array.from(
-      new Set(
-        (messages ?? []).map((m: { sender_id: string; recipient_id: string }) =>
-          m.sender_id === user.id ? m.recipient_id : m.sender_id
-        )
-      )
-    );
-
-    const missingIds = peerIds.filter((id) => !profileList.some((p) => p.id === id));
-    if (missingIds.length > 0) {
-      const { data: missingProfiles } = await supabase
-        .from("profiles")
-        .select("id, handle, display_name, avatar_url")
-        .in("id", missingIds);
-      if (missingProfiles) {
-        profileList.push(...(missingProfiles as Profile[]));
+      // Never wipe already-loaded conversations on a transient network error
+      if (profilesRes.error || !profilesRes.data) {
+        return;
       }
-    }
 
-    setPeople(profileList);
+      const rawProfiles = [...(profilesRes.data as Profile[])];
+      const messages = messagesRes.error ? null : messagesRes.data;
 
-    // Subscribe to active conversations so typing events are caught across the app
-    if (user) {
-      profileList.forEach((p) => {
-        const convId = [user.id, p.id].sort().join(":");
-        typingPresenceService.subscribeToConversation(convId);
-      });
-    }
+      // Track every user who showed real activity in the last 90 days
+      const activeUserIds = new Set<string>();
+      const cutoffMs = nowMs - INACTIVE_CUTOFF_MS;
 
-    // Build latest message metadata per conversation partner
-    const metas: Record<string, ConversationMeta> = {};
-    if (messages) {
-      for (const m of messages as {
-        id: string;
-        sender_id: string;
-        recipient_id: string;
-        content: string | null;
-        media_type: string | null;
-        created_at: string;
-        read_at: string | null;
-        reply_snippet?: string | null;
-      }[]) {
-        const partnerId = m.sender_id === user.id ? m.recipient_id : m.sender_id;
-        const msgTime = new Date(m.created_at).getTime();
-        const isMine = m.sender_id === user.id;
-        const isUnread = !isMine && !m.read_at;
-
-        if (!metas[partnerId]) {
-          const callEvt = parseCallMessage(m.content);
-          let snippet = callEvt ? formatCallSnippet(callEvt, user.id) : m.content || "";
-          const isCallEvent = Boolean(callEvt);
-          const isMissedCall = Boolean(
-            callEvt &&
-              (callEvt.status === "missed" || callEvt.status === "cancelled") &&
-              callEvt.callerId !== user.id
-          );
-          if (!isCallEvent) {
-            if (m.media_type === "fashion_look") {
-              snippet = "Fashion look";
-            } else if (!snippet) {
-              if (m.media_type === "audio") snippet = "Voice note";
-              else if (m.media_type === "image") snippet = "Flick photo";
-              else if (m.media_type === "video") snippet = "Flick video";
-              else snippet = "Shared media";
-            }
+      if (messages && messages.length > 0) {
+        for (const m of messages as { sender_id: string; recipient_id: string; created_at: string }[]) {
+          const ts = new Date(m.created_at).getTime();
+          if (ts >= cutoffMs) {
+            const partnerId = m.sender_id === user.id ? m.recipient_id : m.sender_id;
+            activeUserIds.add(partnerId);
           }
-          metas[partnerId] = {
-            lastTime: msgTime,
-            snippet,
-            replySnippet: isCallEvent ? null : m.reply_snippet || null,
-            isMine,
-            unreadCount: isUnread ? 1 : 0,
-            mediaType: m.media_type || null,
-            isRead: Boolean(m.read_at),
-            isCallEvent,
-            isMissedCall,
-          };
-        } else {
-          if (msgTime > metas[partnerId].lastTime) {
-            metas[partnerId].lastTime = msgTime;
-          }
-          if (isUnread) {
-            metas[partnerId].unreadCount += 1;
+        }
+
+        const peerIds = Array.from(
+          new Set(
+            messages.map((m: { sender_id: string; recipient_id: string }) =>
+              m.sender_id === user.id ? m.recipient_id : m.sender_id
+            )
+          )
+        );
+        const missingIds = peerIds.filter((id) => !rawProfiles.some((p) => p.id === id));
+        if (missingIds.length > 0) {
+          const { data: missingProfiles } = await supabase
+            .from("profiles")
+            .select("id, handle, display_name, avatar_url, created_at")
+            .in("id", missingIds);
+          if (missingProfiles) {
+            rawProfiles.push(...(missingProfiles as Profile[]));
           }
         }
       }
-    }
-    setMetaMap(metas);
+
+      if (!recentPostsRes.error && recentPostsRes.data) {
+        for (const p of recentPostsRes.data as { author_id: string }[]) {
+          if (p.author_id) activeUserIds.add(p.author_id);
+        }
+      }
+      if (!recentStoriesRes.error && recentStoriesRes.data) {
+        for (const s of recentStoriesRes.data as { author_id: string }[]) {
+          if (s.author_id) activeUserIds.add(s.author_id);
+        }
+      }
+
+      // Exclude users inactive for >90 days (3 months) unless they joined recently or are active right now
+      const profileList = rawProfiles.filter((p) => {
+        if (activeUserIds.has(p.id)) return true;
+        if (isUserOnline(p.id)) return true;
+        if (p.created_at && new Date(p.created_at).getTime() >= cutoffMs) return true;
+        return false;
+      });
+
+      setAllDbProfiles(profileList);
+      setPeople(profileList);
+
+      // Build latest message metadata per conversation partner (only replace when messages query succeeded)
+      let nextMetas: Record<string, ConversationMeta> | null = null;
+      if (messages) {
+        const metas: Record<string, ConversationMeta> = {};
+        for (const m of messages as {
+          id: string;
+          sender_id: string;
+          recipient_id: string;
+          content: string | null;
+          media_type: string | null;
+          media_url: string | null;
+          created_at: string;
+          read_at: string | null;
+          reply_snippet?: string | null;
+        }[]) {
+          const partnerId = m.sender_id === user.id ? m.recipient_id : m.sender_id;
+          const msgTime = new Date(m.created_at).getTime();
+          const isMine = m.sender_id === user.id;
+          const isUnread = !isMine && !m.read_at;
+          const isCamFlick = isCameraFlickMessage(m);
+
+          if (!metas[partnerId]) {
+            const callEvt = parseCallMessage(m.content);
+            let snippet = callEvt ? formatCallSnippet(callEvt, user.id) : m.content || "";
+            const isCallEvent = Boolean(callEvt);
+            const isMissedCall = Boolean(
+              callEvt &&
+                (callEvt.status === "missed" || callEvt.status === "cancelled") &&
+                callEvt.callerId !== user.id
+            );
+            if (!isCallEvent) {
+              if (isCamFlick) {
+                snippet = m.media_type === "video" ? "New Flick video" : "New Flick";
+              } else if (m.media_type === "fashion_look") {
+                snippet = "Fashion look";
+              } else if (!snippet) {
+                if (m.media_type === "audio") snippet = "Voice note";
+                else if (m.media_type === "image") snippet = "Photo";
+                else if (m.media_type === "video") snippet = "Video";
+                else snippet = "New Chat";
+              }
+            }
+            metas[partnerId] = {
+              lastTime: msgTime,
+              snippet,
+              replySnippet: isCallEvent ? null : m.reply_snippet || null,
+              isMine,
+              unreadCount: isUnread ? 1 : 0,
+              mediaType: m.media_type || null,
+              isRead: Boolean(m.read_at),
+              isCallEvent,
+              isMissedCall,
+              isCameraFlick: isCamFlick,
+            };
+          } else {
+            if (msgTime > metas[partnerId].lastTime) {
+              metas[partnerId].lastTime = msgTime;
+            }
+            if (isUnread) {
+              metas[partnerId].unreadCount += 1;
+            }
+          }
+        }
+        nextMetas = metas;
+        setMetaMap(metas);
+      }
+
+      if (cacheKey && profileList.length > 0) {
+        try {
+          localStorage.setItem(
+            cacheKey,
+            JSON.stringify({
+              people: profileList.slice(0, 120),
+              metaMap: nextMetas ?? undefined,
+            })
+          );
+        } catch {
+          /* ignore quota */
+        }
+      }
     } finally {
+      loadingConvRef.current = false;
       setLoadingChats(false);
+      if (convReloadQueuedRef.current) {
+        convReloadQueuedRef.current = false;
+        void loadConversations();
+      }
     }
+  };
+
+  const scheduleLoadConversations = (delayMs = 350) => {
+    if (convDebounceRef.current) {
+      window.clearTimeout(convDebounceRef.current);
+    }
+    convDebounceRef.current = window.setTimeout(() => {
+      convDebounceRef.current = null;
+      void loadConversations();
+    }, delayMs);
   };
 
   useEffect(() => {
     if (user) {
       typingPresenceService.setUser(user, profile);
     }
-    loadConversations();
-    loadStories();
+    void loadConversations();
+    void loadStories();
 
     const onDmUpdate = () => {
-      loadConversations();
+      scheduleLoadConversations(350);
     };
 
     const handleTypingEvent = (senderId?: string, convId?: string, isTyping?: boolean) => {
@@ -418,7 +568,6 @@ export default function MessagesPage() {
           delete typingTimeouts.current[targetId];
         }
         if (isTyping === false) {
-          // Revert within 200ms after stop
           typingTimeouts.current[targetId] = setTimeout(() => {
             setTypingMap((prev) => ({ ...prev, [targetId!]: false }));
             delete typingTimeouts.current[targetId!];
@@ -442,16 +591,26 @@ export default function MessagesPage() {
       setDraftsMap(getAllChatDrafts());
     };
 
+    const onWake = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        scheduleLoadConversations(250);
+      }
+    };
+
     window.addEventListener("flick:dm-unread-updated", onDmUpdate);
+    window.addEventListener("flick:new-message-received", onDmUpdate);
     window.addEventListener("flick:dm-typing-update", onTypingUpdate);
-    window.addEventListener("flick:presence-update", onDmUpdate);
     window.addEventListener("flick:chat-draft-updated", refreshDrafts);
     window.addEventListener("storage", refreshDrafts);
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
 
+    // Relaxed background sync (25s, only while tab is visible)
     const interval = setInterval(() => {
-      loadConversations();
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void loadConversations();
       refreshDrafts();
-    }, 6000);
+    }, 25_000);
 
     const onSpaceLiveUpdate = () => {
       setDraftsMap(getAllChatDrafts());
@@ -462,15 +621,21 @@ export default function MessagesPage() {
 
     return () => {
       unsubGlobalTyping();
+      if (convDebounceRef.current) {
+        window.clearTimeout(convDebounceRef.current);
+        convDebounceRef.current = null;
+      }
       Object.values(typingTimeouts.current).forEach((t) => clearTimeout(t));
       typingTimeouts.current = {};
       window.removeEventListener("flick:dm-unread-updated", onDmUpdate);
+      window.removeEventListener("flick:new-message-received", onDmUpdate);
       window.removeEventListener("flick:dm-typing-update", onTypingUpdate);
-      window.removeEventListener("flick:presence-update", onDmUpdate);
       window.removeEventListener("flick:chat-draft-updated", refreshDrafts);
       window.removeEventListener("flick:space-live-updated", onSpaceLiveUpdate);
       window.removeEventListener("flick:space-rooms-updated", onSpaceLiveUpdate);
       window.removeEventListener("storage", refreshDrafts);
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       clearInterval(interval);
     };
   }, [user?.id]);
@@ -547,10 +712,10 @@ export default function MessagesPage() {
               <Avatar
                 url={profile?.avatar_url || null}
                 name={profile?.display_name || "Me"}
-                size={34}
+                size={40}
               />
               <span
-                className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-background ${
+                className={`absolute bottom-0 right-0 w-3 h-3 rounded-full ring-2 ring-background ${
                   connectionState === "online"
                     ? "bg-emerald-400"
                     : connectionState === "reconnecting"
@@ -569,12 +734,12 @@ export default function MessagesPage() {
 
             {/* Flick Brand Logo & Real-time Status in Center */}
             <div className="flex flex-col items-center justify-center leading-none">
-              <div className="flex items-center justify-center gap-1.5 font-display text-xl font-bold tracking-tight text-foreground">
+              <div className="flex items-center justify-center gap-1.5 font-display text-2xl font-bold tracking-tight text-foreground">
                 <span>flick</span>
                 <span className="w-2 h-2 rounded-full bg-snap inline-block" />
               </div>
               <span
-                className={`text-[10px] font-medium mt-0.5 flex items-center gap-1 ${
+                className={`text-[11px] font-medium mt-0.5 flex items-center gap-1 ${
                   connectionState === "online"
                     ? "text-emerald-400"
                     : connectionState === "reconnecting"
@@ -604,69 +769,105 @@ export default function MessagesPage() {
               <button
                 type="button"
                 onClick={() => setShowAddFriendModal(true)}
-                className="relative p-2 rounded-full bg-secondary/80 hover:bg-secondary text-foreground hover:text-snap transition cursor-pointer"
+                className="relative p-2.5 rounded-full bg-secondary/80 hover:bg-secondary text-foreground hover:text-snap transition cursor-pointer"
                 title="Add Friends"
               >
-                <UserPlus className="w-4 h-4" />
+                <UserPlus className="w-5 h-5" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowNewChatModal(true)}
-                className="p-2 rounded-full bg-secondary/80 hover:bg-secondary text-foreground hover:text-snap transition cursor-pointer"
-                title="New Flick Chat"
+                className="p-2.5 rounded-full bg-secondary/80 hover:bg-secondary text-foreground hover:text-snap transition cursor-pointer"
+                title="New Chat"
               >
-                <Edit className="w-4 h-4" />
+                <Edit className="w-5 h-5" />
               </button>
             </div>
           </div>
 
           {/* Search Bar (People & Message Content) */}
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search people or messages…"
-              className="w-full bg-secondary/70 rounded-full pl-9 pr-8 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground text-foreground"
+              className="w-full bg-secondary/75 rounded-full pl-10 pr-9 py-2.5 text-[15px] focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground text-foreground"
             />
             {q && (
               <button
                 type="button"
                 onClick={() => setQ("")}
                 aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-muted-foreground hover:text-foreground"
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-muted-foreground hover:text-foreground"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             )}
           </div>
-          {/* Chats / Calls Switcher (WhatsApp-style) */}
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-secondary/70 border border-border/60">
-            <button
-              type="button"
-              onClick={() => setListMode("chats")}
-              className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-                listMode === "chats"
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>Chats</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setListMode("calls")}
-              className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-                listMode === "calls"
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Phone className="w-3.5 h-3.5" />
-              <span>Calls</span>
-            </button>
+          {/* Chats / Calls Switcher + List/Deck Style Toggle */}
+          <div className="flex items-center gap-2">
+            <div className="flex-1 grid grid-cols-2 gap-1 p-1 rounded-xl bg-secondary/70 border border-border/60">
+              <button
+                type="button"
+                onClick={() => setListMode("chats")}
+                className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  listMode === "chats"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Chats</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setListMode("calls")}
+                className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  listMode === "calls"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>Calls</span>
+              </button>
+            </div>
+
+            {listMode === "chats" && (
+              <div
+                className="flex items-center gap-0.5 p-1 rounded-xl bg-secondary/70 border border-border/60 shrink-0"
+                title="Switch chat layout style"
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleChatViewStyle("list")}
+                  aria-label="Classic list view"
+                  title="Classic List"
+                  className={`p-1.5 rounded-lg transition cursor-pointer ${
+                    chatViewStyle === "list"
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <LayoutList className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleChatViewStyle("deck")}
+                  aria-label="Stacked deck view"
+                  title="Stacked Deck (Style 2)"
+                  className={`p-1.5 rounded-lg transition cursor-pointer ${
+                    chatViewStyle === "deck"
+                      ? "bg-snap text-snap-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         </header>
 
@@ -689,10 +890,10 @@ export default function MessagesPage() {
               className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer"
               title="Post a new Flick story"
             >
-              <div className="w-12 h-12 rounded-full border-2 border-dashed border-snap/60 group-hover:border-snap bg-snap/10 grid place-items-center transition-all">
-                <Plus className="w-5 h-5 text-snap" />
+              <div className="w-14 h-14 rounded-full border-2 border-dashed border-snap/60 group-hover:border-snap bg-snap/10 grid place-items-center transition-all">
+                <Plus className="w-6 h-6 text-snap" />
               </div>
-              <span className="text-[11px] font-medium text-foreground group-hover:text-snap truncate max-w-[56px] text-center">
+              <span className="text-[12px] font-semibold text-foreground group-hover:text-snap truncate max-w-[64px] text-center">
                 Add Story
               </span>
             </Link>
@@ -710,23 +911,23 @@ export default function MessagesPage() {
                   }}
                   className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer"
                 >
-                  <div className="p-[2px] rounded-full bg-gradient-to-tr from-snap via-emerald-400 to-sky-400 group-hover:scale-105 transition-transform shadow-sm">
+                  <div className="p-[2.5px] rounded-full bg-gradient-to-tr from-snap via-emerald-400 to-sky-400 group-hover:scale-105 transition-transform shadow-sm">
                     <div className="p-0.5 rounded-full bg-background">
                       <Avatar
                         url={group.author.avatar_url}
                         name={group.author.display_name}
-                        size={46}
+                        size={52}
                       />
                     </div>
                   </div>
-                  <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground truncate max-w-[56px] text-center">
+                  <span className="text-[12px] font-medium text-muted-foreground group-hover:text-foreground truncate max-w-[64px] text-center">
                     {group.author.display_name.split(" ")[0]}
                   </span>
                 </button>
               ))
             ) : (
-              <div className="flex items-center text-xs text-muted-foreground pl-1 py-1">
-                <span>No active stories · Click + to post!</span>
+              <div className="flex items-center text-[13px] text-muted-foreground pl-1 py-1">
+                <span>No active stories · Tap + to post!</span>
               </div>
             )}
           </div>
@@ -784,7 +985,60 @@ export default function MessagesPage() {
           </div>
         )}
 
-        {/* Real Conversation List from Supabase */}
+        {/* Real Conversation List / Stacked Deck from Supabase */}
+        {chatViewStyle === "deck" ? (
+          loadingChats && filtered.length === 0 ? (
+            <ChatListSkeleton count={4} />
+          ) : filtered.length > 0 ? (
+            <ChatDeckView
+              people={filtered}
+              metaMap={metaMap}
+              draftsMap={draftsMap}
+              pinnedIds={pinnedIds}
+              mutedSet={mutedSet}
+              getIsTyping={(id) => {
+                const cId = user ? [user.id, id].sort().join(":") : "";
+                return (
+                  Boolean(typingMap[id]) ||
+                  (cId ? typingPresenceService.getActiveTypers(cId).some((t) => t.sender_id === id) : false)
+                );
+              }}
+              getIsOnline={(id) => isUserOnline(id)}
+              getIsLive={(id) => SpaceService.isUserLive(id)}
+              getLiveTitle={(id) => SpaceService.getUserLiveSession(id)?.title}
+              getRoomTitle={(id) => SpaceService.getUserAudioRoom(id)?.title}
+              onOpenChat={(peerId) => {
+                setMetaMap((prev) => {
+                  if (!prev[peerId]) return prev;
+                  return { ...prev, [peerId]: { ...prev[peerId], unreadCount: 0 } };
+                });
+                navigate(`/messages/${peerId}`);
+              }}
+              onQuickCamera={(peerId) => {
+                navigate(`/messages/${peerId}`);
+              }}
+              onTogglePin={togglePinThread}
+              onDeleteThread={handleDeleteThread}
+            />
+          ) : (
+            <div className="p-8 text-center space-y-3">
+              <div className="w-12 h-12 rounded-full bg-secondary/80 text-snap mx-auto grid place-items-center">
+                <Layers className="w-6 h-6" />
+              </div>
+              <div className="font-bold text-sm text-foreground">No conversations yet</div>
+              <p className="text-xs text-muted-foreground max-w-xs mx-auto">
+                Start a direct chat with any registered flicker!
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowNewChatModal(true)}
+                className="px-4 py-2 rounded-full bg-primary text-primary-foreground font-bold text-xs hover:opacity-90 transition cursor-pointer"
+              >
+                Start New Chat
+              </button>
+            </div>
+          )
+        ) : (
         <ul className="divide-y divide-border/40 overflow-y-auto flex-1">
           <AnimatePresence initial={false}>
             {loadingChats && filtered.length === 0 ? (
@@ -793,6 +1047,7 @@ export default function MessagesPage() {
               filtered.map((p) => {
                 const meta = metaMap[p.id];
                 const isPinned = pinnedIds.includes(p.id);
+                const isMuted = mutedSet.has(p.id);
                 const hasUnread = Boolean(meta?.unreadCount && meta.unreadCount > 0);
                 const convId = user ? [user.id, p.id].sort().join(":") : "";
                 const isTyping =
@@ -861,10 +1116,16 @@ export default function MessagesPage() {
                   }
 
                   if (hasUnread) {
-                    return (
+                    const isCamFlick = Boolean(meta?.isCameraFlick);
+                    return isCamFlick ? (
                       <div className="flex items-center gap-1.5 text-xs text-snap font-bold truncate">
-                        <div className="w-3.5 h-3.5 rounded-sm bg-snap shrink-0" />
-                        <span className="truncate">New Flick ⚡</span>
+                        <Camera className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">New Flick</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-xs text-sky-400 font-bold truncate">
+                        <MessageSquare className="w-3.5 h-3.5 fill-sky-400/20 shrink-0" />
+                        <span className="truncate">New Chat</span>
                       </div>
                     );
                   }
@@ -889,7 +1150,11 @@ export default function MessagesPage() {
                   if (meta?.isMine) {
                     return (
                       <div className="flex items-center gap-1.5 text-xs text-muted-foreground truncate">
-                        <Camera className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                        {meta.isCameraFlick ? (
+                          <Camera className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                        ) : (
+                          <Send className="w-3 h-3 text-muted-foreground shrink-0" />
+                        )}
                         <span className="truncate">{meta.isRead ? "Opened" : "Delivered"}</span>
                       </div>
                     );
@@ -932,7 +1197,7 @@ export default function MessagesPage() {
                           isOnline ? "bg-emerald-400 animate-pulse" : "bg-muted-foreground/30"
                         }`}
                       />
-                      <span>{isOnline ? "Online" : "Start a Flick"}</span>
+                      <span>{isOnline ? "Online" : "Start a chat"}</span>
                     </div>
                   );
                 };
@@ -971,7 +1236,7 @@ export default function MessagesPage() {
                       className="relative z-10 bg-background"
                     >
                       <div
-                        className={`flex items-center gap-3 px-3.5 py-3 hover:bg-secondary/40 transition cursor-pointer ${
+                        className={`flex items-center gap-3.5 px-4 py-3.5 hover:bg-secondary/40 transition cursor-pointer ${
                           hasUnread ? "bg-snap/5" : ""
                         }`}
                       >
@@ -989,22 +1254,22 @@ export default function MessagesPage() {
                           <Avatar
                             url={p.avatar_url}
                             name={p.display_name}
-                            size={44}
+                            size={52}
                             ring={isTyping}
                           />
                         </div>
                         {isLive ? (
-                          <span className="absolute -top-1 -right-1 bg-rose-600 text-white font-extrabold text-[8px] px-1 py-0.2 rounded-full uppercase shadow-xs flex items-center gap-0.5 border border-white/20">
-                            <Radio className="w-2 h-2 animate-pulse" />
+                          <span className="absolute -top-1 -right-1 bg-rose-600 text-white font-extrabold text-[9px] px-1.5 py-0.5 rounded-full uppercase shadow-xs flex items-center gap-0.5 border border-white/20">
+                            <Radio className="w-2.5 h-2.5 animate-pulse" />
                             LIVE
                           </span>
                         ) : userRoom ? (
-                          <span className="absolute -top-1 -right-1 bg-purple-600 text-white font-bold text-[8px] px-1 py-0.2 rounded-full uppercase shadow-xs flex items-center gap-0.5 border border-white/20">
-                            <Mic className="w-2 h-2 text-[#C5E863]" />
+                          <span className="absolute -top-1 -right-1 bg-purple-600 text-white font-bold text-[9px] px-1.5 py-0.5 rounded-full uppercase shadow-xs flex items-center gap-0.5 border border-white/20">
+                            <Mic className="w-2.5 h-2.5 text-[#C5E863]" />
                             ROOM
                           </span>
                         ) : isOnline ? (
-                          <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-background" />
+                          <span className="absolute bottom-0.5 right-0.5 w-3 h-3 rounded-full bg-emerald-400 ring-2 ring-background" />
                         ) : null}
                       </Link>
 
@@ -1018,39 +1283,44 @@ export default function MessagesPage() {
                           });
                         }}
                       >
-                        <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 truncate">
                             <span
-                              className={`text-sm truncate ${
-                                hasUnread ? "font-bold text-foreground" : "font-semibold text-foreground/90"
+                              className={`text-[16px] leading-tight truncate ${
+                                hasUnread ? "font-bold text-foreground" : "font-semibold text-foreground/95"
                               }`}
                             >
                               {p.display_name}
                             </span>
+                            {isMuted && (
+                              <span title="Muted" className="text-muted-foreground shrink-0">
+                                <BellOff className="w-3.5 h-3.5" />
+                              </span>
+                            )}
                             {isLive && (
-                              <span className="text-[9.5px] bg-rose-500/20 text-rose-400 border border-rose-500/30 font-bold px-1.5 py-0.2 rounded-full flex items-center gap-1 shrink-0">
+                              <span className="text-[10px] bg-rose-500/20 text-rose-400 border border-rose-500/30 font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1 shrink-0">
                                 <Radio className="w-2.5 h-2.5 animate-pulse" />
                                 Live
                               </span>
                             )}
                             {userRoom && (
-                              <span className="text-[9.5px] bg-purple-500/20 text-purple-400 border border-purple-500/30 font-bold px-1.5 py-0.2 rounded-full flex items-center gap-1 shrink-0">
+                              <span className="text-[10px] bg-purple-500/20 text-purple-400 border border-purple-500/30 font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1 shrink-0">
                                 <Mic className="w-2.5 h-2.5 text-[#C5E863]" />
                                 Room
                               </span>
                             )}
                           </div>
                           {meta?.lastTime ? (
-                            <span className="text-[11px] text-muted-foreground shrink-0">
+                            <span className={`text-[12px] shrink-0 tabular-nums ${hasUnread ? "text-snap font-bold" : "text-muted-foreground"}`}>
                               {formatDistanceToNowStrict(new Date(meta.lastTime), { addSuffix: false })}
                             </span>
                           ) : null}
                         </div>
 
-                        <div className="mt-1 flex items-center justify-between gap-2">
+                        <div className="mt-1 flex items-center justify-between gap-2 text-[13.5px]">
                           {renderStatus()}
                           {hasUnread && (
-                            <span className="bg-snap text-snap-foreground text-[10px] font-bold rounded-full min-w-[18px] h-4 px-1 grid place-items-center shrink-0">
+                            <span className="bg-snap text-snap-foreground text-[11px] font-extrabold rounded-full min-w-[22px] h-[22px] px-1.5 grid place-items-center shrink-0">
                               {meta.unreadCount}
                             </span>
                           )}
@@ -1116,6 +1386,7 @@ export default function MessagesPage() {
             )}
           </AnimatePresence>
         </ul>
+        )}
         </>
         )}
       </aside>
@@ -1246,7 +1517,7 @@ export default function MessagesPage() {
                   <div className="w-8 h-8 rounded-full bg-snap text-snap-foreground grid place-items-center">
                     <Edit className="w-4 h-4" />
                   </div>
-                  <h3 className="font-bold text-foreground text-base">New Flick Chat</h3>
+                  <h3 className="font-bold text-foreground text-base">New Chat</h3>
                 </div>
                 <button
                   type="button"

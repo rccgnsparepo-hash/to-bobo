@@ -99,13 +99,19 @@ export async function requestWebPushPermission(): Promise<boolean> {
   return granted || Notification.permission === "granted";
 }
 
+let currentWebUserId: string | null = null;
+
 /** Bind the current signed-in user to their OneSignal record + record touchpoint. */
 export async function linkWebPushUser(userId: string) {
   const ok = await initWebPush();
   if (!ok || !userId) return;
   try {
     const OneSignal = (await import("react-onesignal")).default;
+    if (currentWebUserId && currentWebUserId !== userId) {
+      await unlinkWebPushUser();
+    }
     await OneSignal.login(userId);
+    currentWebUserId = userId;
 
     const recordSubscription = async (id: string | null | undefined) => {
       if (!id) return;
@@ -115,7 +121,7 @@ export async function linkWebPushUser(userId: string) {
             user_id: userId,
             endpoint: `onesignal-web:${id}`,
             p256dh: "onesignal",
-            auth: "onesignal",
+            auth: id,
             user_agent: navigator.userAgent,
             last_seen_at: new Date().toISOString(),
           },
@@ -145,8 +151,22 @@ export async function linkWebPushUser(userId: string) {
 export async function unlinkWebPushUser() {
   try {
     const OneSignal = (await import("react-onesignal")).default;
+    const subId = OneSignal.User?.PushSubscription?.id;
+    if (currentWebUserId && subId) {
+      try {
+        await supabase
+          .from("push_subscriptions")
+          .delete()
+          .eq("user_id", currentWebUserId)
+          .eq("endpoint", `onesignal-web:${subId}`);
+      } catch {
+        /* best effort cleanup */
+      }
+    }
     await OneSignal.logout();
   } catch {
     /* noop */
+  } finally {
+    currentWebUserId = null;
   }
 }

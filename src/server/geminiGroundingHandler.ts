@@ -2,6 +2,17 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { GoogleGenAI } from "@google/genai";
 
 function parseJsonBody<T = Record<string, unknown>>(req: IncomingMessage): Promise<T> {
+  const preParsed = (req as unknown as { body?: unknown }).body;
+  if (preParsed && typeof preParsed === "object") {
+    return Promise.resolve(preParsed as T);
+  }
+  if (typeof preParsed === "string") {
+    try {
+      return Promise.resolve(JSON.parse(preParsed) as T);
+    } catch {
+      return Promise.reject(new Error("Invalid JSON body"));
+    }
+  }
   return new Promise((resolve, reject) => {
     let body = "";
     req.on("data", (chunk) => {
@@ -37,6 +48,63 @@ function getClient(): GoogleGenAI | null {
     apiKey,
     httpOptions: { headers: { "User-Agent": "aistudio-build" } },
   });
+}
+
+function formatGeminiError(err: unknown): { status: number; code: string; error: string; detail?: string } {
+  const e = err as {
+    status?: number;
+    statusCode?: number;
+    code?: string;
+    message?: string;
+    body?: string;
+    cause?: { body?: string; status?: number; statusCode?: number; message?: string };
+  };
+  const rawStatus = Number(e?.status ?? e?.statusCode ?? e?.cause?.status ?? e?.cause?.statusCode ?? 0);
+  const rawBody = String(e?.body ?? e?.cause?.body ?? "");
+  const rawMsg = String(e?.message ?? e?.cause?.message ?? "");
+  const combined = `${rawMsg} ${rawBody}`;
+
+  if (rawStatus === 429 || /RESOURCE_EXHAUSTED|too_many_requests|exceeded your current quota/i.test(combined)) {
+    return {
+      status: 429,
+      code: "QUOTA_EXCEEDED",
+      error: "Live Google grounding quota reached. Upgrade your API key billing in Settings > Secrets, or try again later.",
+      detail: "RESOURCE_EXHAUSTED",
+    };
+  }
+  if (rawStatus === 403 || /PERMISSION_DENIED/i.test(combined)) {
+    return {
+      status: 403,
+      code: "PERMISSION_DENIED",
+      error: "Gemini API access was denied. Please check your API key in Settings > Secrets.",
+      detail: "PERMISSION_DENIED",
+    };
+  }
+  if (rawStatus === 400 || /API_KEY_INVALID|INVALID_ARGUMENT/i.test(combined)) {
+    const isKeyInvalid = /API_KEY_INVALID|API key not valid/i.test(combined);
+    return {
+      status: 400,
+      code: isKeyInvalid ? "API_KEY_INVALID" : "BAD_REQUEST",
+      error: isKeyInvalid
+        ? "The attached Gemini API key is invalid. Please check it in Settings > Secrets."
+        : "The live Google lookup request could not be completed. Please try again with a shorter query.",
+      detail: isKeyInvalid ? "API_KEY_INVALID" : "INVALID_ARGUMENT",
+    };
+  }
+  if (rawStatus === 404 || /NOT_FOUND/i.test(combined)) {
+    return {
+      status: 404,
+      code: "NOT_FOUND",
+      error: "Requested Gemini grounding service is unavailable right now.",
+      detail: "NOT_FOUND",
+    };
+  }
+  return {
+    status: 502,
+    code: "UPSTREAM_ERROR",
+    error: "Could not complete live Google lookup right now. Please try again shortly.",
+    detail: rawMsg.slice(0, 140),
+  };
 }
 
 export interface GroundedSource {
@@ -197,8 +265,15 @@ export async function handleGeminiGroundingMiddleware(
       const category = (body.category || "live concerts, nightlife, pop-ups, cafes, and fun hangouts").trim();
       const cityHint = body.city ? ` in or near ${body.city.slice(0, 80)}` : "";
 
-      if (lat === undefined || lng === undefined) {
-        sendJson(res, 400, { error: "Latitude and longitude are required for nearby discovery." });
+      if (
+        lat === undefined ||
+        lng === undefined ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180
+      ) {
+        sendJson(res, 400, { error: "Valid latitude and longitude are required for nearby discovery." });
         return true;
       }
 
@@ -455,9 +530,11 @@ export async function handleGeminiGroundingMiddleware(
     sendJson(res, 404, { error: "Unknown grounding route" });
     return true;
   } catch (err) {
-    console.error("[gemini-grounding] error:", err);
-    sendJson(res, 502, {
-      error: (err as Error)?.message || "Could not complete live Google lookup right now.",
+    const mapped = formatGeminiError(err);
+    console.warn(`[gemini-grounding] ${mapped.status} ${mapped.code} (${mapped.detail || "error"}) on ${pathname}`);
+    sendJson(res, mapped.status, {
+      error: mapped.error,
+      code: mapped.code,
     });
     return true;
   }

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { inQuietHours, readPrefs } from "@/lib/notifications/prefs";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
+import { isPeerMuted } from "@/lib/notifications/muteStore";
 import { soundEngine } from "@/lib/soundEngine";
 import { isNativePlatform } from "@/lib/native/platform";
+import { isPushCategoryEnabled } from "@/lib/notifications/pushPolicy";
 
 export type SmartPushMode = "smart" | "priority_only" | "all";
 export type SmartPushUrgency = "low" | "normal" | "critical";
@@ -190,11 +192,27 @@ export async function ensureSmartPushServiceWorker(): Promise<ServiceWorkerRegis
         window.dispatchEvent(
           new CustomEvent("flick:push-navigate", { detail: { url: event.data.url } })
         );
+      } else if (event.data?.type === "FLICK_QUICK_REPLY" && event.data?.recipientId && event.data?.replyText) {
+        window.dispatchEvent(
+          new CustomEvent("flick:quick-reply", {
+            detail: {
+              recipientId: event.data.recipientId,
+              replyText: event.data.replyText,
+              url: event.data.url,
+            },
+          })
+        );
+      } else if (event.data?.type === "FLICK_MARK_READ" && event.data?.senderId) {
+        window.dispatchEvent(
+          new CustomEvent("flick:mark-read", { detail: { senderId: event.data.senderId } })
+        );
       }
     });
   }
 
   try {
+    // Reuse the existing OneSignal / app service worker registration.
+    // Never register a second competing push SW at scope "/".
     const existing = await navigator.serviceWorker.getRegistration("/");
     if (existing) return existing;
 
@@ -203,7 +221,7 @@ export async function ensureSmartPushServiceWorker(): Promise<ServiceWorkerRegis
 
     if (!swRegistrationAttempted) {
       swRegistrationAttempted = true;
-      return await navigator.serviceWorker.register("/sw-push.js", { scope: "/" });
+      return null;
     }
   } catch {
     /* sandboxed iframe or unsupported protocol */
@@ -299,6 +317,7 @@ export async function getSmartPushCapabilities(): Promise<SmartPushCapabilities>
 const PRIORITY_KINDS = new Set([
   "message",
   "dm",
+  "typing",
   "mention",
   "news",
   "breaking",
@@ -335,18 +354,23 @@ export async function sendSmartNativeNotification(
 ): Promise<{ delivered: boolean; channel: "electron" | "android" | "sw" | "window" | "suppressed"; reason?: string }> {
   const kind = (payload.kind || "system").toLowerCase();
 
-  // Hard rule: never send OS push for typing
-  if (
-    kind === "typing" ||
-    payload.title.includes("is typing") ||
-    payload.body.includes("is typing")
-  ) {
-    return { delivered: false, channel: "suppressed", reason: "typing_never_pushed" };
+  // Central category policy: only NEWS_WIRE is enabled for remote/OS push in this release.
+  if (!isPushCategoryEnabled(kind)) {
+    return { delivered: false, channel: "suppressed", reason: "category_disabled_by_policy" };
   }
 
-  // Respect category toggles & Quiet Hours
+  const isTypingAlert = kind === "typing";
+
+  // Respect category toggles, Quiet Hours, and per-chat/user mute state
   if (!isNotificationCategoryEnabled(kind)) {
     return { delivered: false, channel: "suppressed", reason: "category_or_quiet_hours" };
+  }
+  const urlPeerId =
+    payload.url && payload.url.startsWith("/messages/")
+      ? payload.url.split("/")[2]?.split("?")[0]
+      : undefined;
+  if (urlPeerId && isPeerMuted(urlPeerId)) {
+    return { delivered: false, channel: "suppressed", reason: "peer_muted" };
   }
 
   // Respect Smart Priority Mode
@@ -372,15 +396,14 @@ export async function sendSmartNativeNotification(
     return { delivered: false, channel: "suppressed", reason: "cross_tab_duplicate" };
   }
 
-  const { title, body, silentFollowup } = coalesceNotification(
-    payload.groupKey,
-    payload.title,
-    payload.body
-  );
+  const { title, body, silentFollowup } = isTypingAlert
+    ? { title: payload.title, body: payload.body, silentFollowup: true }
+    : coalesceNotification(payload.groupKey, payload.title, payload.body);
 
   const notifPrefs = readPrefs();
   const shouldMuteAudio =
     Boolean(payload.silent) ||
+    isTypingAlert ||
     silentFollowup ||
     inQuietHours(notifPrefs) ||
     !soundEngine.isSoundEnabled() ||
@@ -417,13 +440,19 @@ export async function sendSmartNativeNotification(
       const channelId =
         kind === "message" || kind === "call"
           ? "messages"
-          : kind === "news"
-            ? "news"
-            : kind === "story"
-              ? "stories"
-              : kind === "like"
-                ? "likes"
-                : "posts";
+          : kind === "typing"
+            ? "typing"
+            : kind === "news"
+              ? "news"
+              : kind === "story"
+                ? "stories"
+                : kind === "like"
+                  ? "likes"
+                  : "posts";
+      const isDm = (kind === "message" || kind === "dm") && !isTypingAlert;
+      const senderIdFromUrl = targetUrl.startsWith("/messages/")
+        ? targetUrl.split("/")[2]?.split("?")[0] || ""
+        : "";
       await LocalNotifications.schedule({
         notifications: [
           {
@@ -432,7 +461,8 @@ export async function sendSmartNativeNotification(
             id: Math.floor(Math.random() * 1000000),
             channelId,
             smallIcon: "ic_launcher",
-            extra: { url: targetUrl },
+            actionTypeId: isDm ? "FLICK_DM_REPLY" : undefined,
+            extra: { url: targetUrl, senderId: senderIdFromUrl, kind },
           },
         ],
       });
@@ -452,23 +482,32 @@ export async function sendSmartNativeNotification(
     try {
       const reg = await ensureSmartPushServiceWorker();
       if (reg && reg.showNotification) {
+        const isDm = (kind === "message" || kind === "dm") && !isTypingAlert;
+        const senderIdFromUrl = targetUrl.startsWith("/messages/")
+          ? targetUrl.split("/")[2]?.split("?")[0] || ""
+          : "";
         await reg.showNotification(title, {
           body,
           icon: iconUrl,
           badge: "/icon-192.png",
           tag: notifTag,
-          renotify: !silentFollowup,
+          renotify: !isTypingAlert && !silentFollowup,
           silent: shouldMuteAudio,
           vibrate: shouldMuteAudio ? undefined : [110, 50, 110],
-          data: { url: targetUrl, deepLink: targetUrl },
-          actions: [
-            { action: "open", title: "Open" },
-            { action: "dismiss", title: "Dismiss" },
-          ],
+          data: { url: targetUrl, deepLink: targetUrl, senderId: senderIdFromUrl, kind },
+          actions: isDm
+            ? [
+                { action: "reply", type: "text", title: "Reply", placeholder: "Reply on Flick…" },
+                { action: "mark_read", title: "Mark read" },
+              ]
+            : [
+                { action: "open", title: "Open" },
+                { action: "dismiss", title: "Dismiss" },
+              ],
         } as NotificationOptions & {
           renotify?: boolean;
           vibrate?: number[];
-          actions?: { action: string; title: string }[];
+          actions?: { action: string; title: string; type?: string; placeholder?: string }[];
         });
         return { delivered: true, channel: "sw" };
       }

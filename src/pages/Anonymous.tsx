@@ -89,7 +89,7 @@ export default function AnonymousPage() {
 
   // Clean tabs & filters
   const [viewTab, setViewTab] = useState<ViewTab>("feed");
-  const [filterCat, setFilterCat] = useState<"all" | AnonymousCategoryId>("all");
+  const filterCat: "all" | AnonymousCategoryId = "all";
   const [onlyMyBox, setOnlyMyBox] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -480,34 +480,6 @@ export default function AnonymousPage() {
                 Inbox ({myBoxDropsCount})
               </button>
             )}
-          </div>
-
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 max-w-full">
-            <button
-              type="button"
-              onClick={() => setFilterCat("all")}
-              className={`min-h-[34px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition ${
-                filterCat === "all"
-                  ? "bg-foreground text-background"
-                  : "bg-secondary/70 text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              All
-            </button>
-            {ANONYMOUS_CATEGORIES.map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setFilterCat(filterCat === cat.id ? "all" : cat.id)}
-                className={`min-h-[34px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition ${
-                  filterCat === cat.id
-                    ? "bg-foreground text-background"
-                    : "bg-secondary/70 text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {SHORT_LABELS[cat.id]}
-              </button>
-            ))}
           </div>
         </div>
 

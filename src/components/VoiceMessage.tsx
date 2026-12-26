@@ -79,32 +79,32 @@ export function VoiceMessage({
   };
 
   return (
-    <div className={`flex items-center gap-3 min-w-[220px] max-w-[300px] py-1.5 ${mine ? "" : ""}`}>
+    <div className="flex items-center gap-2.5 w-full min-w-[180px] max-w-[280px] py-1.5">
       <button
         type="button"
         onClick={toggle}
         className={`w-9 h-9 rounded-full grid place-items-center shrink-0 transition shadow-sm ${
-          mine ? "bg-snap-foreground/20 text-snap-foreground hover:bg-snap-foreground/30" : "bg-snap text-snap-foreground hover:opacity-90"
+          mine
+            ? "bg-white/15 text-white hover:bg-white/25"
+            : "bg-snap text-snap-foreground hover:opacity-90"
         }`}
         aria-label={isPlaying ? "Pause" : "Play"}
       >
         {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current translate-x-[1px]" />}
       </button>
 
-      <div className="flex items-end gap-[2px] h-7 flex-1 cursor-pointer">
+      <div className="flex items-end gap-[2px] h-7 flex-1 min-w-0 cursor-pointer overflow-hidden">
         {wf.map((h, i) => {
           const active = i / wf.length <= progress;
           return (
             <span
               key={i}
               onClick={() => handleSeek(i)}
-              className={`w-[3px] rounded-full transition-colors hover:opacity-80 ${
+              className={`flex-1 min-w-[2px] max-w-[3px] rounded-full transition-colors hover:opacity-80 ${
                 active
-                  ? mine
-                    ? "bg-snap-foreground"
-                    : "bg-snap"
+                  ? "bg-snap"
                   : mine
-                    ? "bg-snap-foreground/40"
+                    ? "bg-white/30"
                     : "bg-muted-foreground/40"
               }`}
               style={{ height: `${h * 100}%` }}

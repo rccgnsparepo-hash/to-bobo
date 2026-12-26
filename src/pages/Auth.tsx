@@ -1,8 +1,14 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { motion, AnimatePresence } from "framer-motion";
+import {
+  motion,
+  AnimatePresence,
+  useMotionValue,
+  useSpring,
+  useTransform,
+} from "framer-motion";
 import { trigger3DToast } from "@/components/ui/Auth3DToast";
 import {
   Mail,
@@ -18,13 +24,72 @@ import {
   Info,
   Check,
   RefreshCw,
-  Shield,
-  ShieldAlert,
-  ShieldCheck,
+  Eye,
+  EyeOff,
 } from "lucide-react";
-import { sendFirebasePasswordReset } from "@/lib/firebaseAuth";
 import { fireAuthConfetti } from "@/lib/confetti";
 import { notificationAudio } from "@/lib/notificationAudio";
+
+type StrengthResult = {
+  score: 0 | 1 | 2 | 3 | 4;
+  label: string;
+  barColor: string;
+  textColor: string;
+  checks: {
+    length: boolean;
+    upper: boolean;
+    lower: boolean;
+    number: boolean;
+    symbol: boolean;
+  };
+};
+
+const STRICT_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const BLOCKED_DISPOSABLE_DOMAINS = new Set([
+  "mailinator.com",
+  "guerrillamail.com",
+  "tempmail.com",
+  "temp-mail.org",
+  "10minutemail.com",
+  "throwaway.email",
+  "yopmail.com",
+  "trashmail.com",
+  "fakeinbox.com",
+  "getnada.com",
+  "dispostable.com",
+  "maildrop.cc",
+  "sharklasers.com",
+  "emailondeck.com",
+]);
+
+function evaluatePasswordStrength(pw: string): StrengthResult {
+  const checks = {
+    length: pw.length >= 8,
+    upper: /[A-Z]/.test(pw),
+    lower: /[a-z]/.test(pw),
+    number: /\d/.test(pw),
+    symbol: /[^A-Za-z0-9]/.test(pw),
+  };
+  let score = 0;
+  if (pw.length >= 6) score = 1;
+  const passed = [checks.length, checks.upper, checks.lower, checks.number, checks.symbol].filter(Boolean).length;
+  if (pw.length >= 6) {
+    score = Math.min(4, Math.max(1, Math.floor((passed / 5) * 4))) as 1 | 2 | 3 | 4;
+  }
+  if (!pw) {
+    return { score: 0, label: "", barColor: "bg-secondary", textColor: "text-muted-foreground", checks };
+  }
+  if (passed <= 2 || !checks.length) {
+    return { score: 1, label: "Weak", barColor: "bg-red-500", textColor: "text-red-400", checks };
+  }
+  if (passed === 3) {
+    return { score: 2, label: "Fair", barColor: "bg-amber-500", textColor: "text-amber-400", checks };
+  }
+  if (passed === 4) {
+    return { score: 3, label: "Good", barColor: "bg-emerald-400", textColor: "text-emerald-400", checks };
+  }
+  return { score: 4, label: "Strong", barColor: "bg-snap", textColor: "text-snap", checks };
+}
 
 type FeedbackState = {
   type: "error" | "success" | "warning" | "info";
@@ -78,6 +143,81 @@ export default function AuthPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [updateBusy, setUpdateBusy] = useState(false);
 
+  // Reveal password toggles & security helpers
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
+  const [shakeTick, setShakeTick] = useState(0);
+
+  // Interactive 3D tilt & depth parallax motion values
+  const cardMouseX = useMotionValue(0);
+  const cardMouseY = useMotionValue(0);
+  const smoothX = useSpring(cardMouseX, { stiffness: 180, damping: 22 });
+  const smoothY = useSpring(cardMouseY, { stiffness: 180, damping: 22 });
+  const cardRotateX = useTransform(smoothY, [-0.5, 0.5], [7, -7]);
+  const cardRotateY = useTransform(smoothX, [-0.5, 0.5], [-8, 8]);
+  const glowX = useTransform(smoothX, [-0.5, 0.5], ["10%", "90%"]);
+  const glowY = useTransform(smoothY, [-0.5, 0.5], ["10%", "90%"]);
+  const glowBackground = useTransform(
+    [glowX, glowY],
+    ([gx, gy]) => `radial-gradient(360px circle at ${gx} ${gy}, rgba(180,255,80,0.35), transparent 60%)`,
+  );
+
+  const brandMouseX = useMotionValue(0);
+  const brandMouseY = useMotionValue(0);
+  const brandSmoothX = useSpring(brandMouseX, { stiffness: 140, damping: 24 });
+  const brandSmoothY = useSpring(brandMouseY, { stiffness: 140, damping: 24 });
+  const brandDepthX = useTransform(brandSmoothX, [-0.5, 0.5], [-18, 18]);
+  const brandDepthY = useTransform(brandSmoothY, [-0.5, 0.5], [-14, 14]);
+  const brandRotateX = useTransform(brandSmoothY, [-0.5, 0.5], [5, -5]);
+  const brandRotateY = useTransform(brandSmoothX, [-0.5, 0.5], [-6, 6]);
+
+  const handleCardPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (e.pointerType !== "mouse") return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      cardMouseX.set((e.clientX - rect.left) / rect.width - 0.5);
+      cardMouseY.set((e.clientY - rect.top) / rect.height - 0.5);
+    },
+    [cardMouseX, cardMouseY],
+  );
+
+  const handleCardPointerLeave = useCallback(() => {
+    cardMouseX.set(0);
+    cardMouseY.set(0);
+  }, [cardMouseX, cardMouseY]);
+
+  const handleBrandPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (e.pointerType !== "mouse") return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      brandMouseX.set((e.clientX - rect.left) / rect.width - 0.5);
+      brandMouseY.set((e.clientY - rect.top) / rect.height - 0.5);
+    },
+    [brandMouseX, brandMouseY],
+  );
+
+  const handleBrandPointerLeave = useCallback(() => {
+    brandMouseX.set(0);
+    brandMouseY.set(0);
+  }, [brandMouseX, brandMouseY]);
+
+  const handlePasswordKeyEvent = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (typeof e.getModifierState === "function") {
+      setCapsLockOn(e.getModifierState("CapsLock"));
+    }
+  }, []);
+
+  const triggerShake = useCallback(() => setShakeTick((n) => n + 1), []);
+
+  const activeStrength = useMemo(
+    () => evaluatePasswordStrength(isRecovery ? newPassword : password),
+    [isRecovery, newPassword, password],
+  );
+
   useEffect(() => {
     const { data: authListener } = supabase.auth.onAuthStateChange(async (event) => {
       if (event === "PASSWORD_RECOVERY") {
@@ -105,12 +245,15 @@ export default function AuthPage() {
 
   const validateInputs = (): boolean => {
     setFeedback(null);
-    const cleanEmail = email.trim();
-    if (!cleanEmail || !cleanEmail.includes("@") || !cleanEmail.includes(".")) {
+    const cleanEmail = email.trim().toLowerCase();
+    const emailDomain = cleanEmail.split("@")[1] || "";
+
+    if (!cleanEmail || !STRICT_EMAIL_REGEX.test(cleanEmail)) {
+      triggerShake();
       setFeedback({
         type: "warning",
         title: "Invalid Email Address",
-        message: "Please enter a valid email address (e.g. name@example.com).",
+        message: "Please enter a real, properly formatted email address (e.g. name@gmail.com).",
       });
       trigger3DToast({
         type: "warning",
@@ -120,7 +263,61 @@ export default function AuthPage() {
       return false;
     }
 
-    if (password.length < 6) {
+    if (mode === "signup" && BLOCKED_DISPOSABLE_DOMAINS.has(emailDomain)) {
+      triggerShake();
+      setFeedback({
+        type: "error",
+        title: "Temporary Email Blocked",
+        message: "Strict sign-up mode requires a permanent, verified email address (no disposable inbox domains).",
+      });
+      trigger3DToast({
+        type: "error",
+        title: "Temporary Email Blocked",
+        description: "Please use your real personal or work email.",
+      });
+      return false;
+    }
+
+    if (mode === "signup") {
+      const checks = evaluatePasswordStrength(password).checks;
+      const missing: string[] = [];
+      if (!checks.length) missing.push("8+ characters");
+      if (!checks.upper) missing.push("an uppercase letter");
+      if (!checks.lower) missing.push("a lowercase letter");
+      if (!checks.number) missing.push("a number");
+      if (!checks.symbol) missing.push("a symbol (!@#$%)");
+      if (missing.length > 0) {
+        triggerShake();
+        setFeedback({
+          type: "warning",
+          title: "Stronger Password Required",
+          message: `Strict mode requires: ${missing.join(", ")}.`,
+        });
+        trigger3DToast({
+          type: "warning",
+          title: "Weak Password",
+          description: `Add ${missing[0]} to continue.`,
+        });
+        return false;
+      }
+
+      const cleanHandle = handle.trim().replace(/^@/, "").toLowerCase();
+      if (cleanHandle.length < 3 || !/^[a-z0-9_.]{3,24}$/.test(cleanHandle)) {
+        triggerShake();
+        setFeedback({
+          type: "warning",
+          title: "Invalid Handle",
+          message: "Use 3–24 letters, numbers, underscores, or dots for your @handle.",
+        });
+        trigger3DToast({
+          type: "warning",
+          title: "Invalid Handle",
+          description: "Choose a clean @handle (3–24 characters).",
+        });
+        return false;
+      }
+    } else if (password.length < 6) {
+      triggerShake();
       setFeedback({
         type: "warning",
         title: "Password Too Short",
@@ -134,23 +331,6 @@ export default function AuthPage() {
       return false;
     }
 
-    if (mode === "signup") {
-      const cleanHandle = handle.trim().replace(/^@/, "");
-      if (cleanHandle.length < 2) {
-        setFeedback({
-          type: "warning",
-          title: "Handle Required",
-          message: "Please choose a unique @handle with at least 2 characters.",
-        });
-        trigger3DToast({
-          type: "warning",
-          title: "Handle Required",
-          description: "Choose a handle with at least 2 characters.",
-        });
-        return false;
-      }
-    }
-
     return true;
   };
 
@@ -161,14 +341,15 @@ export default function AuthPage() {
       const cleanHandle = handle.trim().replace(/^@/, "").toLowerCase();
       const returnUrl = next ? window.location.origin + next : window.location.origin;
 
+      const normalizedEmail = email.trim().toLowerCase();
       const { data, error } = await supabase.auth.signUp({
-        email: email.trim(),
+        email: normalizedEmail,
         password,
         options: {
           emailRedirectTo: returnUrl,
           data: {
-            handle: cleanHandle || email.split("@")[0].toLowerCase(),
-            display_name: cleanHandle || email.split("@")[0],
+            handle: cleanHandle || normalizedEmail.split("@")[0].toLowerCase(),
+            display_name: cleanHandle || normalizedEmail.split("@")[0],
           },
         },
       });
@@ -222,6 +403,7 @@ export default function AuthPage() {
         },
       });
     } catch (err: any) {
+      triggerShake();
       setFeedback({
         type: "error",
         title: "Sign Up Failed",
@@ -321,6 +503,7 @@ export default function AuthPage() {
       }
     } catch (err: unknown) {
       setIsSuccessAnimated(false);
+      triggerShake();
       const rawMsg = (err as Error).message || "";
       const lower = rawMsg.toLowerCase();
 
@@ -373,46 +556,6 @@ export default function AuthPage() {
     }
   };
 
-  const handleGoogleSignIn = async () => {
-    if (busy) return;
-    setBusy(true);
-    setFeedback(null);
-    setStatusStep("Connecting with Google OAuth...");
-
-    const returnUrl = next ? window.location.origin + next : window.location.origin;
-
-    try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: returnUrl,
-        },
-      });
-      if (error) {
-        setFeedback({
-          type: "warning",
-          title: "Google Sign-in Notice",
-          message:
-            "Google OAuth is not configured on this instance. Please use email and password to sign in or register below.",
-        });
-        trigger3DToast({
-          type: "warning",
-          title: "Google Sign-in Notice",
-          description: "Please sign in or create an account using your email and password.",
-        });
-      }
-    } catch {
-      setFeedback({
-        type: "error",
-        title: "Google Sign-in Error",
-        message: "Unable to initiate Google authentication. Please use email and password.",
-      });
-    } finally {
-      setBusy(false);
-      setStatusStep("");
-    }
-  };
-
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = resetEmail.trim();
@@ -458,6 +601,7 @@ export default function AuthPage() {
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPassword.length < 6) {
+      triggerShake();
       setFeedback({
         type: "error",
         title: "Password Too Short",
@@ -466,6 +610,7 @@ export default function AuthPage() {
       return;
     }
     if (newPassword !== confirmPassword) {
+      triggerShake();
       setFeedback({
         type: "error",
         title: "Passwords Do Not Match",
@@ -488,6 +633,7 @@ export default function AuthPage() {
       setConfirmPassword("");
       nav("/", { replace: true });
     } catch (err: unknown) {
+      triggerShake();
       setFeedback({
         type: "error",
         title: "Update Failed",
@@ -499,43 +645,87 @@ export default function AuthPage() {
   };
 
   return (
-    <main className="min-h-screen grid grid-cols-1 md:grid-cols-2 overflow-hidden bg-background">
-      {/* Noir Brand Left Panel */}
+    <main
+      className="min-h-screen grid grid-cols-1 md:grid-cols-2 overflow-hidden bg-background"
+      style={{ perspective: "1400px" }}
+    >
+      {/* Noir Brand Left Panel with 3D Depth Parallax */}
       <motion.section
-        initial={{ x: "-100%" }}
-        animate={{ x: 0 }}
-        transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+        onPointerMove={handleBrandPointerMove}
+        onPointerLeave={handleBrandPointerLeave}
+        initial={{ x: "-18%", rotateY: 18, opacity: 0 }}
+        animate={{ x: 0, rotateY: 0, opacity: 1 }}
+        transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
+        style={{ transformStyle: "preserve-3d", transformOrigin: "left center" }}
         className="surface-noir relative hidden md:flex flex-col justify-between p-12 overflow-hidden border-r border-white/10"
       >
-        <Link
-          to="/"
-          className="flex items-center gap-3 font-display text-4xl text-snap tracking-tight z-10"
-        >
-          <img
-            src="/brand/logo.png"
-            alt="Logo"
-            className="h-10 w-auto object-contain"
-            onError={(e) => {
-              (e.currentTarget as HTMLElement).style.display = "none";
-            }}
-          />
-          <span>
-            FLICK<span className="text-white">.</span>
-          </span>
-        </Link>
+        <motion.div style={{ rotateX: brandRotateX, rotateY: brandRotateY, transformStyle: "preserve-3d" }} className="relative z-10">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-3 font-display text-4xl text-snap tracking-tight group"
+          >
+            <motion.img
+              whileHover={{ rotateY: 180, scale: 1.08 }}
+              transition={{ duration: 0.55, type: "spring", stiffness: 260, damping: 18 }}
+              src="/brand/logo.png"
+              alt="Flick Logo"
+              className="h-10 w-auto object-contain"
+              style={{ transformStyle: "preserve-3d" }}
+              onError={(e) => {
+                (e.currentTarget as HTMLElement).style.display = "none";
+              }}
+            />
+            <span>
+              FLICK<span className="text-white">.</span>
+            </span>
+          </Link>
+        </motion.div>
+
         <div
           className="absolute inset-0 bg-cover bg-center opacity-30 pointer-events-none mix-blend-luminosity"
           style={{ backgroundImage: "url('/brand/auth-template-1.png')" }}
         />
-        <div className="absolute -left-32 top-1/4 w-[480px] h-[480px] rounded-full bg-snap/20 blur-[100px] pointer-events-none" />
-        <div className="absolute -right-20 bottom-1/4 w-[360px] h-[360px] rounded-full bg-emerald-500/15 blur-[90px] pointer-events-none" />
 
-        <div className="relative space-y-6 z-10 max-w-md">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-snap/15 border border-snap/30 text-snap text-xs font-bold tracking-wide">
+        {/* Animated 3D Depth Orbs */}
+        <motion.div
+          animate={{ y: [0, -18, 0], x: [0, 10, 0], scale: [1, 1.06, 1] }}
+          transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }}
+          className="absolute -left-32 top-1/4 w-[480px] h-[480px] rounded-full bg-snap/20 blur-[100px] pointer-events-none"
+        />
+        <motion.div
+          animate={{ y: [0, 22, 0], x: [0, -14, 0], scale: [1, 1.08, 1] }}
+          transition={{ duration: 11, repeat: Infinity, ease: "easeInOut" }}
+          className="absolute -right-20 bottom-1/4 w-[360px] h-[360px] rounded-full bg-emerald-500/15 blur-[90px] pointer-events-none"
+        />
+
+        {/* Center 3D Parallax Hero Copy */}
+        <motion.div
+          style={{
+            x: brandDepthX,
+            y: brandDepthY,
+            rotateX: brandRotateX,
+            rotateY: brandRotateY,
+            transformStyle: "preserve-3d",
+          }}
+          className="relative space-y-6 z-10 max-w-md"
+        >
+          <motion.div
+            initial={{ opacity: 0, z: -40, y: 12 }}
+            animate={{ opacity: 1, z: 0, y: 0 }}
+            transition={{ delay: 0.25, duration: 0.55 }}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-snap/15 border border-snap/30 text-snap text-xs font-bold tracking-wide shadow-lg shadow-snap/10"
+          >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Next-Gen Realtime Social & Multi-Tenant</span>
-          </div>
-          <h1 className="font-display text-6xl xl:text-7xl leading-[0.9] text-white">
+            <span>Next-Gen Realtime Social &amp; Live Spaces</span>
+          </motion.div>
+
+          <motion.h1
+            initial={{ opacity: 0, rotateX: -22, y: 20 }}
+            animate={{ opacity: 1, rotateX: 0, y: 0 }}
+            transition={{ delay: 0.32, duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+            className="font-display text-6xl xl:text-7xl leading-[0.9] text-white"
+            style={{ transformOrigin: "left bottom" }}
+          >
             Share
             <br />
             moments
@@ -544,364 +734,498 @@ export default function AuthPage() {
               instantly
             </span>
             .
-          </h1>
-          <p className="text-white/70 text-sm leading-relaxed">
+          </motion.h1>
+
+          <motion.p
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.45, duration: 0.5 }}
+            className="text-white/70 text-sm leading-relaxed"
+          >
             Fast moments, real conversations, zero clutter.
-          </p>
-        </div>
+          </motion.p>
+        </motion.div>
+
         <div className="relative text-[11px] uppercase tracking-[0.3em] text-white/50 z-10 flex items-center justify-between">
           <span>v2.2 · 2026 · Flick Engine</span>
           <span>End-to-End Realtime</span>
         </div>
       </motion.section>
 
-      {/* Form Panel Right */}
+      {/* Form Panel Right with Interactive 3D Tilt Card */}
       <motion.section
-        initial={{ x: "100%" }}
-        animate={{ x: 0 }}
-        transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-        className="relative flex items-center justify-center p-6 md:p-12 overflow-y-auto"
+        onPointerMove={handleCardPointerMove}
+        onPointerLeave={handleCardPointerLeave}
+        initial={{ x: "18%", rotateY: -16, opacity: 0 }}
+        animate={{ x: 0, rotateY: 0, opacity: 1 }}
+        transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
+        style={{ perspective: "1300px", transformOrigin: "right center" }}
+        className="relative flex items-center justify-center p-4 sm:p-8 md:p-10 overflow-y-auto"
       >
-        <div className="w-full max-w-md space-y-5">
-          <div>
-            <Link
-              to="/"
-              className="md:hidden flex items-center gap-2.5 mb-6 font-display text-4xl text-snap"
-            >
-              <img
-                src="/brand/logo.png"
-                alt="Logo"
-                className="h-8 w-auto object-contain"
-                onError={(e) => {
-                  (e.currentTarget as HTMLElement).style.display = "none";
-                }}
-              />
-              <span>
-                flick<span className="text-foreground">.</span>
-              </span>
-            </Link>
+        {/* Subtle Ambient Background Aura */}
+        <motion.div
+          animate={{ scale: [1, 1.08, 1], opacity: [0.14, 0.24, 0.14] }}
+          transition={{ duration: 8, repeat: Infinity, ease: "easeInOut" }}
+          className="absolute top-12 right-12 w-72 h-72 rounded-full bg-snap/25 blur-[90px] pointer-events-none"
+        />
 
-            {/* Video-Style Tab Switcher */}
-            {!isRecovery && (
-              <div className="flex p-1 bg-secondary/80 rounded-2xl mb-4 border border-border">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFeedback(null);
-                    setMode("signin");
-                  }}
-                  className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
-                    mode === "signin"
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFeedback(null);
-                    setMode("signup");
-                  }}
-                  className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
-                    mode === "signup"
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Sign Up
-                </button>
-              </div>
-            )}
+        <motion.div
+          key={`shake-${shakeTick}`}
+          animate={
+            shakeTick > 0
+              ? { x: [0, -10, 10, -7, 7, -3, 3, 0], rotateY: [0, -4, 4, -2, 2, 0] }
+              : { x: 0 }
+          }
+          transition={{ duration: 0.42 }}
+          style={{
+            rotateX: cardRotateX,
+            rotateY: cardRotateY,
+            transformStyle: "preserve-3d",
+          }}
+          className="relative w-full max-w-md rounded-3xl border border-border/80 bg-card/85 backdrop-blur-2xl p-6 sm:p-8 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.45)] space-y-5 overflow-hidden"
+        >
+          {/* Specular pointer-follow highlight */}
+          <motion.div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-20"
+            style={{ background: glowBackground }}
+          />
 
-            <span className="text-[11px] font-bold uppercase tracking-[0.25em] text-snap">
-              {isRecovery ? "Security" : mode === "signup" ? "Get Started" : "Welcome Back"}
-            </span>
-            <h2 className="font-display text-3xl md:text-4xl mt-1 tracking-tight">
-              {isRecovery
-                ? "Set new password"
-                : mode === "signup"
-                  ? "Create your account"
-                  : "Sign in to Flick"}
-            </h2>
-            <p className="text-xs text-muted-foreground mt-1.5">
-              {isRecovery
-                ? "Enter and confirm your new secure account password below."
-                : mode === "signup"
-                  ? "Join the network, connect with flickers and start sharing."
-                  : "Enter your credentials to access your flicks and chats."}
-            </p>
-          </div>
-
-          {/* PROMINENT INLINE FEEDBACK BANNER (Instant feedback for login/signup) */}
-          <AnimatePresence mode="wait">
-            {feedback && (
-              <motion.div
-                key={feedback.title}
-                initial={{ opacity: 0, y: -12, scale: 0.95 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -8, scale: 0.95 }}
-                transition={{ type: "spring", stiffness: 450, damping: 25 }}
-                className={`p-4 rounded-2xl border backdrop-blur-xl relative overflow-hidden shadow-lg ${
-                  feedback.type === "error"
-                    ? "bg-red-500/15 border-red-500/40 text-red-100 shadow-red-500/10"
-                    : feedback.type === "success"
-                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-100 shadow-emerald-500/10"
-                      : feedback.type === "warning"
-                        ? "bg-amber-500/15 border-amber-500/40 text-amber-100 shadow-amber-500/10"
-                        : "bg-blue-500/15 border-blue-500/40 text-blue-100 shadow-blue-500/10"
-                }`}
+          <div className="relative z-10 space-y-5">
+            <div>
+              <Link
+                to="/"
+                className="md:hidden inline-flex items-center gap-2.5 mb-5 font-display text-4xl text-snap"
               >
-                <div className="flex items-start gap-3">
-                  <div
-                    className={`p-1.5 rounded-xl shrink-0 ${
-                      feedback.type === "error"
-                        ? "bg-red-500/20 text-red-400"
-                        : feedback.type === "success"
-                          ? "bg-emerald-500/20 text-emerald-400"
-                          : feedback.type === "warning"
-                            ? "bg-amber-500/20 text-amber-400"
-                            : "bg-blue-500/20 text-blue-400"
+                <motion.img
+                  whileTap={{ rotateY: 180 }}
+                  transition={{ duration: 0.45 }}
+                  src="/brand/logo.png"
+                  alt="Flick Logo"
+                  className="h-8 w-auto object-contain"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLElement).style.display = "none";
+                  }}
+                />
+                <span>
+                  flick<span className="text-foreground">.</span>
+                </span>
+              </Link>
+
+              {/* 3D Animated Tab Switcher */}
+              {!isRecovery && (
+                <div className="relative grid grid-cols-2 p-1 bg-secondary/80 rounded-2xl mb-5 border border-border">
+                  <motion.div
+                    layoutId="auth-mode-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    className={`absolute inset-y-1 w-[calc(50%-4px)] rounded-xl bg-background shadow-md border border-border/60 ${
+                      mode === "signin" ? "left-1" : "left-[calc(50%+3px)]"
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFeedback(null);
+                      setMode("signin");
+                    }}
+                    className={`relative z-10 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      mode === "signin"
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    {feedback.type === "error" && <AlertCircle className="w-5 h-5" />}
-                    {feedback.type === "success" && <CheckCircle2 className="w-5 h-5" />}
-                    {feedback.type === "warning" && <AlertTriangle className="w-5 h-5" />}
-                    {feedback.type === "info" && <Info className="w-5 h-5" />}
-                  </div>
-
-                  <div className="flex-1 min-w-0 pr-1">
-                    <h4 className="font-bold text-sm leading-tight">{feedback.title}</h4>
-                    <p className="text-xs mt-1 leading-relaxed opacity-90">{feedback.message}</p>
-
-                    {feedback.action && (
-                      <button
-                        type="button"
-                        onClick={feedback.action.onClick}
-                        className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white/20 hover:bg-white/30 text-white transition active:scale-95"
-                      >
-                        <RefreshCw className="w-3 h-3" />
-                        <span>{feedback.action.label}</span>
-                      </button>
-                    )}
-                  </div>
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFeedback(null);
+                      setMode("signup");
+                    }}
+                    className={`relative z-10 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      mode === "signup"
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Sign Up
+                  </button>
                 </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+              )}
 
-          {isRecovery ? (
-            <form onSubmit={handleUpdatePassword} className="space-y-4">
-              <div className="relative">
-                <Lock className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="New password (min 6 chars)"
-                  className="w-full pl-10 pr-4 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
-                />
-              </div>
-
-              <div className="relative">
-                <Lock className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Confirm new password"
-                  className="w-full pl-10 pr-4 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
-                />
-              </div>
-
-              <motion.button
-                whileTap={{ scale: 0.98 }}
-                disabled={updateBusy}
-                type="submit"
-                className="w-full py-3.5 rounded-2xl bg-snap text-snap-foreground font-bold text-sm disabled:opacity-60 shadow-lg shadow-snap/20 flex items-center justify-center gap-2 hover:brightness-105 transition"
-              >
-                {updateBusy ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Updating password...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Save New Password & Continue</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </motion.button>
-
-              <div className="text-center pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsRecovery(false);
-                    setMode("signin");
-                  }}
-                  className="text-xs text-muted-foreground hover:text-foreground transition underline-offset-4 hover:underline"
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={isRecovery ? "hdr-recovery" : `hdr-${mode}`}
+                  initial={{ opacity: 0, rotateX: -28, y: 8 }}
+                  animate={{ opacity: 1, rotateX: 0, y: 0 }}
+                  exit={{ opacity: 0, rotateX: 28, y: -8 }}
+                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ transformOrigin: "center top" }}
                 >
-                  Back to Sign In
-                </button>
-              </div>
-            </form>
-          ) : (
-            <>
-              {/* Google Sign-in Action */}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleGoogleSignIn}
-                className="w-full py-3 px-4 rounded-2xl bg-secondary/80 hover:bg-secondary border border-border flex items-center justify-center gap-3 text-sm font-semibold transition active:scale-[0.98] disabled:opacity-60 shadow-sm"
-              >
-                <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                  />
-                </svg>
-                <span>Continue with Google</span>
-              </button>
+                  <span className="text-[11px] font-bold uppercase tracking-[0.25em] text-snap">
+                    {isRecovery ? "Security" : mode === "signup" ? "Get Started" : "Welcome Back"}
+                  </span>
+                  <h2 className="font-display text-3xl md:text-4xl mt-1 tracking-tight">
+                    {isRecovery
+                      ? "Set new password"
+                      : mode === "signup"
+                        ? "Create your account"
+                        : "Sign in to Flick"}
+                  </h2>
+                  <p className="text-xs text-muted-foreground mt-1.5">
+                    {isRecovery
+                      ? "Enter and confirm your new secure account password below."
+                      : mode === "signup"
+                        ? "Join the network, connect with flickers and start sharing."
+                        : "Enter your credentials to access your flicks and chats."}
+                  </p>
+                </motion.div>
+              </AnimatePresence>
+            </div>
 
-              <div className="relative flex items-center justify-center">
-                <div className="border-t border-border w-full" />
-                <span className="bg-background px-3 text-[11px] uppercase tracking-wider text-muted-foreground shrink-0">
-                  or continue with email
-                </span>
-              </div>
-
-              <form onSubmit={submit} className="space-y-3.5">
-                {mode === "signup" && (
-                  <div className="space-y-1">
-                    <div className="relative">
-                      <User className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        required
-                        value={handle}
-                        onChange={(e) => setHandle(e.target.value)}
-                        placeholder="@handle (e.g. alex)"
-                        className="w-full pl-10 pr-4 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="email@example.com"
-                    className="w-full pl-10 pr-4 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
-                  />
-                </div>
-
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="password (min 6 chars)"
-                    className="w-full pl-10 pr-4 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
-                  />
-                </div>
-
-                {mode === "signin" && (
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setShowForgotModal(true)}
-                      className="text-xs text-snap hover:underline font-medium"
-                    >
-                      Forgot password?
-                    </button>
-                  </div>
-                )}
-
-                {/* ANIMATED MORPHING SUBMIT BUTTON WITH CONFETTI SUCCESS STATE (AS SEEN IN VIDEO) */}
-                <motion.button
-                  whileTap={{ scale: 0.98 }}
-                  disabled={busy || isSuccessAnimated}
-                  type="submit"
-                  className={`w-full py-3.5 rounded-2xl font-bold text-sm shadow-lg flex items-center justify-center gap-2 transition-all duration-300 ${
-                    isSuccessAnimated
-                      ? "bg-emerald-500 text-white shadow-emerald-500/40 scale-[1.02]"
-                      : "bg-snap text-snap-foreground shadow-snap/20 hover:brightness-105 disabled:opacity-60"
+            {/* PROMINENT INLINE FEEDBACK BANNER */}
+            <AnimatePresence mode="wait">
+              {feedback && (
+                <motion.div
+                  key={feedback.title}
+                  initial={{ opacity: 0, rotateX: -30, y: -10, scale: 0.96 }}
+                  animate={{ opacity: 1, rotateX: 0, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, rotateX: 20, y: -8, scale: 0.96 }}
+                  transition={{ type: "spring", stiffness: 450, damping: 26 }}
+                  style={{ transformOrigin: "top center" }}
+                  className={`p-4 rounded-2xl border backdrop-blur-xl relative overflow-hidden shadow-lg ${
+                    feedback.type === "error"
+                      ? "bg-red-500/15 border-red-500/40 text-red-100 shadow-red-500/10"
+                      : feedback.type === "success"
+                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-100 shadow-emerald-500/10"
+                        : feedback.type === "warning"
+                          ? "bg-amber-500/15 border-amber-500/40 text-amber-100 shadow-amber-500/10"
+                          : "bg-blue-500/15 border-blue-500/40 text-blue-100 shadow-blue-500/10"
                   }`}
                 >
-                  {isSuccessAnimated ? (
-                    <motion.div
-                      initial={{ scale: 0.5, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      className="flex items-center gap-2"
+                  <div className="flex items-start gap-3">
+                    <div
+                      className={`p-1.5 rounded-xl shrink-0 ${
+                        feedback.type === "error"
+                          ? "bg-red-500/20 text-red-400"
+                          : feedback.type === "success"
+                            ? "bg-emerald-500/20 text-emerald-400"
+                            : feedback.type === "warning"
+                              ? "bg-amber-500/20 text-amber-400"
+                              : "bg-blue-500/20 text-blue-400"
+                      }`}
                     >
-                      <Check className="w-5 h-5 text-white stroke-[3]" />
-                      <span>Success! Welcome to Flick</span>
-                    </motion.div>
-                  ) : busy ? (
-                    <div className="flex items-center gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>{statusStep || "Processing..."}</span>
+                      {feedback.type === "error" && <AlertCircle className="w-5 h-5" />}
+                      {feedback.type === "success" && <CheckCircle2 className="w-5 h-5" />}
+                      {feedback.type === "warning" && <AlertTriangle className="w-5 h-5" />}
+                      {feedback.type === "info" && <Info className="w-5 h-5" />}
                     </div>
-                  ) : (
-                    <>
-                      <span>{mode === "signup" ? "Create Flick Account" : "Sign in"}</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </motion.button>
-              </form>
 
-              <div className="text-center pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFeedback(null);
-                    setMode(mode === "signup" ? "signin" : "signup");
-                  }}
-                  className="text-xs text-muted-foreground hover:text-foreground transition underline-offset-4 hover:underline"
-                >
-                  {mode === "signup"
-                    ? "Already have an account? Sign in →"
-                    : "New to Flick? Create an account →"}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+                    <div className="flex-1 min-w-0 pr-1">
+                      <h4 className="font-bold text-sm leading-tight">{feedback.title}</h4>
+                      <p className="text-xs mt-1 leading-relaxed opacity-90">{feedback.message}</p>
+
+                      {feedback.action && (
+                        <button
+                          type="button"
+                          onClick={feedback.action.onClick}
+                          className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white/20 hover:bg-white/30 text-white transition active:scale-95 cursor-pointer"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>{feedback.action.label}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* 3D Flip Form Surface */}
+            <div style={{ perspective: "1100px" }}>
+              <AnimatePresence mode="wait">
+                {isRecovery ? (
+                  <motion.form
+                    key="form-recovery"
+                    initial={{ opacity: 0, rotateY: 22, scale: 0.96 }}
+                    animate={{ opacity: 1, rotateY: 0, scale: 1 }}
+                    exit={{ opacity: 0, rotateY: -22, scale: 0.96 }}
+                    transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                    style={{ transformStyle: "preserve-3d" }}
+                    onSubmit={handleUpdatePassword}
+                    className="space-y-4"
+                  >
+                    <div className="space-y-2">
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type={showNewPassword ? "text" : "password"}
+                          required
+                          minLength={6}
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          onKeyDown={handlePasswordKeyEvent}
+                          onKeyUp={handlePasswordKeyEvent}
+                          autoComplete="new-password"
+                          placeholder="New password (min 6 chars)"
+                          className="w-full pl-10 pr-11 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
+                        />
+                        <PasswordToggleButton
+                          visible={showNewPassword}
+                          onToggle={() => setShowNewPassword((v) => !v)}
+                        />
+                      </div>
+                      {newPassword && <PasswordStrengthMeter strength={activeStrength} />}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type={showConfirmPassword ? "text" : "password"}
+                          required
+                          minLength={6}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          onKeyDown={handlePasswordKeyEvent}
+                          onKeyUp={handlePasswordKeyEvent}
+                          autoComplete="new-password"
+                          placeholder="Confirm new password"
+                          className="w-full pl-10 pr-11 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
+                        />
+                        <PasswordToggleButton
+                          visible={showConfirmPassword}
+                          onToggle={() => setShowConfirmPassword((v) => !v)}
+                        />
+                      </div>
+                      {confirmPassword && (
+                        <p
+                          className={`text-[11px] font-medium px-1 flex items-center gap-1 ${
+                            confirmPassword === newPassword ? "text-emerald-400" : "text-amber-400"
+                          }`}
+                        >
+                          {confirmPassword === newPassword ? (
+                            <>
+                              <Check className="w-3 h-3" /> Passwords match
+                            </>
+                          ) : (
+                            <>
+                              <AlertTriangle className="w-3 h-3" /> Passwords do not match yet
+                            </>
+                          )}
+                        </p>
+                      )}
+                    </div>
+
+                    {capsLockOn && (
+                      <p className="text-[11px] text-amber-400 flex items-center gap-1.5 px-1">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Caps Lock is on
+                      </p>
+                    )}
+
+                    <motion.button
+                      whileHover={{ y: -2, scale: 1.01 }}
+                      whileTap={{ scale: 0.97, y: 1 }}
+                      disabled={updateBusy}
+                      type="submit"
+                      className="w-full py-3.5 rounded-2xl bg-snap text-snap-foreground font-bold text-sm disabled:opacity-60 shadow-lg shadow-snap/25 flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer"
+                    >
+                      {updateBusy ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Updating password...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Save New Password &amp; Continue</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      )}
+                    </motion.button>
+
+                    <div className="text-center pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsRecovery(false);
+                          setMode("signin");
+                        }}
+                        className="text-xs text-muted-foreground hover:text-foreground transition underline-offset-4 hover:underline cursor-pointer"
+                      >
+                        Back to Sign In
+                      </button>
+                    </div>
+                  </motion.form>
+                ) : (
+                  <motion.div
+                    key={`panel-${mode}`}
+                    initial={{ opacity: 0, rotateY: mode === "signup" ? -18 : 18, scale: 0.97 }}
+                    animate={{ opacity: 1, rotateY: 0, scale: 1 }}
+                    exit={{ opacity: 0, rotateY: mode === "signup" ? 18 : -18, scale: 0.97 }}
+                    transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                    style={{ transformStyle: "preserve-3d" }}
+                    className="space-y-4"
+                  >
+                    {mode === "signup" && (
+                      <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-snap/10 border border-snap/25 text-snap text-[11.5px] font-semibold">
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span>Strict email mode · Verified email &amp; strong password required</span>
+                      </div>
+                    )}
+
+                    <form onSubmit={submit} className="space-y-3.5">
+                      {mode === "signup" && (
+                        <div className="space-y-1">
+                          <div className="relative">
+                            <User className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              required
+                              autoComplete="username"
+                              value={handle}
+                              onChange={(e) =>
+                                setHandle(
+                                  e.target.value.replace(/[^a-zA-Z0-9_.@]/g, "").slice(0, 25),
+                                )
+                              }
+                              placeholder="@handle (e.g. alex)"
+                              className="w-full pl-10 pr-4 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="email"
+                          required
+                          autoComplete="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="email@example.com"
+                          className="w-full pl-10 pr-4 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="relative">
+                          <Lock className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type={showPassword ? "text" : "password"}
+                            required
+                            minLength={mode === "signup" ? 8 : 6}
+                            autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            onKeyDown={handlePasswordKeyEvent}
+                            onKeyUp={handlePasswordKeyEvent}
+                            placeholder={
+                              mode === "signup" ? "Create strong password (8+ chars)" : "Enter your password"
+                            }
+                            className="w-full pl-10 pr-11 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
+                          />
+                          <PasswordToggleButton
+                            visible={showPassword}
+                            onToggle={() => setShowPassword((v) => !v)}
+                          />
+                        </div>
+
+                        {capsLockOn && (
+                          <p className="text-[11px] text-amber-400 flex items-center gap-1.5 px-1">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Caps Lock is on
+                          </p>
+                        )}
+
+                        {mode === "signup" && password && (
+                          <PasswordStrengthMeter strength={activeStrength} />
+                        )}
+                      </div>
+
+                      {mode === "signin" && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (email.trim() && !resetEmail) setResetEmail(email.trim());
+                              setShowForgotModal(true);
+                            }}
+                            className="text-xs text-snap hover:underline font-medium cursor-pointer"
+                          >
+                            Forgot password?
+                          </button>
+                        </div>
+                      )}
+
+                      {/* 3D Animated Morphing Submit Button */}
+                      <motion.button
+                        whileHover={{ y: -2, scale: 1.01 }}
+                        whileTap={{ scale: 0.97, y: 1 }}
+                        disabled={busy || isSuccessAnimated}
+                        type="submit"
+                        className={`w-full py-3.5 rounded-2xl font-bold text-sm shadow-lg flex items-center justify-center gap-2 transition-all duration-300 cursor-pointer ${
+                          isSuccessAnimated
+                            ? "bg-emerald-500 text-white shadow-emerald-500/40 scale-[1.02]"
+                            : "bg-snap text-snap-foreground shadow-snap/25 hover:brightness-105 disabled:opacity-60"
+                        }`}
+                      >
+                        {isSuccessAnimated ? (
+                          <motion.div
+                            initial={{ scale: 0.5, rotateY: -90, opacity: 0 }}
+                            animate={{ scale: 1, rotateY: 0, opacity: 1 }}
+                            transition={{ type: "spring", stiffness: 320, damping: 20 }}
+                            className="flex items-center gap-2"
+                          >
+                            <Check className="w-5 h-5 text-white stroke-[3]" />
+                            <span>Success! Welcome to Flick</span>
+                          </motion.div>
+                        ) : busy ? (
+                          <div className="flex items-center gap-2">
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>{statusStep || "Processing..."}</span>
+                          </div>
+                        ) : (
+                          <>
+                            <span>{mode === "signup" ? "Create Flick Account" : "Sign in"}</span>
+                            <ArrowRight className="w-4 h-4" />
+                          </>
+                        )}
+                      </motion.button>
+                    </form>
+
+                    <div className="text-center pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFeedback(null);
+                          setMode(mode === "signup" ? "signin" : "signup");
+                        }}
+                        className="text-xs text-muted-foreground hover:text-foreground transition underline-offset-4 hover:underline cursor-pointer"
+                      >
+                        {mode === "signup"
+                          ? "Already have an account? Sign in →"
+                          : "New to Flick? Create an account →"}
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
+        </motion.div>
       </motion.section>
 
-      {/* Forgot Password Modal */}
+      {/* Forgot Password Modal with 3D Entrance */}
       <AnimatePresence>
         {showForgotModal && (
-          <div className="fixed inset-0 z-[1000] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 z-[1000] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+            style={{ perspective: "1200px" }}
+          >
             <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
+              initial={{ scale: 0.9, opacity: 0, rotateX: -22, y: 20 }}
+              animate={{ scale: 1, opacity: 1, rotateX: 0, y: 0 }}
+              exit={{ scale: 0.92, opacity: 0, rotateX: 16, y: 12 }}
+              transition={{ type: "spring", stiffness: 360, damping: 26 }}
               className="w-full max-w-md bg-card border border-border rounded-3xl p-6 shadow-2xl relative"
             >
               <div className="flex items-center gap-2 mb-2">
@@ -926,14 +1250,14 @@ export default function AuthPage() {
                   <button
                     type="button"
                     onClick={() => setShowForgotModal(false)}
-                    className="flex-1 py-2.5 rounded-xl bg-secondary font-semibold text-xs hover:bg-secondary/70 transition"
+                    className="flex-1 py-2.5 rounded-xl bg-secondary font-semibold text-xs hover:bg-secondary/70 transition cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={resetBusy}
-                    className="flex-1 py-2.5 rounded-xl bg-snap text-snap-foreground font-bold text-xs hover:brightness-105 transition disabled:opacity-60"
+                    className="flex-1 py-2.5 rounded-xl bg-snap text-snap-foreground font-bold text-xs hover:brightness-105 transition disabled:opacity-60 cursor-pointer"
                   >
                     {resetBusy ? "Sending..." : "Send Reset Link"}
                   </button>
@@ -944,42 +1268,49 @@ export default function AuthPage() {
         )}
       </AnimatePresence>
 
-      {/* Video-Inspired Success! Modal Card (matching Video 0:15) */}
+      {/* 3D Animated Success Modal */}
       <AnimatePresence>
         {successModal && (
-          <div className="fixed inset-0 z-[1100] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 z-[1100] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4"
+            style={{ perspective: "1200px" }}
+          >
             <motion.div
-              initial={{ scale: 0.88, opacity: 0, y: 24 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.9, opacity: 0, y: 16 }}
-              transition={{ type: "spring", stiffness: 450, damping: 28 }}
-              className="w-full max-w-sm rounded-[32px] p-8 shadow-2xl relative overflow-hidden text-center text-white"
+              initial={{ scale: 0.84, opacity: 0, rotateX: -24, y: 28 }}
+              animate={{ scale: 1, opacity: 1, rotateX: 0, y: 0 }}
+              exit={{ scale: 0.88, opacity: 0, rotateX: 16, y: 16 }}
+              transition={{ type: "spring", stiffness: 420, damping: 28 }}
               style={{
-                background: "linear-gradient(180deg, #2546e8 0%, #162eb0 100%)",
-                boxShadow: "0 25px 60px -15px rgba(22, 46, 176, 0.6)",
+                background: "linear-gradient(165deg, #10b981 0%, #065f46 58%, #022c22 100%)",
+                boxShadow: "0 25px 60px -15px rgba(16, 185, 129, 0.55)",
+                transformStyle: "preserve-3d",
               }}
+              className="w-full max-w-sm rounded-[32px] p-8 shadow-2xl relative overflow-hidden text-center text-white border border-white/15"
             >
-              {/* Background celebration shapes */}
               <div className="absolute top-4 left-6 w-8 h-8 rounded-full border border-white/20 opacity-40 pointer-events-none" />
               <div className="absolute top-12 right-6 w-5 h-5 rotate-45 border-2 border-white/20 opacity-30 pointer-events-none" />
               <div className="absolute bottom-16 left-8 w-3 h-3 rounded-full bg-white/30 pointer-events-none" />
               <div className="absolute bottom-20 right-10 w-4 h-4 rotate-12 border border-white/25 pointer-events-none" />
 
-              {/* Title */}
               <h3 className="font-display text-3xl font-extrabold tracking-tight mb-6">
                 {successModal.title}
               </h3>
 
-              {/* Big 3D Checkmark Badge matching frame 0:15 in video */}
+              {/* 3D Rotating Checkmark Badge */}
               <div className="relative mx-auto w-32 h-32 flex items-center justify-center mb-6">
                 <div className="absolute inset-0 bg-white/10 rounded-3xl rotate-6 blur-sm" />
                 <div className="absolute inset-0 bg-white/15 rounded-3xl -rotate-3" />
-                <div className="relative w-28 h-28 bg-white rounded-3xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition">
-                  <Check className="w-16 h-16 text-[#2546e8] stroke-[3.5]" />
-                </div>
+                <motion.div
+                  initial={{ rotateY: -180, scale: 0.6 }}
+                  animate={{ rotateY: 0, scale: 1 }}
+                  transition={{ type: "spring", stiffness: 220, damping: 16, delay: 0.08 }}
+                  whileHover={{ rotateY: 18, scale: 1.06 }}
+                  className="relative w-28 h-28 bg-white rounded-3xl shadow-2xl flex items-center justify-center"
+                >
+                  <Check className="w-16 h-16 text-emerald-600 stroke-[3.5]" />
+                </motion.div>
               </div>
 
-              {/* Message & Email */}
               <div className="space-y-1 mb-8">
                 <p className="text-sm text-white/85 font-medium leading-relaxed">
                   {successModal.description}
@@ -991,12 +1322,12 @@ export default function AuthPage() {
                 )}
               </div>
 
-              {/* Proceed Button matching video */}
               <motion.button
+                whileHover={{ y: -2, scale: 1.01 }}
                 whileTap={{ scale: 0.96 }}
                 type="button"
                 onClick={successModal.onProceed}
-                className="w-full py-4 rounded-2xl bg-[#0b102b] hover:bg-[#070b1f] text-white font-extrabold text-sm tracking-wider uppercase transition shadow-xl cursor-pointer"
+                className="w-full py-4 rounded-2xl bg-[#051a13] hover:bg-[#020f0b] text-white font-extrabold text-sm tracking-wider uppercase transition shadow-xl cursor-pointer"
               >
                 {successModal.actionLabel || "PROCEED"}
               </motion.button>
@@ -1005,5 +1336,81 @@ export default function AuthPage() {
         )}
       </AnimatePresence>
     </main>
+  );
+}
+
+function PasswordToggleButton({
+  visible,
+  onToggle,
+}: {
+  visible: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <motion.button
+      type="button"
+      onClick={onToggle}
+      whileTap={{ scale: 0.85 }}
+      aria-label={visible ? "Hide password" : "Show password"}
+      aria-pressed={visible}
+      title={visible ? "Hide password" : "Show password"}
+      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl grid place-items-center text-muted-foreground hover:text-snap hover:bg-secondary/80 transition cursor-pointer"
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span
+          key={visible ? "open" : "closed"}
+          initial={{ rotateY: -90, opacity: 0, scale: 0.7 }}
+          animate={{ rotateY: 0, opacity: 1, scale: 1 }}
+          exit={{ rotateY: 90, opacity: 0, scale: 0.7 }}
+          transition={{ duration: 0.16 }}
+          className="inline-flex"
+        >
+          {visible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+        </motion.span>
+      </AnimatePresence>
+    </motion.button>
+  );
+}
+
+function PasswordStrengthMeter({ strength }: { strength: StrengthResult }) {
+  return (
+    <div className="space-y-1.5 px-1">
+      <div className="flex items-center gap-1.5">
+        {[1, 2, 3, 4].map((step) => (
+          <div
+            key={step}
+            className="h-1.5 flex-1 rounded-full bg-secondary overflow-hidden"
+          >
+            <motion.div
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: strength.score >= step ? 1 : 0 }}
+              transition={{ duration: 0.25 }}
+              style={{ transformOrigin: "left" }}
+              className={`h-full w-full ${strength.barColor}`}
+            />
+          </div>
+        ))}
+        <span className={`text-[10px] font-bold uppercase tracking-wider w-12 text-right ${strength.textColor}`}>
+          {strength.label}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+        {[
+          { ok: strength.checks.length, label: "8+ chars" },
+          { ok: strength.checks.upper, label: "Uppercase" },
+          { ok: strength.checks.lower, label: "Lowercase" },
+          { ok: strength.checks.number, label: "Number" },
+          { ok: strength.checks.symbol, label: "Symbol" },
+        ].map((req) => (
+          <span
+            key={req.label}
+            className={`inline-flex items-center gap-1 transition ${req.ok ? "text-emerald-400 font-semibold" : ""}`}
+          >
+            <Check className={`w-2.5 h-2.5 ${req.ok ? "opacity-100" : "opacity-30"}`} />
+            {req.label}
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }

@@ -7,6 +7,7 @@ import path from "node:path";
 import { handleSecurityMiddleware } from "./src/server/securityApiHandler";
 import { handleGeminiGroundingMiddleware } from "./src/server/geminiGroundingHandler";
 import { handlePresenceMiddleware } from "./src/server/presenceHandler";
+import { handleFyopOsintMiddleware } from "./src/server/fyopOsintHandler";
 
 function wallpaperApiProxyPlugin() {
   return {
@@ -205,12 +206,35 @@ function presenceApiPlugin() {
   };
 }
 
+function fyopOsintApiPlugin() {
+  const handler = async (req: any, res: any, next: any) => {
+    try {
+      const handled = await handleFyopOsintMiddleware(req, res);
+      if (!handled) {
+        next();
+      }
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  return {
+    name: "fyop-osint-api",
+    configureServer(server: any) {
+      server.middlewares.use(handler);
+    },
+    configurePreviewServer(server: any) {
+      server.middlewares.use(handler);
+    },
+  };
+}
+
 export default defineConfig({
   server: { host: "0.0.0.0", port: 3000, allowedHosts: true, hmr: false },
   plugins: [
     registrationSecurityPlugin(),
     presenceApiPlugin(),
-    geminiGroundingPlugin(),
+    fyopOsintApiPlugin(),
     wallpaperApiProxyPlugin(),
     react(),
     tailwindcss(),
@@ -280,6 +304,31 @@ export default defineConfig({
       },
     }),
   ].filter(Boolean),
+  build: {
+    target: "es2020",
+    cssCodeSplit: true,
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("/react-dom/") || id.includes("/react/") || id.includes("/react-router")) {
+            return "vendor-react";
+          }
+          if (id.includes("framer-motion")) return "vendor-motion";
+          if (id.includes("@supabase")) return "vendor-supabase";
+          if (id.includes("firebase")) return "vendor-firebase";
+          if (id.includes("recharts")) return "vendor-charts";
+          if (id.includes("/d3/") || id.includes("/d3-")) return "vendor-d3";
+          if (id.includes("emoji-picker-react")) return "vendor-emoji";
+          if (id.includes("pdfjs-dist")) return "vendor-pdf";
+          if (id.includes("gsap") || id.includes("lenis")) return "vendor-anim";
+          if (id.includes("@radix-ui")) return "vendor-radix";
+          if (id.includes("lucide-react")) return "vendor-icons";
+        },
+      },
+    },
+  },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },
   },

@@ -8,6 +8,8 @@
  * generated and verified by the server.
  */
 
+import { apiUrl } from "@/lib/apiBase";
+
 export type RiskTier = "low" | "medium" | "high" | "critical";
 
 export interface SecurityEvaluation {
@@ -128,7 +130,7 @@ export async function evaluateRegistrationAttempt(params: {
   const clientEntropy = collectClientEntropy();
 
   try {
-    const res = await fetch("/api/security/pre-register-check", {
+    const res = await fetch(apiUrl("/api/security/pre-register-check"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -180,7 +182,7 @@ export async function evaluateRegistrationAttempt(params: {
 export async function fetchCaptchaChallenge(email: string): Promise<SecurityChallengeData> {
   const deviceToken = getDeviceContinuityToken();
   const res = await fetch(
-    `/api/security/captcha/challenge?email=${encodeURIComponent(email)}&deviceHash=${encodeURIComponent(deviceToken)}`
+    apiUrl(`/api/security/captcha/challenge?email=${encodeURIComponent(email)}&deviceHash=${encodeURIComponent(deviceToken)}`)
   );
   if (!res.ok) {
     throw new Error("Unable to fetch security challenge. Please try again.");
@@ -195,7 +197,7 @@ export async function verifyCaptchaChallenge(
   token: string,
   answer: string
 ): Promise<{ success: boolean; challengeReceipt?: string; error?: string }> {
-  const res = await fetch("/api/security/captcha/verify", {
+  const res = await fetch(apiUrl("/api/security/captcha/verify"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token, answer }),
@@ -214,7 +216,7 @@ export async function sendPhoneCode(
   phone: string,
   email: string
 ): Promise<{ success: boolean; message?: string; testCode?: string; error?: string }> {
-  const res = await fetch("/api/security/phone/send-code", {
+  const res = await fetch(apiUrl("/api/security/phone/send-code"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ phone, email }),
@@ -233,7 +235,7 @@ export async function verifyPhoneCode(
   phone: string,
   code: string
 ): Promise<{ success: boolean; phoneReceipt?: string; error?: string }> {
-  const res = await fetch("/api/security/phone/verify-code", {
+  const res = await fetch(apiUrl("/api/security/phone/verify-code"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ phone, code }),
@@ -256,7 +258,7 @@ export async function requestRegistrationPermit(params: {
 }): Promise<string> {
   try {
     const deviceToken = getDeviceContinuityToken();
-    const res = await fetch("/api/security/issue-permit", {
+    const res = await fetch(apiUrl("/api/security/issue-permit"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -290,7 +292,7 @@ export async function finalizeAccountRegistration(params: {
   phone?: string;
 }): Promise<{ success: boolean; profile?: AccountSecurityProfile; error?: string }> {
   try {
-    const res = await fetch("/api/security/finalize-registration", {
+    const res = await fetch(apiUrl("/api/security/finalize-registration"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(params),
@@ -307,7 +309,7 @@ export async function finalizeAccountRegistration(params: {
  */
 export async function fetchAccountSecurityStanding(identifier: string): Promise<AccountSecurityProfile | null> {
   try {
-    const res = await fetch(`/api/security/account-status?id=${encodeURIComponent(identifier)}`);
+    const res = await fetch(apiUrl(`/api/security/account-status?id=${encodeURIComponent(identifier)}`));
     if (!res.ok) return null;
     const data = await res.json();
     return data.profile || null;
@@ -320,7 +322,7 @@ export async function fetchAccountSecurityStanding(identifier: string): Promise<
  * Fetches recent audit logs for security transparency and admin review.
  */
 export async function fetchSecurityAuditLogs() {
-  const res = await fetch("/api/security/audit-log");
+  const res = await fetch(apiUrl("/api/security/audit-log"));
   if (!res.ok) throw new Error("Could not load security audit log");
   return res.json();
 }
@@ -329,7 +331,7 @@ export async function fetchSecurityAuditLogs() {
  * Fetches global cluster metrics and abuse prevention summary.
  */
 export async function fetchSecuritySummary() {
-  const res = await fetch("/api/security/cluster-summary");
+  const res = await fetch(apiUrl("/api/security/cluster-summary"));
   if (!res.ok) throw new Error("Could not load security cluster summary");
   return res.json();
 }
@@ -338,7 +340,7 @@ export async function fetchSecuritySummary() {
  * Admin action to suspend/ban an account or syndicate cluster.
  */
 export async function adminBanCluster(identifier: string, reason: string) {
-  const res = await fetch("/api/security/ban-cluster", {
+  const res = await fetch(apiUrl("/api/security/ban-cluster"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ identifier, reason }),

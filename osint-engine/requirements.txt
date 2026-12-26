@@ -1,0 +1,31 @@
+# FYOP Zero-AI Open-Source Intelligence Engine Dependencies
+# Strict rule: NO LLMs, NO OpenAI/Gemini/Claude/Ollama/HuggingFace inference packages.
+
+# API & Task Orchestration
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+celery>=5.4.0,<6.0.0
+redis>=5.2.0,<6.0.0
+psycopg[binary]>=3.2.0,<4.0.0
+httpx>=0.28.0,<1.0.0
+pydantic>=2.9.0,<3.0.0
+
+# Polite Public Web Crawling & Parsing
+scrapy>=2.11.0,<3.0.0
+playwright>=1.49.0,<2.0.0
+beautifulsoup4>=4.12.3,<5.0.0
+trafilatura>=1.12.0,<2.0.0
+
+# Deterministic Text & Perceptual Media Forensics
+imagehash>=4.3.1,<5.0.0
+rapidfuzz>=3.10.0,<4.0.0
+datasketch>=1.6.5,<2.0.0
+opencv-python-headless>=4.10.0,<5.0.0
+pillow>=11.0.0,<12.0.0
+pytesseract>=0.3.13,<1.0.0
+
+# Correlation Graphs, Search & Geospatial (OpenStreetMap / PostGIS)
+networkx>=3.4.0,<4.0.0
+geopandas>=1.0.1,<2.0.0
+pyrosm>=0.6.1,<1.0.0
+opensearch-py>=2.8.0,<3.0.0

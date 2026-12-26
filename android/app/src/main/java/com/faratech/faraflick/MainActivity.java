@@ -1,14 +1,17 @@
 package com.faratech.faraflick;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -19,6 +22,8 @@ import java.lang.reflect.Method;
 import java.util.List;
 
 public class MainActivity extends BridgeActivity {
+    private static final String AUTH_PREFS = "flick_native_auth";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -40,9 +45,11 @@ public class MainActivity extends BridgeActivity {
                         WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
                     );
                     Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
-                    int bottomPad = Math.max(sysBars.bottom, ime.bottom);
+                    // adjustResize already shrinks the window above the soft keyboard.
+                    // Never add ime.bottom padding here or it creates a tall black gap under the composer.
+                    int bottomPad = ime.bottom > 0 ? 0 : sysBars.bottom;
                     v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomPad);
-                    return WindowInsetsCompat.CONSUMED;
+                    return windowInsets;
                 });
                 ViewCompat.requestApplyInsets(content);
             }
@@ -54,11 +61,22 @@ public class MainActivity extends BridgeActivity {
             if (this.bridge != null && this.bridge.getWebView() != null) {
                 final WebView webView = this.bridge.getWebView();
                 webView.setBackgroundColor(Color.parseColor("#0A0A0A"));
+
+                // Configure persistent local app storage & smooth native media playback
+                WebSettings settings = webView.getSettings();
+                settings.setDomStorageEnabled(true);
+                settings.setDatabaseEnabled(true);
+                settings.setMediaPlaybackRequiresUserGesture(false);
+                settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+                CookieManager cookieManager = CookieManager.getInstance();
+                cookieManager.setAcceptCookie(true);
+                cookieManager.setAcceptThirdPartyCookies(webView, true);
+
                 webView.addJavascriptInterface(new FlickAndroidBridge(), "FlickAndroid");
 
                 // Gracefully recover if Android kills the WebView renderer in low memory
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    final WebViewClient existingClient = this.bridge.getWebView().getWebViewClient();
                     webView.setWebViewClient(new BridgeWebViewClient(this.bridge) {
                         @Override
                         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -80,6 +98,28 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onPause() {
+        super.onPause();
+        try {
+            CookieManager.getInstance().flush();
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                this.bridge.getWebView().evaluateJavascript(
+                    "window.dispatchEvent(new Event('flick:system-pause'));",
+                    null
+                );
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         try {
@@ -97,6 +137,40 @@ public class MainActivity extends BridgeActivity {
     }
 
     public class FlickAndroidBridge {
+        @JavascriptInterface
+        public boolean isNativeApk() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void saveAuthItem(String key, String value) {
+            if (key == null) return;
+            try {
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE);
+                prefs.edit().putString(key, value).apply();
+            } catch (Throwable ignored) {}
+        }
+
+        @JavascriptInterface
+        public String getAuthItem(String key) {
+            if (key == null) return null;
+            try {
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE);
+                return prefs.getString(key, null);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        @JavascriptInterface
+        public void removeAuthItem(String key) {
+            if (key == null) return;
+            try {
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE);
+                prefs.edit().remove(key).apply();
+            } catch (Throwable ignored) {}
+        }
+
         @JavascriptInterface
         public boolean hasFirebase() {
             try {

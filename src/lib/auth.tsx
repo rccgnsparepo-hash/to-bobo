@@ -1,6 +1,11 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  readPersistentAuthItem,
+  writePersistentAuthItem,
+  removePersistentAuthItem,
+} from "@/integrations/supabase/nativeAuthStorage";
 
 export type Profile = {
   id: string;
@@ -24,10 +29,11 @@ type AuthCtx = {
 
 const OFFLINE_SESSION_KEY = "flick:offline_auth_session";
 const OFFLINE_PROFILE_KEY = "flick:offline_auth_profile";
+const MANUAL_SIGNOUT_KEY = "flick:manual_signout";
 
 function getCachedOfflineSession(): Session | null {
   try {
-    const raw = localStorage.getItem(OFFLINE_SESSION_KEY);
+    const raw = readPersistentAuthItem(OFFLINE_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Session;
     if (parsed && parsed.user && parsed.user.id) {
@@ -39,7 +45,7 @@ function getCachedOfflineSession(): Session | null {
 
 function getCachedOfflineProfile(): Profile | null {
   try {
-    const raw = localStorage.getItem(OFFLINE_PROFILE_KEY);
+    const raw = readPersistentAuthItem(OFFLINE_PROFILE_KEY);
     if (!raw) return null;
     return JSON.parse(raw) as Profile;
   } catch {}
@@ -49,9 +55,9 @@ function getCachedOfflineProfile(): Profile | null {
 function saveCachedOfflineSession(s: Session | null) {
   try {
     if (s && s.user) {
-      localStorage.setItem(OFFLINE_SESSION_KEY, JSON.stringify(s));
+      writePersistentAuthItem(OFFLINE_SESSION_KEY, JSON.stringify(s));
     } else {
-      localStorage.removeItem(OFFLINE_SESSION_KEY);
+      removePersistentAuthItem(OFFLINE_SESSION_KEY);
     }
   } catch {}
 }
@@ -59,9 +65,9 @@ function saveCachedOfflineSession(s: Session | null) {
 function saveCachedOfflineProfile(p: Profile | null) {
   try {
     if (p && p.id) {
-      localStorage.setItem(OFFLINE_PROFILE_KEY, JSON.stringify(p));
+      writePersistentAuthItem(OFFLINE_PROFILE_KEY, JSON.stringify(p));
     } else {
-      localStorage.removeItem(OFFLINE_PROFILE_KEY);
+      removePersistentAuthItem(OFFLINE_PROFILE_KEY);
     }
   } catch {}
 }
@@ -69,10 +75,10 @@ function saveCachedOfflineProfile(p: Profile | null) {
 const Ctx = createContext<AuthCtx | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  // Initialize synchronously with cached offline credentials so cold start is never signed out
+  // Initialize synchronously with cached/native-backed credentials so cold start is never signed out
   const [session, setSession] = useState<Session | null>(getCachedOfflineSession);
   const [profile, setProfile] = useState<Profile | null>(getCachedOfflineProfile);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !getCachedOfflineSession());
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== "undefined" ? !navigator.onLine : false
   );
@@ -95,7 +101,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Offline fallback
     }
 
-    // Preserve cached profile if network query fails
     const cached = getCachedOfflineProfile();
     if (cached && cached.id === uid) {
       setProfile(cached);
@@ -103,65 +108,116 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    const handleOnline = () => setIsOffline(false);
+    let recoveringSession = false;
+
+    const tryRestoreCachedSession = async () => {
+      if (recoveringSession) return;
+      const cached = getCachedOfflineSession();
+      if (!cached) return;
+      setSession(cached);
+      const cachedP = getCachedOfflineProfile();
+      if (cachedP) setProfile(cachedP);
+      if (!cached.access_token || !cached.refresh_token || !navigator.onLine) return;
+      recoveringSession = true;
+      try {
+        const { data } = await supabase.auth.setSession({
+          access_token: cached.access_token,
+          refresh_token: cached.refresh_token,
+        });
+        if (data?.session?.user) {
+          setSession(data.session);
+          saveCachedOfflineSession(data.session);
+          void loadProfile(data.session.user.id);
+        }
+      } catch {
+        // Keep cached session active until next online wake
+      } finally {
+        recoveringSession = false;
+      }
+    };
+
+    const handleOnline = () => {
+      setIsOffline(false);
+      supabase.auth.startAutoRefresh();
+      void supabase.auth.getSession().then(({ data }) => {
+        if (data.session) {
+          setSession(data.session);
+          saveCachedOfflineSession(data.session);
+        } else {
+          void tryRestoreCachedSession();
+        }
+      });
+    };
     const handleOffline = () => setIsOffline(true);
+    const handleResume = () => {
+      supabase.auth.startAutoRefresh();
+      void supabase.auth.getSession().then(({ data }) => {
+        if (data.session) {
+          setSession(data.session);
+          saveCachedOfflineSession(data.session);
+        } else if (readPersistentAuthItem(MANUAL_SIGNOUT_KEY) !== "1") {
+          void tryRestoreCachedSession();
+        }
+      });
+    };
+    const handlePause = () => {
+      supabase.auth.stopAutoRefresh();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") handleResume();
+      else handlePause();
+    };
+
+    supabase.auth.startAutoRefresh();
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
+    window.addEventListener("flick:system-resume", handleResume);
+    window.addEventListener("flick:system-pause", handlePause);
+    document.addEventListener("visibilitychange", handleVisibility);
 
     // 1. Listen for Supabase auth state changes
     const { data: sub } = supabase.auth.onAuthStateChange(async (event, s) => {
       if (s?.user) {
+        removePersistentAuthItem(MANUAL_SIGNOUT_KEY);
         setSession(s);
         saveCachedOfflineSession(s);
-        setTimeout(() => loadProfile(s.user.id), 0);
+        setTimeout(() => void loadProfile(s.user.id), 0);
       } else if (event === "SIGNED_OUT") {
-        // Only clear if the user explicitly performed sign-out or session was revoked
-        const manualSignout = sessionStorage.getItem("flick:manual_signout") === "1";
-        if (manualSignout || navigator.onLine) {
-          sessionStorage.removeItem("flick:manual_signout");
+        // NEVER kick the user out unless they explicitly tapped Sign Out.
+        // Transient token refresh hiccups on mobile/APK wake can emit SIGNED_OUT.
+        const manualSignout =
+          readPersistentAuthItem(MANUAL_SIGNOUT_KEY) === "1" ||
+          sessionStorage.getItem(MANUAL_SIGNOUT_KEY) === "1";
+        if (manualSignout) {
+          removePersistentAuthItem(MANUAL_SIGNOUT_KEY);
+          sessionStorage.removeItem(MANUAL_SIGNOUT_KEY);
           setSession(null);
           setProfile(null);
           saveCachedOfflineSession(null);
           saveCachedOfflineProfile(null);
         } else {
-          // If offline and Supabase emitted SIGNED_OUT due to failed network refresh, retain cached session
-          const cached = getCachedOfflineSession();
-          if (cached) {
-            setSession(cached);
-            setProfile(getCachedOfflineProfile());
-          }
+          void tryRestoreCachedSession();
         }
       }
     });
 
-    // 2. Fetch session on app boot
+    // 2. Fetch session on app boot (never wipe cached session on transient null)
     supabase.auth
       .getSession()
       .then(({ data }) => {
         if (data.session) {
+          removePersistentAuthItem(MANUAL_SIGNOUT_KEY);
           setSession(data.session);
           saveCachedOfflineSession(data.session);
           if (data.session.user) {
-            loadProfile(data.session.user.id);
+            void loadProfile(data.session.user.id);
           }
-        } else {
-          // If Supabase returned no session, but we have a valid offline session and are offline or in app
-          const cached = getCachedOfflineSession();
-          if (cached) {
-            setSession(cached);
-            const cachedP = getCachedOfflineProfile();
-            if (cachedP) setProfile(cachedP);
-          }
+        } else if (readPersistentAuthItem(MANUAL_SIGNOUT_KEY) !== "1") {
+          void tryRestoreCachedSession();
         }
       })
       .catch(() => {
-        // If network error occurred, keep cached offline session
-        const cached = getCachedOfflineSession();
-        if (cached) {
-          setSession(cached);
-          const cachedP = getCachedOfflineProfile();
-          if (cachedP) setProfile(cachedP);
-        }
+        void tryRestoreCachedSession();
       })
       .finally(() => {
         setLoading(false);
@@ -170,13 +226,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("flick:system-resume", handleResume);
+      window.removeEventListener("flick:system-pause", handlePause);
+      document.removeEventListener("visibilitychange", handleVisibility);
       sub.subscription.unsubscribe();
     };
   }, []);
 
   const signOut = async () => {
     try {
-      sessionStorage.setItem("flick:manual_signout", "1");
+      writePersistentAuthItem(MANUAL_SIGNOUT_KEY, "1");
+      sessionStorage.setItem(MANUAL_SIGNOUT_KEY, "1");
       saveCachedOfflineSession(null);
       saveCachedOfflineProfile(null);
       setSession(null);
@@ -185,7 +245,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignored
     } finally {
-      sessionStorage.removeItem("flick:manual_signout");
       window.location.replace("/auth");
     }
   };

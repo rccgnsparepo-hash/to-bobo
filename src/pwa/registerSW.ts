@@ -1,7 +1,8 @@
 // Guarded PWA service-worker registration.
-// - Never registers in dev, iframe preview, or Lovable preview hostnames.
+// - Never registers in dev, iframe preview, native APK, or Lovable preview hostnames.
 // - Supports ?sw=off kill switch: unregisters the app SW and exits.
 // - Uses vite-plugin-pwa's virtual module in prod, so updates are auto-applied.
+import { isNativePlatform } from "@/lib/native/platform";
 
 const PREVIEW_HOSTS = [
   (h: string) => h.startsWith("id-preview--") || h.startsWith("preview--"),
@@ -37,7 +38,9 @@ async function unregisterAppSWs() {
 
 export async function registerAppSW() {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-  if (!import.meta.env.PROD || inIframe() || isPreviewHost() || killSwitch()) {
+  // Inside the native Capacitor APK, assets are bundled directly into the app package.
+  // Registering a caching SW inside WebView causes stale chunks and full reloads on resume.
+  if (isNativePlatform() || !import.meta.env.PROD || inIframe() || isPreviewHost() || killSwitch()) {
     await unregisterAppSWs();
     return;
   }

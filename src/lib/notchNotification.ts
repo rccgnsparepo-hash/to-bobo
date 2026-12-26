@@ -1,11 +1,12 @@
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
+import { isPeerMuted } from "@/lib/notifications/muteStore";
 import { soundEngine } from "@/lib/soundEngine";
 
 export type NotchStyle = "big-card" | "expanded" | "glow" | "live" | "minimal";
 
 export type NotchNotificationItem = {
   id: string;
-  kind: "post" | "message" | "story" | "comment" | "like" | "mention" | "system" | "news";
+  kind: "post" | "message" | "typing" | "story" | "comment" | "like" | "mention" | "system" | "news";
   title: string;
   message?: string;
   url?: string;
@@ -105,8 +106,11 @@ export function playNotificationChime() {
 export function triggerNotchNotification(
   item: Omit<NotchNotificationItem, "id" | "timestamp"> & { id?: string }
 ) {
-  // Never show banner if category was disabled in Settings
+  // Never show banner if category was disabled in Settings or peer/chat is muted
   if (!isNotificationCategoryEnabled(item.kind)) {
+    return;
+  }
+  if (item.actor?.id && isPeerMuted(item.actor.id)) {
     return;
   }
 

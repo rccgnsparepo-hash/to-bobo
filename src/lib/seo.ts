@@ -18,6 +18,14 @@ const ROUTE_SEO: Array<{ match: (path: string) => boolean; seo: RouteSeo }> = [
     seo: DEFAULT_SEO,
   },
   {
+    match: (p) => p.startsWith("/hub"),
+    seo: {
+      title: "Flick Hub — Spaces, FYOP, Games & Creator Tools",
+      description:
+        "Browse all Flick spaces, FYOP pattern intelligence, call history, games, anonymous vault, and creator tools in one clean Hub.",
+    },
+  },
+  {
     match: (p) => p.startsWith("/explore"),
     seo: {
       title: "Explore & FYOP Pattern Finder — Flick",

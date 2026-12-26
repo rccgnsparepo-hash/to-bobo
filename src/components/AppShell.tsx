@@ -4,17 +4,16 @@ import {
   MessageCircle,
   User,
   LogOut,
-  Gamepad2,
   Plus,
   Bell,
   WifiOff,
   Building2,
   Compass,
   Search,
-  VenetianMask,
   Settings,
   Palette,
   Camera,
+  LayoutGrid,
 } from "lucide-react";
 import { CommandPalette } from "./CommandPalette";
 import { FlickPostModal } from "./post/FlickPostModal";
@@ -91,7 +90,7 @@ export function AppShell() {
   const [quotedPost, setQuotedPost] = useState<QuotedPostData | null>(null);
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
   const { connectionState } = useOnlinePresence();
-  const { isStudio, setUiTheme } = useUiTheme();
+  const { uiTheme, isStudio, setUiTheme } = useUiTheme();
 
   useHomeCameraSwipe();
 
@@ -514,36 +513,25 @@ export function AppShell() {
             )}
           </button>
 
-          {/* 6. Flick Games */}
+          {/* 6. Flick Hub (Spaces, FYOP, Games, Anonymous, Calls, About Creator) */}
           <Link
-            to="/games"
-            title="Flick Games"
-            aria-label="Flick Games"
+            to="/hub"
+            title="Flick Hub"
+            aria-label="Flick Hub"
             className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
-              pathname.startsWith("/games")
+              pathname.startsWith("/hub") ||
+              pathname.startsWith("/games") ||
+              pathname.startsWith("/anonymous") ||
+              pathname.startsWith("/space") ||
+              pathname.startsWith("/challenges")
                 ? isStudio
                   ? "text-foreground font-semibold bg-accent"
                   : "bg-secondary font-semibold"
                 : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
-            <Gamepad2 className={`w-5 h-5 shrink-0 ${isStudio ? "" : "text-amber-400"}`} />
-            <span className="hidden xl:inline">Games</span>
-          </Link>
-
-          {/* 7. Anonymous Vault */}
-          <Link
-            to="/anonymous"
-            title="Anonymous"
-            aria-label="Anonymous"
-            className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
-              pathname.startsWith("/anonymous")
-                ? "bg-snap/15 text-snap font-semibold"
-                : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
-            }`}
-          >
-            <VenetianMask className={`w-5 h-5 shrink-0 ${isStudio ? "" : "text-snap"}`} />
-            <span className="hidden xl:inline">Anonymous</span>
+            <LayoutGrid className={`w-5 h-5 shrink-0 ${pathname.startsWith("/hub") && isStudio ? "text-snap" : ""}`} />
+            <span className="hidden xl:inline">Hub</span>
           </Link>
 
           {/* 8. Settings */}
@@ -562,14 +550,26 @@ export function AppShell() {
           {/* Quick 1-Tap Theme Switcher */}
           <button
             type="button"
-            onClick={() => setUiTheme(isStudio ? "classic" : "studio", { autoMode: true })}
-            title={isStudio ? "Switch to Flick Classic theme" : "Switch to Studio theme"}
+            onClick={() => {
+              const next =
+                uiTheme === "classic"
+                  ? "studio"
+                  : uiTheme === "studio"
+                    ? "neubrutalism"
+                    : "classic";
+              setUiTheme(next, { autoMode: true });
+            }}
+            title="Cycle theme (Classic, Studio, Neubrutalism)"
             className="w-full flex items-center justify-center xl:justify-between gap-2 px-3 py-2 rounded-xl bg-secondary/60 hover:bg-secondary text-xs font-medium text-muted-foreground hover:text-foreground transition cursor-pointer"
           >
             <span className="flex items-center gap-2 min-w-0">
               <Palette className="w-3.5 h-3.5 text-snap shrink-0" />
               <span className="hidden xl:inline truncate">
-                {isStudio ? "Studio theme" : "Classic theme"}
+                {uiTheme === "neubrutalism"
+                  ? "Neubrutalism"
+                  : isStudio
+                    ? "Studio theme"
+                    : "Classic theme"}
               </span>
             </span>
             <span className="hidden xl:inline text-[10px] font-semibold text-snap shrink-0">
@@ -711,59 +711,59 @@ export function AppShell() {
 
         {/* Mobile/tablet top bar — sits ABOVE <main> so child sticky headers never collide */}
         {chrome && (
-          <div className="xl:hidden shrink-0 z-30 flex items-center justify-between px-4 sm:px-6 pb-2.5 safe-area-top bg-background/95 backdrop-blur-md border-b border-border">
-            <div className="flex items-center gap-2">
-              <Link to="/" className="flex items-center gap-2 whitespace-nowrap">
+          <div className="xl:hidden shrink-0 z-30 flex items-center justify-between px-4 sm:px-6 pb-3 safe-area-top bg-background/95 backdrop-blur-md border-b border-border">
+            <div className="flex items-center gap-2.5">
+              <Link to="/" className="flex items-center gap-2.5 whitespace-nowrap">
                 {isStudio ? (
                   <>
-                    <span className="w-7 h-7 rounded-lg btn-studio-gradient grid place-items-center shrink-0">
-                      <Camera className="w-3.5 h-3.5 text-white" />
+                    <span className="w-9 h-9 rounded-xl btn-studio-gradient grid place-items-center shrink-0">
+                      <Camera className="w-5 h-5 text-white" />
                     </span>
-                    <span className="font-display text-2xl leading-none tracking-tight text-foreground">
+                    <span className="font-display text-[26px] leading-none tracking-tight text-foreground">
                       flick<span className="text-snap">.</span>
                     </span>
                   </>
                 ) : (
-                  <span className="font-display text-xl tracking-tight">
+                  <span className="font-display text-[26px] leading-none tracking-tight">
                     flick<span className="text-snap">.</span>
                   </span>
                 )}
               </Link>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <PWAInstallButton variant="icon" />
               <Link
-                to="/anonymous"
-                className={`relative w-9 h-9 rounded-full grid place-items-center transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
-                  isAnonymousRoute ? "bg-snap/20 text-snap" : "bg-secondary text-foreground"
+                to="/hub"
+                className={`relative w-10 h-10 rounded-full grid place-items-center transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
+                  pathname.startsWith("/hub") ? "bg-snap/20 text-snap" : "bg-secondary text-foreground"
                 }`}
-                aria-label="Anonymous"
-                title="Anonymous"
+                aria-label="Flick Hub"
+                title="Flick Hub"
               >
-                <VenetianMask className="w-4 h-4" />
+                <LayoutGrid className="w-5 h-5" />
               </Link>
               <button
                 type="button"
                 onClick={() => setNewsDrawerOpen(true)}
-                className="relative w-9 h-9 rounded-full bg-secondary grid place-items-center focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
+                className="relative w-10 h-10 rounded-full bg-secondary grid place-items-center focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
                 aria-label="Institutional News Wire"
                 title="Institutional News Wire"
               >
-                <Building2 className="w-4 h-4 text-snap" />
+                <Building2 className="w-5 h-5 text-snap" />
                 {formatNavBadge(unreadNews) && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-snap text-snap-foreground text-[10px] font-bold grid place-items-center tabular-nums">
+                  <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-snap text-snap-foreground text-[11px] font-bold grid place-items-center tabular-nums">
                     {formatNavBadge(unreadNews)}
                   </span>
                 )}
               </button>
               <button
                 onClick={() => setInboxOpen(true)}
-                className="relative w-9 h-9 rounded-full bg-secondary grid place-items-center focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
+                className="relative w-10 h-10 rounded-full bg-secondary grid place-items-center focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
                 aria-label="Notifications"
               >
-                <Bell className="w-4 h-4" />
+                <Bell className="w-5 h-5" />
                 {formatNavBadge(unread) && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-snap text-snap-foreground text-[10px] font-bold grid place-items-center tabular-nums">
+                  <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-snap text-snap-foreground text-[11px] font-bold grid place-items-center tabular-nums">
                     {formatNavBadge(unread)}
                   </span>
                 )}
@@ -790,7 +790,7 @@ export function AppShell() {
               className={`w-full min-w-0 overflow-x-hidden ${
                 fullBleed
                   ? "h-full flex flex-col flex-1 min-h-0"
-                  : `w-full mx-auto max-w-[640px] md:max-w-none md:px-6 xl:px-10 ${chrome ? "pb-28 xl:pb-10" : ""}`
+                  : `w-full mx-auto max-w-[640px] md:max-w-[760px] lg:max-w-[840px] xl:max-w-none md:px-6 xl:px-10 ${chrome ? "pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] xl:pb-10" : ""}`
               }`}
               drag={chrome && currentIdx >= 0 ? "x" : false}
               dragDirectionLock
@@ -816,11 +816,11 @@ export function AppShell() {
         {/* Mobile & tablet floating 5-item bottom dock: pinned directly inside right column so it never clips off-screen */}
         {chrome && (
           <nav
-            className="xl:hidden absolute bottom-0 inset-x-0 px-3 pt-2 z-50 pointer-events-none mobile-dock-wrap"
+            className="xl:hidden absolute bottom-0 inset-x-0 px-2.5 pt-2 z-50 pointer-events-none mobile-dock-wrap"
             aria-label="Mobile and tablet navigation bar"
           >
             <div
-              className="pointer-events-auto mx-auto max-w-md md:max-w-lg mobile-dock-surface rounded-[28px] px-2 md:px-4 py-1.5 grid grid-cols-5 items-center"
+              className="pointer-events-auto mx-auto max-w-md md:max-w-lg mobile-dock-surface rounded-[28px] px-2 md:px-4 py-2 grid grid-cols-5 items-center"
             >
             {mobileTabs.map((t) => {
               const active =
@@ -841,7 +841,7 @@ export function AppShell() {
                   >
                     <motion.div
                       whileTap={{ scale: 0.9 }}
-                      className={`w-14 h-14 rounded-full grid place-items-center cursor-pointer ${
+                      className={`w-[58px] h-[58px] rounded-full grid place-items-center cursor-pointer ${
                         isStudio
                           ? "btn-studio-gradient"
                           : "shadow-[0_0_30px_rgba(180,255,80,0.5)]"
@@ -855,9 +855,9 @@ export function AppShell() {
                             }
                       }
                     >
-                      <Plus className={`w-6 h-6 ${isStudio ? "text-white" : "text-snap-foreground"}`} />
+                      <Plus className={`w-7 h-7 stroke-[2.5] ${isStudio ? "text-white" : "text-snap-foreground"}`} />
                     </motion.div>
-                    <span className="text-[9px] uppercase tracking-wider mt-1 text-foreground/80 font-bold">
+                    <span className="text-[11px] font-bold mt-1 text-foreground/90 tracking-tight">
                       {t.label}
                     </span>
                   </button>
@@ -875,31 +875,33 @@ export function AppShell() {
                         ? "coach-profile"
                         : undefined
                   }
-                  className={`relative flex flex-col items-center gap-1 py-2.5 transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
-                    active ? "text-foreground" : "text-muted-foreground/70"
+                  className={`relative flex flex-col items-center gap-1 py-2 transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
+                    active ? "text-foreground" : "text-muted-foreground/80"
                   }`}
                 >
                   <motion.div whileTap={{ scale: 0.85 }} className="relative">
                     <t.icon
-                      className={`w-5 h-5 ${
+                      className={`w-6 h-6 ${
                         active
                           ? isStudio
-                            ? "text-snap"
-                            : "drop-shadow-[0_0_8px_rgba(180,255,80,0.7)]"
+                            ? "text-snap stroke-[2.4]"
+                            : "drop-shadow-[0_0_8px_rgba(180,255,80,0.7)] stroke-[2.4]"
                           : ""
                       }`}
                     />
                     {t.to === "/messages" && formatNavBadge(unreadDMs) && (
-                      <span className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-snap text-snap-foreground text-[9px] font-bold grid place-items-center shadow-sm">
+                      <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-snap text-snap-foreground text-[10px] font-extrabold grid place-items-center shadow-sm">
                         {formatNavBadge(unreadDMs)}
                       </span>
                     )}
                   </motion.div>
-                  <span className="text-[9px] uppercase tracking-wider">{t.label}</span>
+                  <span className={`text-[11px] tracking-tight ${active ? "font-bold" : "font-medium"}`}>
+                    {t.label}
+                  </span>
                   {active && (
                     <motion.span
                       layoutId="navdot"
-                      className="absolute -bottom-0.5 w-6 h-1 rounded-full bg-snap"
+                      className="absolute -bottom-0.5 w-7 h-1 rounded-full bg-snap"
                       transition={{ type: "spring", stiffness: 380, damping: 30 }}
                     />
                   )}

@@ -6,6 +6,7 @@ const activeSendChannels = new Map<string, RealtimeChannel>();
 
 export type DmBroadcastEvent =
   | "new-message"
+  | "messages-read"
   | "user-typing"
   | "duel-invite"
   | "duel-response"

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X,
+  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Volume2,
@@ -11,8 +12,11 @@ import {
   Play,
   Eye,
   ChevronUp,
-  Sparkles,
   Maximize2,
+  Smile,
+  Heart,
+  Send,
+  Loader2,
 } from "lucide-react";
 import type { StoryGroup } from "./StoriesBar";
 import { Avatar } from "./Avatar";
@@ -27,9 +31,13 @@ import {
 } from "@/lib/storyViews";
 import { useAuth } from "@/lib/auth";
 import { notify } from "@/lib/notify";
+import { supabase } from "@/integrations/supabase/client";
+import { sendDmBroadcast } from "@/lib/dmBroadcast";
+import { toast } from "sonner";
 
 const DEFAULT_SEGMENT_DURATION_MS = 5500;
-const REACTION_EMOJIS = ["🔥", "❤️", "😂", "😮", "👏"] as const;
+const QUICK_EMOJIS = ["😍", "😂", "😮"] as const;
+const TRAY_EMOJIS = ["🔥", "❤️", "😂", "😍", "😮", "👏", "🙌", "✨", "💯", "🥳", "😭", "😎", "🤩", "🙏", "⚡", "👑"] as const;
 
 export function StoryViewer({
   groups,
@@ -50,6 +58,12 @@ export function StoryViewer({
   const [showViewersOverlay, setShowViewersOverlay] = useState(false);
   const [floatingEmojis, setFloatingEmojis] = useState<{ id: string; emoji: string }[]>([]);
   const [fitMode, setFitMode] = useState<"fullscreen" | "cinema" | "fit" | "mobile">("fullscreen");
+  const [replyText, setReplyText] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+  const [replyFocused, setReplyFocused] = useState(false);
+  const [showEmojiTray, setShowEmojiTray] = useState(false);
+  const [likedIds, setLikedIds] = useState<Set<string>>(() => new Set());
+  const replyInputRef = useRef<HTMLInputElement | null>(null);
 
   const cycleFitMode = () => {
     setFitMode((prev) => {
@@ -139,16 +153,23 @@ export function StoryViewer({
     return () => unsub();
   }, [seg?.id, seg?.author_id, seg?.created_at, group?.author?.id, isOwner, user?.id, profile]);
 
-  // Pause when viewers overlay is open
+  // Pause when viewers overlay, reply input, or emoji tray is active
+  const interactionPaused = showViewersOverlay || replyFocused || showEmojiTray;
   useEffect(() => {
-    if (showViewersOverlay) {
+    if (interactionPaused) {
       setIsPaused(true);
       if (videoRef.current) videoRef.current.pause();
     } else {
       setIsPaused(false);
       if (videoRef.current) videoRef.current.play().catch(() => {});
     }
-  }, [showViewersOverlay]);
+  }, [interactionPaused]);
+
+  // Reset inline reply draft when switching segments
+  useEffect(() => {
+    setReplyText("");
+    setShowEmojiTray(false);
+  }, [seg?.id]);
 
   // Navigation handlers
   const advance = useCallback(() => {
@@ -246,13 +267,22 @@ export function StoryViewer({
     }
   };
 
-  // Keyboard navigation
+  // Keyboard navigation (disabled while typing a story reply)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+
       if (e.key === "Escape") {
-        if (showViewersOverlay) setShowViewersOverlay(false);
+        if (showEmojiTray) setShowEmojiTray(false);
+        else if (showViewersOverlay) setShowViewersOverlay(false);
+        else if (replyFocused) replyInputRef.current?.blur();
         else onClose();
-      } else if (e.key === "ArrowRight" && !showViewersOverlay) {
+        return;
+      }
+      if (isTyping) return;
+      if (e.key === "ArrowRight" && !showViewersOverlay) {
         advance();
         showTapFeedback("right");
       } else if (e.key === "ArrowLeft" && !showViewersOverlay) {
@@ -263,12 +293,13 @@ export function StoryViewer({
       } else if (e.key === "ArrowDown") {
         setShowViewersOverlay(false);
       } else if ((e.key === " " || e.key === "Spacebar") && !showViewersOverlay) {
+        e.preventDefault();
         setIsPaused((p) => !p);
       }
     };
     if (groups) window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [groups, advance, back, onClose, showViewersOverlay]);
+  }, [groups, advance, back, onClose, showViewersOverlay, showEmojiTray, replyFocused]);
 
   const showTapFeedback = (side: "left" | "right") => {
     setTapEffect(side);
@@ -360,16 +391,82 @@ export function StoryViewer({
     }, 1400);
   };
 
-  // Keyboard shortcut: Escape to close
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      if (e.key === "ArrowRight") advance();
-      if (e.key === "ArrowLeft") back();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, advance, back]);
+  const handleSendStoryReply = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = replyText.trim();
+    if (!trimmed || !seg || !user || !authorId || isOwner || sendingReply) return;
+    setSendingReply(true);
+    try {
+      const replySnippet = seg.caption
+        ? `Story: ${seg.caption.slice(0, 80)}`
+        : `Replied to your story`;
+
+      const { data, error } = await supabase
+        .from("messages")
+        .insert({
+          sender_id: user.id,
+          recipient_id: authorId,
+          content: trimmed,
+          reply_snippet: replySnippet,
+        })
+        .select("*")
+        .single();
+
+      if (error) {
+        toast.error("Couldn't send reply");
+        return;
+      }
+
+      const senderTag = profile?.handle ? `@${profile.handle}` : profile?.display_name || "Someone";
+      void notify({
+        kind: "message",
+        title: `${senderTag} replied to your story`,
+        message: trimmed.slice(0, 120),
+        actor: {
+          id: user.id,
+          display_name: profile?.display_name || "User",
+          handle: profile?.handle || "user",
+          avatar_url: profile?.avatar_url,
+        },
+        data: { recipient_id: authorId, senderId: user.id, story_id: seg.id },
+        recipients: [authorId],
+        url: `/messages/${user.id}`,
+        dedupe_id: `story-reply:${user.id}:${data.id}`,
+      });
+
+      void sendDmBroadcast(authorId, "new-message", {
+        id: data.id,
+        sender_id: user.id,
+        recipient_id: authorId,
+        content: trimmed,
+        reply_snippet: replySnippet,
+        media_type: null,
+        media_url: null,
+        senderName: profile?.display_name || profile?.handle || "Someone",
+        senderHandle: profile?.handle || "user",
+        senderAvatar: profile?.avatar_url,
+      });
+
+      setReplyText("");
+      setShowEmojiTray(false);
+      replyInputRef.current?.blur();
+      toast.success(`Reply sent to @${group?.author.handle}`);
+    } catch {
+      toast.error("Couldn't send reply");
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const handleToggleHeart = () => {
+    if (!seg || isOwner) return;
+    setLikedIds((prev) => {
+      const next = new Set(prev);
+      next.add(seg.id);
+      return next;
+    });
+    void handleQuickReaction("❤️");
+  };
 
   if (!groups || !group || !seg) return null;
 
@@ -432,36 +529,44 @@ export function StoryViewer({
             })}
           </div>
 
-          {/* Top Header: Author, timestamp, controls */}
-          <div className="absolute top-6 inset-x-4 mt-2 flex items-center justify-between z-40 pointer-events-none">
-            <div className="flex items-center gap-2.5">
-              <Avatar url={group.author.avatar_url} name={group.author.display_name} size={38} />
-              <div className="text-white drop-shadow-md">
-                <div className="text-sm font-bold leading-tight flex items-center gap-1.5">
-                  @{group.author.handle}
+          {/* Top Header: Back, Author, timestamp, controls */}
+          <div className="absolute top-6 inset-x-3 sm:inset-x-5 mt-2 flex items-center justify-between z-40 pointer-events-none">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Back"
+                className="pointer-events-auto w-9 h-9 rounded-full bg-black/35 hover:bg-black/60 backdrop-blur-md text-white flex items-center justify-center transition shrink-0 cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <Avatar url={group.author.avatar_url} name={group.author.display_name} size={42} />
+              <div className="text-white drop-shadow-md min-w-0">
+                <div className="text-[15px] font-bold leading-tight flex items-center gap-1.5 truncate">
+                  <span className="truncate">{group.author.display_name || `@${group.author.handle}`}</span>
                   {group.segments.length > 1 && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/20 text-white/90 font-medium">
+                    <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-white/20 text-white/90 font-semibold shrink-0">
                       {si + 1}/{group.segments.length}
                     </span>
                   )}
                 </div>
-                <div className="text-[11px] text-white/70">
+                <div className="text-[12px] text-white/80">
                   {formatDistanceToNowStrict(new Date(seg.created_at))} ago
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 pointer-events-auto">
+            <div className="flex items-center gap-2 pointer-events-auto shrink-0">
               {/* Screen Fit Mode Toggle (Responsive for Laptops & Desktop) */}
               <button
                 type="button"
                 onClick={cycleFitMode}
                 title={`Screen Fit: ${fitMode.toUpperCase()} (Click to toggle)`}
-                className="hidden sm:flex h-8 px-2.5 rounded-full bg-black/40 backdrop-blur-md text-white/80 hover:text-white items-center gap-1.5 text-[10px] font-bold transition border border-white/10"
+                className="hidden sm:flex h-9 px-3 rounded-full bg-black/40 backdrop-blur-md text-white/85 hover:text-white items-center gap-1.5 text-[11px] font-bold transition border border-white/15 cursor-pointer"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
                 <span className="capitalize">
-                  {fitMode === "fullscreen" ? "Full Screen" : fitMode === "cinema" ? "Cinema" : fitMode}
+                  {fitMode === "fullscreen" ? "Full" : fitMode === "cinema" ? "Cinema" : fitMode}
                 </span>
               </button>
 
@@ -470,9 +575,9 @@ export function StoryViewer({
                 type="button"
                 onClick={() => setIsPaused((p) => !p)}
                 title={isPaused ? "Play story" : "Pause story"}
-                className="w-8 h-8 rounded-full bg-black/40 backdrop-blur-md text-white/80 hover:text-white flex items-center justify-center transition border border-white/10"
+                className="w-9 h-9 rounded-full bg-black/40 backdrop-blur-md text-white/90 hover:text-white flex items-center justify-center transition border border-white/15 cursor-pointer"
               >
-                {isPaused ? <Play className="w-4 h-4 fill-current ml-0.5" /> : <Pause className="w-4 h-4" />}
+                {isPaused ? <Play className="w-4.5 h-4.5 fill-current ml-0.5" /> : <Pause className="w-4.5 h-4.5" />}
               </button>
 
               {/* Mute button (for videos) */}
@@ -481,35 +586,36 @@ export function StoryViewer({
                   type="button"
                   onClick={() => setIsMuted((m) => !m)}
                   title={isMuted ? "Unmute" : "Mute"}
-                  className="w-8 h-8 rounded-full bg-black/40 backdrop-blur-md text-white/80 hover:text-white flex items-center justify-center transition border border-white/10"
+                  className="w-9 h-9 rounded-full bg-black/40 backdrop-blur-md text-white/90 hover:text-white flex items-center justify-center transition border border-white/15 cursor-pointer"
                 >
-                  {isMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
+                  {isMuted ? <VolumeX className="w-4.5 h-4.5 text-red-400" /> : <Volume2 className="w-4.5 h-4.5" />}
                 </button>
               )}
 
-              {/* Mobile Close Button */}
+              {/* Close Button */}
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Close story viewer"
-                className="w-8 h-8 rounded-full bg-black/40 backdrop-blur-md text-white/80 hover:text-white flex items-center justify-center transition border border-white/10"
+                className="md:hidden w-9 h-9 rounded-full bg-black/40 backdrop-blur-md text-white/90 hover:text-white flex items-center justify-center transition border border-white/15 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
           </div>
 
-          {/* Media Content Surface with ambient blur to prevent zooming issues */}
+          {/* Media Content Surface with rich ambient blur backdrop */}
           <div className="absolute inset-0 grid place-items-center bg-black overflow-hidden">
-            {/* Blurred ambient background so any aspect ratio looks beautiful without clipping */}
+            {/* Blurred ambient background matching the current story */}
             {!isVideo && (
               <img
                 src={seg.image_url}
                 alt=""
                 aria-hidden
-                className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-35 scale-110 pointer-events-none select-none"
+                className="absolute inset-0 w-full h-full object-cover blur-3xl opacity-55 scale-110 pointer-events-none select-none"
               />
             )}
+            <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-black/65 pointer-events-none z-[1]" />
 
             {isVideo ? (
               <video
@@ -535,8 +641,8 @@ export function StoryViewer({
 
             {/* Story Caption Overlay */}
             {seg.caption && (
-              <div className="absolute bottom-20 inset-x-0 text-center text-white text-base md:text-lg font-semibold px-6 drop-shadow-xl z-20 pointer-events-none">
-                <span className="inline-block px-4 py-2 rounded-2xl bg-black/60 backdrop-blur-md border border-white/10">
+              <div className="absolute bottom-24 inset-x-0 text-center text-white text-base md:text-lg font-semibold px-6 drop-shadow-xl z-20 pointer-events-none">
+                <span className="inline-block px-4 py-2 rounded-2xl bg-black/60 backdrop-blur-md border border-white/15">
                   {seg.caption}
                 </span>
               </div>
@@ -555,7 +661,7 @@ export function StoryViewer({
               onPointerCancel={handlePointerCancel}
               className="w-2/5 h-full relative cursor-pointer group focus:outline-none flex items-center"
             >
-              <div className="absolute left-3 w-10 h-10 rounded-full bg-black/35 backdrop-blur-md border border-white/15 opacity-0 group-hover:opacity-80 transition-opacity flex items-center justify-center text-white pointer-events-none">
+              <div className="hidden md:flex absolute left-5 w-11 h-11 rounded-full bg-black/45 hover:bg-black/70 backdrop-blur-md border border-white/20 items-center justify-center text-white shadow-xl transition pointer-events-none">
                 <ChevronLeft className="w-6 h-6 -ml-0.5" />
               </div>
             </div>
@@ -570,75 +676,174 @@ export function StoryViewer({
               onPointerCancel={handlePointerCancel}
               className="w-3/5 h-full relative cursor-pointer group focus:outline-none flex items-center justify-end"
             >
-              <div className="absolute right-3 w-10 h-10 rounded-full bg-black/35 backdrop-blur-md border border-white/15 opacity-0 group-hover:opacity-80 transition-opacity flex items-center justify-center text-white pointer-events-none">
+              <div className="hidden md:flex absolute right-5 w-11 h-11 rounded-full bg-black/45 hover:bg-black/70 backdrop-blur-md border border-white/20 items-center justify-center text-white shadow-xl transition pointer-events-none">
                 <ChevronRight className="w-6 h-6 ml-0.5" />
               </div>
             </div>
           </div>
 
-          {/* BOTTOM INTERACTIVE BAR: Viewers Count Trigger (Owner Only) & Quick Reactions */}
+          {/* Quick Emoji Tray (toggled by Smile button in reply bar) */}
+          <AnimatePresence>
+            {!isOwner && showEmojiTray && (
+              <motion.div
+                initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.96 }}
+                transition={{ duration: 0.16 }}
+                className="absolute bottom-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-md bg-black/80 backdrop-blur-2xl border border-white/20 rounded-3xl p-3 shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="grid grid-cols-8 gap-1.5">
+                  {TRAY_EMOJIS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => {
+                        void handleQuickReaction(emoji);
+                        setShowEmojiTray(false);
+                      }}
+                      className="h-10 rounded-xl hover:bg-white/15 active:scale-90 flex items-center justify-center text-2xl transition cursor-pointer"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* BOTTOM INTERACTIVE BAR: Owner Viewers Pill OR WhatsApp-style Interactive Reply & Reaction Bar */}
           <div
-            className="absolute bottom-4 inset-x-4 z-40 pointer-events-auto flex items-center justify-between gap-3"
+            className="absolute bottom-3 inset-x-3 sm:inset-x-6 z-40 pointer-events-auto flex items-center justify-center gap-2.5"
             style={{ paddingBottom: "max(0.25rem, env(safe-area-inset-bottom))" }}
+            onClick={(e) => e.stopPropagation()}
           >
-            {/* Viewers Overlay Trigger Pill — ONLY VISIBLE TO STORY OWNER (USER 1) */}
             {isOwner ? (
               <motion.button
                 whileHover={{ scale: 1.03 }}
                 whileTap={{ scale: 0.96 }}
                 type="button"
                 onClick={() => setShowViewersOverlay(true)}
-                className="bg-black/60 hover:bg-black/80 backdrop-blur-xl border border-white/20 rounded-full py-1.5 px-3 flex items-center gap-2 shadow-xl group transition-colors"
+                className="bg-black/65 hover:bg-black/85 backdrop-blur-xl border border-white/20 rounded-full py-2 px-4 flex items-center gap-2.5 shadow-xl group transition-colors cursor-pointer"
                 title="View story viewers and analytics"
               >
-                {/* Mini avatar stack of first 3 viewers */}
                 <div className="flex -space-x-2 shrink-0">
                   {viewsData.viewers.slice(0, 3).map((v, idx) => (
                     <div
                       key={v.id || idx}
-                      className="w-6 h-6 rounded-full border-2 border-black overflow-hidden bg-secondary relative"
+                      className="w-7 h-7 rounded-full border-2 border-black overflow-hidden bg-secondary relative"
                     >
-                      <Avatar url={v.avatar_url} name={v.display_name} size={24} />
+                      <Avatar url={v.avatar_url} name={v.display_name} size={28} />
                     </div>
                   ))}
                 </div>
 
-                {/* Total Viewers Count */}
                 <div className="flex items-center gap-1.5 text-white">
-                  <Eye className="w-3.5 h-3.5 text-snap" />
-                  <span className="text-xs font-bold leading-none">
+                  <Eye className="w-4 h-4 text-snap" />
+                  <span className="text-[14px] font-bold leading-none">
                     {viewsData.totalCount} {viewsData.totalCount === 1 ? "view" : "views"}
                   </span>
-                  <ChevronUp className="w-3.5 h-3.5 text-white/60 group-hover:text-white transition-transform group-hover:-translate-y-0.5" />
+                  <ChevronUp className="w-4 h-4 text-white/70 group-hover:text-white transition-transform group-hover:-translate-y-0.5" />
                 </div>
               </motion.button>
             ) : (
-              /* Viewer (User B) Quick Reply / Info Pill (cannot see or inspect author's viewers list) */
-              <div className="text-white/70 text-xs px-3 py-1.5 rounded-full bg-black/40 backdrop-blur-xl border border-white/10 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-snap animate-pulse" />
-                <span>Story by @{group.author.handle}</span>
-              </div>
-            )}
+              <div className="w-full max-w-2xl flex flex-col gap-2">
+                {/* Mobile quick emoji reactions strip */}
+                {!replyText.trim() && !replyFocused && !showEmojiTray && (
+                  <div className="flex sm:hidden items-center justify-center gap-1.5 px-2 py-1 rounded-full bg-black/45 backdrop-blur-xl border border-white/15 w-fit mx-auto shadow-lg">
+                    {["🔥", "❤️", "😂", "😍", "😮", "👏"].map((emoji) => (
+                      <motion.button
+                        key={emoji}
+                        whileTap={{ scale: 0.78 }}
+                        type="button"
+                        onClick={() => handleQuickReaction(emoji)}
+                        className="w-9 h-9 rounded-full active:bg-white/20 flex items-center justify-center text-[22px] leading-none transition cursor-pointer"
+                        aria-label={`React ${emoji}`}
+                      >
+                        {emoji}
+                      </motion.button>
+                    ))}
+                  </div>
+                )}
 
-            {/* Quick Emoji Reaction Pill — ONLY VISIBLE TO VIEWERS, NEVER THE STORY AUTHOR */}
-            {!isOwner && (
-              <div className="bg-black/60 backdrop-blur-xl border border-white/20 rounded-full py-1 px-2 flex items-center gap-1 shadow-xl">
-                {REACTION_EMOJIS.map((emoji) => (
-                  <motion.button
-                    key={emoji}
-                    whileHover={{ scale: 1.25 }}
-                    whileTap={{ scale: 0.85 }}
+                <form
+                  onSubmit={handleSendStoryReply}
+                  className="w-full flex items-center gap-2"
+                >
+                  {/* Emoji tray trigger */}
+                  <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleQuickReaction(emoji);
-                    }}
-                    className="w-7 h-7 rounded-full hover:bg-white/10 flex items-center justify-center text-sm transition"
-                    title={`React ${emoji}`}
+                    onClick={() => setShowEmojiTray((v) => !v)}
+                    aria-label="Choose emoji reaction"
+                    className={`w-11 h-11 rounded-full backdrop-blur-xl border flex items-center justify-center transition shrink-0 cursor-pointer ${
+                      showEmojiTray
+                        ? "bg-snap text-snap-foreground border-snap"
+                        : "bg-black/50 hover:bg-black/70 text-white border-white/25"
+                    }`}
                   >
-                    {emoji}
+                    <Smile className="w-5 h-5" />
+                  </button>
+
+                  {/* Reply input pill with quick reactions inside on larger screens */}
+                  <div className="flex-1 min-w-0 h-11 rounded-full bg-black/55 backdrop-blur-xl border border-white/25 focus-within:border-white/60 flex items-center gap-1.5 pl-4 pr-2 transition">
+                    <input
+                      ref={replyInputRef}
+                      type="text"
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      onFocus={() => setReplyFocused(true)}
+                      onBlur={() => setReplyFocused(false)}
+                      placeholder="Reply to story..."
+                      className="flex-1 min-w-0 bg-transparent text-[15.5px] text-white placeholder:text-white/75 focus:outline-none"
+                    />
+
+                    {replyText.trim() ? (
+                      <button
+                        type="submit"
+                        disabled={sendingReply}
+                        aria-label="Send reply"
+                        className="w-8 h-8 rounded-full bg-snap text-snap-foreground flex items-center justify-center hover:brightness-105 active:scale-90 transition shrink-0 cursor-pointer disabled:opacity-60"
+                      >
+                        {sendingReply ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Send className="w-4 h-4 stroke-[2.5]" />
+                        )}
+                      </button>
+                    ) : (
+                      <div className="hidden sm:flex items-center gap-0.5 shrink-0">
+                        {QUICK_EMOJIS.map((emoji) => (
+                          <motion.button
+                            key={emoji}
+                            whileHover={{ scale: 1.25 }}
+                            whileTap={{ scale: 0.85 }}
+                            type="button"
+                            onClick={() => handleQuickReaction(emoji)}
+                            className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center text-lg transition cursor-pointer"
+                            title={`React ${emoji}`}
+                          >
+                            {emoji}
+                          </motion.button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Heart / Like button */}
+                  <motion.button
+                    whileTap={{ scale: 0.82 }}
+                    type="button"
+                    onClick={handleToggleHeart}
+                    aria-label="Love this story"
+                    className={`w-11 h-11 rounded-full backdrop-blur-xl border flex items-center justify-center transition shrink-0 cursor-pointer ${
+                      likedIds.has(seg.id)
+                        ? "bg-rose-500/25 border-rose-400/60 text-rose-400"
+                        : "bg-black/50 hover:bg-black/70 border-white/25 text-white"
+                    }`}
+                  >
+                    <Heart className={`w-5 h-5 ${likedIds.has(seg.id) ? "fill-rose-500 text-rose-500" : ""}`} />
                   </motion.button>
-                ))}
+                </form>
               </div>
             )}
           </div>
@@ -646,23 +851,26 @@ export function StoryViewer({
           {/* Floating Emoji Reaction Particles */}
           <div className="absolute inset-0 pointer-events-none z-50 overflow-hidden">
             <AnimatePresence>
-              {floatingEmojis.map(({ id, emoji }) => (
-                <motion.div
-                  key={id}
-                  initial={{ opacity: 1, scale: 0.6, y: 350, x: 220 }}
-                  animate={{
-                    opacity: 0,
-                    scale: 2.2,
-                    y: 120,
-                    x: 200 + (Math.random() * 60 - 30),
-                  }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 1.2, ease: "easeOut" }}
-                  className="absolute text-4xl drop-shadow-2xl"
-                >
-                  {emoji}
-                </motion.div>
-              ))}
+              {floatingEmojis.map(({ id, emoji }, idx) => {
+                const drift = ((idx % 5) - 2) * 32;
+                return (
+                  <motion.div
+                    key={id}
+                    initial={{ opacity: 1, scale: 0.7, y: 0, x: drift * 0.4 }}
+                    animate={{
+                      opacity: 0,
+                      scale: 2.1,
+                      y: -260 - (idx % 3) * 40,
+                      x: drift * 1.4,
+                    }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 1.15, ease: "easeOut" }}
+                    className="absolute bottom-28 left-1/2 -ml-5 text-4xl drop-shadow-2xl"
+                  >
+                    {emoji}
+                  </motion.div>
+                );
+              })}
             </AnimatePresence>
           </div>
 

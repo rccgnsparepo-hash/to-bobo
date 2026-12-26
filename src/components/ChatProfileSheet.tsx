@@ -26,6 +26,7 @@ import { Avatar } from "./Avatar";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { getChatPrivacyOverride, setChatPrivacyOverride } from "@/lib/privacy/privacyService";
+import { setPeerMutedLocal } from "@/lib/notifications/muteStore";
 
 type Profile = { id: string; handle: string; display_name: string; avatar_url: string | null; bio?: string | null };
 
@@ -144,6 +145,7 @@ export function ChatProfileSheet({
     if (!u.user) return;
     const nextMuted = !muted;
     setMuted(nextMuted);
+    setPeerMutedLocal(peer.id, nextMuted, true);
     if (!nextMuted) {
       const { error } = await supabase
         .from("muted_chats")
@@ -152,10 +154,10 @@ export function ChatProfileSheet({
         .eq("peer_id", peer.id);
       if (error) {
         setMuted(true);
+        setPeerMutedLocal(peer.id, true, true);
         toast.error("Failed to unmute conversation");
         return;
       }
-      window.dispatchEvent(new CustomEvent("flick:chat-mute-changed", { detail: { peerId: peer.id, muted: false } }));
       toast.success("Conversation unmuted");
     } else {
       const { error } = await supabase
@@ -163,10 +165,10 @@ export function ChatProfileSheet({
         .upsert({ owner_id: u.user.id, peer_id: peer.id });
       if (error) {
         setMuted(false);
+        setPeerMutedLocal(peer.id, false, true);
         toast.error("Failed to mute conversation");
         return;
       }
-      window.dispatchEvent(new CustomEvent("flick:chat-mute-changed", { detail: { peerId: peer.id, muted: true } }));
       toast.success("Conversation muted");
     }
   };
