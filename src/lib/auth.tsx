@@ -6,6 +6,7 @@ import {
   writePersistentAuthItem,
   removePersistentAuthItem,
 } from "@/integrations/supabase/nativeAuthStorage";
+import { cleanupBackgroundOnLogout } from "@/lib/background/backgroundManager";
 
 export type Profile = {
   id: string;
@@ -367,6 +368,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       writePersistentAuthItem(MANUAL_SIGNOUT_KEY, "1");
       sessionStorage.setItem(MANUAL_SIGNOUT_KEY, "1");
+      await cleanupBackgroundOnLogout();
       saveCachedOfflineSession(null);
       saveCachedOfflineProfile(null);
       setSessionExpired(false);

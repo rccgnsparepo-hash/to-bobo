@@ -47,6 +47,16 @@ export type AppPrefs = {
   /** Tablet optimization */
   tabletAdaptiveLayout: boolean;
   tabletSideBySideFeed: boolean;
+  /** Background services & sync */
+  backgroundSyncEnabled: boolean;
+  /** Optional persistent foreground status notification on Android */
+  backgroundOngoingStatus: boolean;
+  /** Retry deferred uploads when connectivity returns */
+  backgroundUploads: boolean;
+  /** Master toggle for social notifications (likes, follows, comments, stories, mentions) */
+  socialNotificationsEnabled: boolean;
+  /** Prefer unmetered Wi-Fi for background sync */
+  dataSavingMode: boolean;
 };
 
 export const DEFAULT_APP_PREFS: AppPrefs = {
@@ -72,6 +82,11 @@ export const DEFAULT_APP_PREFS: AppPrefs = {
   notificationsStories: true,
   tabletAdaptiveLayout: true,
   tabletSideBySideFeed: false,
+  backgroundSyncEnabled: true,
+  backgroundOngoingStatus: false,
+  backgroundUploads: true,
+  socialNotificationsEnabled: true,
+  dataSavingMode: false,
 };
 
 const KEY = "flick:app-prefs";
@@ -259,18 +274,18 @@ export function isNotificationCategoryEnabled(kind: string): boolean {
       return p.notificationsDMs;
     case "like":
     case "reaction":
-      return p.notificationsLikes;
+      return p.socialNotificationsEnabled && p.notificationsLikes;
     case "flicker":
     case "follow":
-      return p.notificationsFlickers;
+      return p.socialNotificationsEnabled && p.notificationsFlickers;
     case "comment":
     case "reply":
-      return p.notificationsComments;
+      return p.socialNotificationsEnabled && p.notificationsComments;
     case "story":
-      return p.notificationsStories;
+      return p.socialNotificationsEnabled && p.notificationsStories;
     case "tag":
     case "mention":
-      return p.allowTags;
+      return p.socialNotificationsEnabled && p.allowTags;
     case "news":
       return p.newsPopups;
     default:

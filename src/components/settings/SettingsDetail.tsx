@@ -42,6 +42,12 @@ import { Avatar } from "@/components/Avatar";
 import { useAppPrefs } from "@/lib/appPrefs";
 import { useThemeMode, useUiTheme } from "@/lib/themeMode";
 import {
+  GraffitiArrowDecal,
+  GraffitiLogo,
+  GraffitiSprayCanDecal,
+  ScrapbookLogo,
+} from "@/components/theme/ThemeChrome";
+import {
   formatDuration,
   readUsage,
   todaySeconds,
@@ -66,6 +72,7 @@ import {
 } from "@/lib/privacy/privacyService";
 import { MediaStoragePanel } from "./MediaStoragePanel";
 import { AppUpdatesPanel } from "./AppUpdatesPanel";
+import { BackgroundActivityPanel } from "./BackgroundActivityPanel";
 
 export type SettingsPanel =
   | "appearance"
@@ -79,6 +86,7 @@ export type SettingsPanel =
   | "blocked"
   | "muted"
   | "notifications"
+  | "background"
   | "tablet"
   | "hideStory"
   | "messages"
@@ -98,6 +106,7 @@ const TITLES: Record<SettingsPanel, string> = {
   blocked: "Blocked Accounts",
   muted: "Muted Chats & Accounts",
   notifications: "Notifications",
+  background: "Background Activity",
   tablet: "Flick for Tablets & PC",
   hideStory: "Hide Story From",
   messages: "Messages & Story Replies",
@@ -678,29 +687,26 @@ export function SettingsDetail({
                           : "border-border bg-card/40 hover:bg-card/70"
                       }`}
                     >
-                      <div className="h-28 rounded-xl bg-[#f4ede0] border border-[#d8cbb4] shadow-[0_2px_0_rgba(31,27,22,0.14)] p-2.5 flex flex-col gap-2 mb-3 overflow-hidden relative">
-                        <span className="absolute top-1.5 right-3 w-9 h-2.5 -rotate-6 rounded-[2px] bg-[#eab308]/80 border border-[#a16207]/25" />
-                        <div className="flex items-center gap-1.5">
-                          <span className="w-5 h-5 rounded-full bg-[#1d4ed8] border border-[#fffdf8] shadow-sm" />
-                          <span className="w-5 h-5 rounded-full bg-[#e85a4f] border border-[#fffdf8] shadow-sm" />
-                          <span className="w-5 h-5 rounded-full bg-[#eab308] border border-[#fffdf8] shadow-sm" />
+                      <div className="h-28 rounded-xl bg-[#f3ebdc] border border-[#d2c2a8] shadow-[0_2px_0_rgba(31,27,22,0.16)] p-2.5 flex flex-col justify-between mb-3 overflow-hidden relative">
+                        <span className="absolute top-1.5 right-3 w-10 h-2.5 -rotate-6 rounded-[2px] bg-[#eab308]/80 border border-[#a16207]/25" />
+                        <div className="pt-0.5 scale-[0.82] origin-left">
+                          <ScrapbookLogo compact />
                         </div>
-                        <div className="flex-1 rounded-lg bg-[#fffdf8] border border-[#d8cbb4] shadow-[2px_2px_0_rgba(31,27,22,0.12)] p-1.5 flex flex-col justify-between -rotate-[0.7deg]">
-                          <div className="space-y-1">
-                            <div className="h-1.5 w-1/2 rounded bg-[#1f1b16]" />
-                            <div className="h-1.5 w-4/5 rounded bg-[#1f1b16]/25" />
+                        <div className="rounded-lg bg-[#fffdf8] border border-[#d2c2a8] shadow-[2px_2px_0_rgba(31,27,22,0.14)] p-1.5 flex items-center justify-between -rotate-[0.8deg]">
+                          <div className="space-y-1 flex-1 pr-2">
+                            <div className="h-1.5 w-2/3 rounded bg-[#1f1b16]" />
+                            <div className="h-1.5 w-full rounded bg-[#1f1b16]/25" />
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="h-3.5 w-12 rounded-full bg-[#1d4ed8]" />
-                            <span className="h-3.5 w-8 rounded bg-[#e85a4f]/25 border border-[#e85a4f]/40" />
-                          </div>
+                          <span className="h-4 px-1.5 rounded bg-[#1d4ed8] text-[7px] font-bold text-white grid place-items-center">
+                            NOTE
+                          </span>
                         </div>
                       </div>
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="text-sm font-bold text-foreground">Scrapbook</div>
                           <div className="text-[11px] text-muted-foreground mt-0.5">
-                            Kraft paper · Cobalt, coral &amp; tape
+                            Lined paper · Cutout tiles &amp; tape
                           </div>
                         </div>
                         {uiTheme === "scrapbook" && (
@@ -709,7 +715,7 @@ export function SettingsDetail({
                       </div>
                     </button>
 
-                    {/* Theme 4: Graffiti (Asphalt Wall & Spray-Paint Pop) */}
+                    {/* Theme 4: Graffiti (Asphalt Wall, Throw-Up Logo & Spray-Paint Art) */}
                     <button
                       type="button"
                       onClick={() => {
@@ -722,28 +728,28 @@ export function SettingsDetail({
                           : "border-border bg-card/40 hover:bg-card/70"
                       }`}
                     >
-                      <div className="h-28 rounded-xl bg-[#0f0f13] border border-white/15 p-2.5 flex flex-col gap-2 mb-3 overflow-hidden relative">
+                      <div className="h-28 rounded-xl bg-[#111116] border-2 border-[#070709] shadow-[3px_3px_0_#ff3e9d] p-2.5 flex flex-col justify-between mb-3 overflow-hidden relative">
                         <span className="absolute -top-4 -left-4 w-20 h-20 rounded-full bg-[#ff6a1a]/30 blur-xl" />
-                        <span className="absolute -top-4 -right-2 w-20 h-20 rounded-full bg-[#ff3e9d]/30 blur-xl" />
-                        <span className="absolute -bottom-4 right-4 w-16 h-16 rounded-full bg-[#84f526]/25 blur-xl" />
-                        <div className="relative z-10 flex items-center gap-1.5">
-                          <span className="w-5 h-5 rounded-full bg-[#84f526] ring-2 ring-[#ff3e9d]/60" />
-                          <span className="w-5 h-5 rounded-full bg-[#ff3e9d] ring-2 ring-[#ff6a1a]/60" />
-                          <span className="w-5 h-5 rounded-full bg-[#ff6a1a] ring-2 ring-white/25" />
+                        <span className="absolute -top-4 -right-2 w-20 h-20 rounded-full bg-[#ff3e9d]/35 blur-xl" />
+                        <GraffitiArrowDecal className="absolute top-1 right-1 w-10 h-7 rotate-12 opacity-90" />
+                        <GraffitiSprayCanDecal className="absolute -bottom-2 right-1.5 w-8 h-12 -rotate-12 opacity-95" />
+                        <div className="relative z-10 pt-2 pl-1 scale-[0.8] origin-left">
+                          <GraffitiLogo compact />
                         </div>
-                        <div className="relative z-10 flex-1 rounded-lg bg-[#18181f]/95 border border-white/15 p-1.5 flex flex-col justify-between">
-                          <div className="space-y-1">
-                            <div className="h-1.5 w-1/2 rounded bg-white/85" />
-                            <div className="h-1.5 w-4/5 rounded bg-white/25" />
-                          </div>
-                          <div className="h-3.5 w-20 rounded-full bg-gradient-to-r from-[#ff6a1a] via-[#ff3e9d] to-[#84f526]" />
+                        <div className="relative z-10 flex items-center gap-1.5">
+                          <span className="px-1.5 py-0.5 rounded bg-[#84f526] text-[#070709] border border-[#070709] shadow-[2px_2px_0_#ff3e9d] text-[8px] font-black tracking-wider uppercase -rotate-1">
+                            TAG IT
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#ff6a1a] text-[#070709] border border-[#070709] text-[8px] font-black tracking-wider uppercase rotate-2">
+                            STREET
+                          </span>
                         </div>
                       </div>
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="text-sm font-bold text-foreground">Graffiti</div>
                           <div className="text-[11px] text-muted-foreground mt-0.5">
-                            Asphalt wall · Acid lime &amp; pink
+                            Throw-up fonts · Spray art &amp; brick
                           </div>
                         </div>
                         {uiTheme === "graffiti" && (
@@ -1169,6 +1175,9 @@ export function SettingsDetail({
                 ))}
               </div>
             )}
+
+            {/* ===== 4B. BACKGROUND ACTIVITY ===== */}
+            {panel === "background" && <BackgroundActivityPanel />}
 
             {/* ===== 5. FLICK FOR TABLETS & PC ===== */}
             {panel === "tablet" && (

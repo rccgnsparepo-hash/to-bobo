@@ -1,12 +1,17 @@
 package com.faratech.faraflick;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.View;
 import android.view.Window;
 import android.webkit.CookieManager;
@@ -24,15 +29,23 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import java.lang.reflect.Method;
 import java.util.List;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final String AUTH_PREFS = "flick_native_auth";
     private static final String DEVICE_PREFS = "flick_device_prefs";
     private static final String DEVICE_PREFS_KEY = "snapshot_v1";
+    private static final String BG_PREFS = "flick_background_prefs";
+
+    private FlickNetworkMonitor networkMonitor;
+    private BroadcastReceiver syncSignalReceiver;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // Ensure all notification channels exist immediately on startup
+        FlickNotificationChannels.ensureAll(getApplicationContext());
 
         // Ensure content never draws behind the Android status bar or navigation bar icons
         try {
@@ -51,24 +64,19 @@ public class MainActivity extends BridgeActivity {
                         WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
                     );
                     Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
-                    // adjustResize already shrinks the window above the soft keyboard.
-                    // Never add ime.bottom padding here or it creates a tall black gap under the composer.
                     int bottomPad = ime.bottom > 0 ? 0 : sysBars.bottom;
                     v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomPad);
                     return windowInsets;
                 });
                 ViewCompat.requestApplyInsets(content);
             }
-        } catch (Throwable ignored) {
-            // Never crash startup on OEM inset quirks
-        }
+        } catch (Throwable ignored) {}
 
         try {
             if (this.bridge != null && this.bridge.getWebView() != null) {
                 final WebView webView = this.bridge.getWebView();
                 webView.setBackgroundColor(Color.parseColor("#0A0A0A"));
 
-                // Configure persistent local app storage & smooth native media playback
                 WebSettings settings = webView.getSettings();
                 settings.setDomStorageEnabled(true);
                 settings.setDatabaseEnabled(true);
@@ -81,7 +89,6 @@ public class MainActivity extends BridgeActivity {
 
                 webView.addJavascriptInterface(new FlickAndroidBridge(), "FlickAndroid");
 
-                // Gracefully recover if Android kills the WebView renderer in low memory
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     webView.setWebViewClient(new BridgeWebViewClient(this.bridge) {
                         @Override
@@ -98,12 +105,31 @@ public class MainActivity extends BridgeActivity {
                     });
                 }
             }
-        } catch (Throwable ignored) {
-            // Never crash startup if WebView bridge is not ready yet
-        }
+        } catch (Throwable ignored) {}
 
-        // Start Faratech Services quietly in the background to keep native push connected
-        startFaratechServicesIfPermitted();
+        // Apply saved background config safely on legitimate user launch
+        applyBackgroundConfigFromPrefs();
+
+        // Battery-friendly ConnectivityManager.NetworkCallback (no polling)
+        networkMonitor = new FlickNetworkMonitor(this, connected -> {
+            dispatchJsEvent(
+                "window.dispatchEvent(new CustomEvent('flick:connectivity-restored',{detail:{connected:" +
+                (connected ? "true" : "false") + "}}));"
+            );
+        });
+        networkMonitor.register();
+
+        // Listen for internal WorkManager sync hints when WebView is alive in memory
+        syncSignalReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                dispatchJsEvent("window.dispatchEvent(new CustomEvent('flick:native-sync-request',{detail:{source:'workmanager'}}));");
+            }
+        };
+        try {
+            IntentFilter filter = new IntentFilter(FlickSyncWorker.ACTION_SYNC_SIGNAL);
+            ContextCompat.registerReceiver(this, syncSignalReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        } catch (Throwable ignored) {}
 
         // Keep Flick warm in RAM when pressing Back at the root screen instead of closing & reloading
         try {
@@ -123,15 +149,62 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {}
     }
 
-    private void startFaratechServicesIfPermitted() {
+    private void dispatchJsEvent(String script) {
         try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                int granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS);
-                if (granted != PackageManager.PERMISSION_GRANTED) {
-                    return;
-                }
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                final WebView wv = this.bridge.getWebView();
+                wv.post(() -> {
+                    try {
+                        wv.evaluateJavascript(script, null);
+                    } catch (Throwable ignored) {}
+                });
             }
-            FaratechServices.startSafely(getApplicationContext());
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean hasNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private boolean isIgnoringBatteryOptimizations() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+            } catch (Throwable ignored) {}
+        }
+        return true;
+    }
+
+    private void applyBackgroundConfigFromPrefs() {
+        try {
+            SharedPreferences prefs = getApplicationContext().getSharedPreferences(BG_PREFS, Context.MODE_PRIVATE);
+            boolean loggedIn = prefs.getBoolean("userLoggedIn", false);
+            boolean syncEnabled = prefs.getBoolean("backgroundSyncEnabled", true);
+            boolean ongoingStatus = prefs.getBoolean("ongoingStatusEnabled", false);
+            boolean dataSaving = prefs.getBoolean("dataSavingMode", false);
+
+            if (!loggedIn) {
+                FlickSyncWorker.cancelAll(getApplicationContext());
+                FaratechServices.stopSafely(getApplicationContext());
+                return;
+            }
+
+            if (syncEnabled) {
+                FlickSyncWorker.schedulePeriodicSync(getApplicationContext(), dataSaving);
+            } else {
+                FlickSyncWorker.cancelAll(getApplicationContext());
+            }
+
+            if (ongoingStatus && syncEnabled && hasNotificationPermission()) {
+                FaratechServices.startSafely(getApplicationContext());
+            } else {
+                FaratechServices.stopSafely(getApplicationContext());
+            }
         } catch (Throwable ignored) {}
     }
 
@@ -140,12 +213,7 @@ public class MainActivity extends BridgeActivity {
         super.onPause();
         try {
             CookieManager.getInstance().flush();
-            if (this.bridge != null && this.bridge.getWebView() != null) {
-                this.bridge.getWebView().evaluateJavascript(
-                    "window.dispatchEvent(new Event('flick:system-pause'));",
-                    null
-                );
-            }
+            dispatchJsEvent("window.dispatchEvent(new Event('flick:system-pause'));");
         } catch (Throwable ignored) {}
     }
 
@@ -160,18 +228,20 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
-        try {
-            if (this.bridge != null && this.bridge.getWebView() != null) {
-                this.bridge.getWebView().post(() -> {
-                    try {
-                        this.bridge.getWebView().evaluateJavascript(
-                            "window.dispatchEvent(new Event('flick:system-resume'));",
-                            null
-                        );
-                    } catch (Throwable ignored) {}
-                });
-            }
-        } catch (Throwable ignored) {}
+        dispatchJsEvent("window.dispatchEvent(new Event('flick:system-resume'));");
+    }
+
+    @Override
+    public void onDestroy() {
+        if (networkMonitor != null) {
+            networkMonitor.unregister();
+        }
+        if (syncSignalReceiver != null) {
+            try {
+                unregisterReceiver(syncSignalReceiver);
+            } catch (Throwable ignored) {}
+        }
+        super.onDestroy();
     }
 
     public class FlickAndroidBridge {
@@ -229,8 +299,101 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void setBackgroundConfig(String json) {
+            if (json == null) return;
+            try {
+                JSONObject obj = new JSONObject(json);
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences(BG_PREFS, Context.MODE_PRIVATE);
+                SharedPreferences.Editor ed = prefs.edit();
+                if (obj.has("userLoggedIn")) ed.putBoolean("userLoggedIn", obj.optBoolean("userLoggedIn", false));
+                if (obj.has("backgroundSyncEnabled")) ed.putBoolean("backgroundSyncEnabled", obj.optBoolean("backgroundSyncEnabled", true));
+                if (obj.has("ongoingStatusEnabled")) ed.putBoolean("ongoingStatusEnabled", obj.optBoolean("ongoingStatusEnabled", false));
+                if (obj.has("dataSavingMode")) ed.putBoolean("dataSavingMode", obj.optBoolean("dataSavingMode", false));
+                if (obj.has("backgroundUploads")) ed.putBoolean("backgroundUploads", obj.optBoolean("backgroundUploads", true));
+                ed.apply();
+
+                runOnUiThread(() -> applyBackgroundConfigFromPrefs());
+            } catch (Throwable ignored) {}
+        }
+
+        @JavascriptInterface
+        public String getBackgroundStatus() {
+            try {
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences(BG_PREFS, Context.MODE_PRIVATE);
+                JSONObject out = new JSONObject();
+                out.put("serviceRunning", FaratechServices.isServiceRunning());
+                out.put("notificationPermissionGranted", hasNotificationPermission());
+                out.put("ignoringBatteryOptimizations", isIgnoringBatteryOptimizations());
+                out.put("networkConnected", FlickNetworkMonitor.isConnected(getApplicationContext()));
+                out.put("backgroundSyncEnabled", prefs.getBoolean("backgroundSyncEnabled", true));
+                out.put("ongoingStatusEnabled", prefs.getBoolean("ongoingStatusEnabled", false));
+                out.put("dataSavingMode", prefs.getBoolean("dataSavingMode", false));
+                out.put("lastSyncAttemptMs", prefs.getLong("lastSyncAttemptMs", 0L));
+                out.put("androidSdk", Build.VERSION.SDK_INT);
+                return out.toString();
+            } catch (Throwable ignored) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void triggerBackgroundSync(String reason) {
+            try {
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences(BG_PREFS, Context.MODE_PRIVATE);
+                boolean dataSaving = prefs.getBoolean("dataSavingMode", false);
+                FlickSyncWorker.enqueueImmediateSync(getApplicationContext(), reason != null ? reason : "manual", dataSaving);
+            } catch (Throwable ignored) {}
+        }
+
+        @JavascriptInterface
+        public void onUserLoggedOut() {
+            try {
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences(BG_PREFS, Context.MODE_PRIVATE);
+                prefs.edit().putBoolean("userLoggedIn", false).putBoolean("ongoingStatusEnabled", false).apply();
+                FlickSyncWorker.cancelAll(getApplicationContext());
+                runOnUiThread(() -> FaratechServices.stopSafely(getApplicationContext()));
+            } catch (Throwable ignored) {}
+        }
+
+        @JavascriptInterface
+        public void openBatteryOptimizationSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Throwable ignored) {
+                    try {
+                        Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        fallback.setData(android.net.Uri.parse("package:" + getPackageName()));
+                        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(fallback);
+                    } catch (Throwable ignoredInner) {}
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                        intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    } else {
+                        intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        intent.setData(android.net.Uri.parse("package:" + getPackageName()));
+                    }
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Throwable ignored) {}
+            });
+        }
+
+        @JavascriptInterface
         public void startFaratechServices() {
-            startFaratechServicesIfPermitted();
+            runOnUiThread(() -> applyBackgroundConfigFromPrefs());
         }
 
         @JavascriptInterface

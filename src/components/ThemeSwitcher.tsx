@@ -2,6 +2,12 @@ import { Check, Moon, Sun } from "lucide-react";
 import { toast } from "sonner";
 import THEMES from "@/lib/theme";
 import { useThemeMode, useUiTheme } from "@/lib/themeMode";
+import {
+  GraffitiArrowDecal,
+  GraffitiLogo,
+  GraffitiSprayCanDecal,
+  ScrapbookLogo,
+} from "@/components/theme/ThemeChrome";
 
 export function ThemeSwitcher() {
   const { uiTheme, setUiTheme } = useUiTheme();
@@ -39,9 +45,9 @@ export function ThemeSwitcher() {
               <div
                 className={`h-24 rounded-xl mb-3 p-3 flex items-end relative overflow-hidden ${
                   isScrapbook
-                    ? "bg-[#f4ede0] border border-[#d8cbb4] shadow-[0_2px_0_rgba(31,27,22,0.14)]"
+                    ? "bg-[#f3ebdc] border border-[#d2c2a8] shadow-[0_2px_0_rgba(31,27,22,0.16)]"
                     : isGraffiti
-                      ? "bg-[#0f0f13] border border-white/15"
+                      ? "bg-[#111116] border-2 border-[#070709] shadow-[3px_3px_0_#ff3e9d]"
                       : isStudio
                         ? "bg-[#050907] border border-emerald-500/25"
                         : "bg-[#090a0c] border border-white/10"
@@ -49,20 +55,25 @@ export function ThemeSwitcher() {
               >
                 {isScrapbook && (
                   <>
-                    <span className="absolute top-2 right-3 w-8 h-2.5 -rotate-6 rounded-[2px] bg-[#eab308]/80 border border-[#b45309]/25" />
-                    <span className="absolute top-3 left-3 w-9 h-9 rounded-lg bg-[#fffdf8] border border-[#d8cbb4] shadow-sm rotate-[-3deg]" />
-                    <span className="absolute top-5 left-9 w-5 h-5 rounded-full bg-[#e85a4f] border border-[#1f1b16]/20" />
+                    <span className="absolute top-2 right-3 w-9 h-2.5 -rotate-6 rounded-[2px] bg-[#eab308]/80 border border-[#b45309]/25" />
+                    <div className="absolute top-3 left-3 scale-[0.8] origin-left">
+                      <ScrapbookLogo compact />
+                    </div>
                   </>
                 )}
                 {isGraffiti && (
                   <>
                     <span className="absolute -top-4 -left-4 w-20 h-20 rounded-full bg-[#ff6a1a]/30 blur-xl" />
                     <span className="absolute -top-4 right-0 w-20 h-20 rounded-full bg-[#ff3e9d]/30 blur-xl" />
-                    <span className="absolute bottom-0 right-4 w-16 h-16 rounded-full bg-[#84f526]/25 blur-xl" />
+                    <GraffitiArrowDecal className="absolute top-1 right-1 w-9 h-6 rotate-12 opacity-90" />
+                    <GraffitiSprayCanDecal className="absolute -bottom-2 right-1 w-7 h-10 -rotate-12 opacity-95" />
+                    <div className="absolute top-4 left-3 scale-[0.76] origin-left z-10">
+                      <GraffitiLogo compact />
+                    </div>
                   </>
                 )}
                 <span
-                  className="relative z-10 h-3.5 w-20 rounded-full shadow-sm"
+                  className="relative z-10 h-3 w-16 rounded-full shadow-sm"
                   style={{ background: t.accentGradient || t.accentHex }}
                 />
               </div>

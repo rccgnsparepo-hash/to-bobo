@@ -8,6 +8,7 @@ import { SpaceService } from "@/lib/space/spaceService";
 import type { LiveBroadcastSession, AudioRoom } from "@/lib/space/types";
 import { useAuth } from "@/lib/auth";
 import { useUiTheme } from "@/lib/themeMode";
+import { GraffitiArrowDecal } from "@/components/theme/ThemeChrome";
 
 export type StorySegment = {
   id: string;
@@ -44,7 +45,7 @@ export function StoriesBar({
 }) {
   const navigate = useNavigate();
   const { profile, session, user } = useAuth();
-  const { isStudio } = useUiTheme();
+  const { isStudio, isScrapbook, isGraffiti } = useUiTheme();
   const [groups, setGroups] = useState<StoryGroup[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -126,21 +127,52 @@ export function StoriesBar({
   }, [load, session?.access_token, user?.id]);
 
   return (
-    <div className={isStudio ? "pt-2 pb-4" : "border-b border-border"}>
-      {isStudio && (
+    <div
+      className={
+        isStudio
+          ? "pt-2 pb-4"
+          : isGraffiti
+            ? "pt-3 pb-4 border-b-2 border-[var(--gf-outline)]"
+            : isScrapbook
+              ? "pt-3 pb-4 border-b border-dashed border-border"
+              : "border-b border-border"
+      }
+    >
+      {(isStudio || isGraffiti || isScrapbook) && (
         <div className="px-4 sm:px-6 xl:px-0 mb-3 flex items-center justify-between gap-2">
-          <h2 className="font-display text-lg text-foreground">
-            Stories
-          </h2>
+          {isGraffiti ? (
+            <div className="flex items-center gap-2.5">
+              <h2 className="font-display text-2xl leading-none text-foreground -rotate-2 drop-shadow-[2px_2px_0_#ff3e9d]">
+                STORIES
+              </h2>
+              <span className="graffiti-poster-label px-2 py-0.5 text-[10px] rounded bg-[#ff6a1a] text-[#070709] border-[1.5px] border-[#070709] shadow-[2px_2px_0_#070709] rotate-2">
+                FRESH TAGS
+              </span>
+              <GraffitiArrowDecal className="hidden sm:block w-10 h-6 -rotate-6" />
+            </div>
+          ) : isScrapbook ? (
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-3xl leading-none text-foreground">Stories</h2>
+              <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-[3px] bg-[#eab308]/80 text-[#1f1b16] border border-[#1f1b16]/25 -rotate-2">
+                Pinned
+              </span>
+            </div>
+          ) : (
+            <h2 className="font-display text-lg text-foreground">Stories</h2>
+          )}
           <motion.button
             type="button"
             whileTap={{ scale: 0.88 }}
             onClick={() => void load(true)}
             aria-label="Refresh stories"
             title="Refresh stories"
-            className="w-8 h-8 rounded-full bg-secondary/70 hover:bg-secondary text-muted-foreground hover:text-snap grid place-items-center transition cursor-pointer"
+            className={`w-8 h-8 grid place-items-center transition cursor-pointer ${
+              isGraffiti
+                ? "rounded-lg bg-[#84f526] text-[#0a0f04] border-2 border-[#070709] shadow-[2px_2px_0_#ff3e9d]"
+                : "rounded-full bg-secondary/70 hover:bg-secondary text-muted-foreground hover:text-snap"
+            }`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 transition-transform duration-500 ${refreshing ? "animate-spin text-snap" : ""}`} />
+            <RefreshCw className={`w-3.5 h-3.5 transition-transform duration-500 ${refreshing ? "animate-spin" : ""}`} />
           </motion.button>
         </div>
       )}
@@ -148,7 +180,7 @@ export function StoriesBar({
         animate={{ opacity: refreshing ? 0.62 : 1 }}
         transition={{ duration: 0.22, ease: "easeOut" }}
         className={`flex gap-4 overflow-x-auto no-scrollbar items-start ${
-          isStudio ? "px-4 sm:px-6 xl:px-0 py-1" : "px-4 py-4"
+          isStudio || isGraffiti || isScrapbook ? "px-4 sm:px-6 xl:px-0 py-1" : "px-4 py-4"
         }`}
       >
         {/* Your story / Post to Story */}
@@ -173,15 +205,25 @@ export function StoriesBar({
                 <Plus className="w-3 h-3 stroke-[3]" />
               </span>
             </div>
+          ) : isGraffiti ? (
+            <div className="w-16 h-16 rounded-2xl bg-[#1a1a22] border-2 border-dashed border-[#84f526] shadow-[3px_3px_0_#ff3e9d] grid place-items-center -rotate-2 group-hover:rotate-0 transition-transform">
+              <Plus className="w-7 h-7 text-[#84f526] stroke-[2.8]" />
+            </div>
+          ) : isScrapbook ? (
+            <div className="w-16 h-16 rounded-xl bg-card border-2 border-dashed border-[#1d4ed8] shadow-[2px_2px_0_rgba(31,27,22,0.16)] grid place-items-center rotate-1 group-hover:rotate-0 transition-transform">
+              <Plus className="w-6 h-6 text-[#1d4ed8]" />
+            </div>
           ) : (
             <div className="w-16 h-16 rounded-full bg-secondary border border-dashed border-snap grid place-items-center group-hover:bg-snap/10 transition shadow-xs">
               <Plus className="w-6 h-6 text-snap group-hover:scale-110 transition-transform" />
             </div>
           )}
           <span
-            className="text-[11px] font-medium truncate max-w-[76px] text-foreground group-hover:text-snap transition"
+            className={`text-[11px] truncate max-w-[76px] text-foreground group-hover:text-snap transition ${
+              isGraffiti ? "graffiti-poster-label text-[10px]" : "font-medium"
+            }`}
           >
-            What's flickering?
+            {isGraffiti ? "TAG IT +" : "What's flickering?"}
           </span>
         </button>
 
@@ -264,10 +306,23 @@ export function StoriesBar({
             onClick={() => onView(groups, i)}
             className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer group"
           >
-            <div className={`${isStudio ? "studio-story-ring" : "story-ring"} w-16 h-16 group-hover:scale-[1.03] transition-transform`}>
-              <div className="w-full h-full rounded-full bg-background p-[2px] relative overflow-hidden">
+            <div
+              className={`${
+                isStudio
+                  ? "studio-story-ring"
+                  : isGraffiti
+                    ? "graffiti-story-ring"
+                    : "story-ring"
+              } w-16 h-16 group-hover:scale-[1.03] transition-transform`}
+            >
+              <div
+                className={`w-full h-full bg-background p-[2px] relative overflow-hidden ${
+                  isGraffiti ? "rounded-[13px]" : isScrapbook ? "rounded-[11px]" : "rounded-full"
+                }`}
+              >
                 {(() => {
                   const latest = g.segments[g.segments.length - 1];
+                  const mediaRadius = isGraffiti ? "rounded-[10px]" : isScrapbook ? "rounded-[9px]" : "rounded-full";
                   if (latest.media_type === "video" && latest.image_url) {
                     return (
                       <video
@@ -275,7 +330,7 @@ export function StoriesBar({
                         muted
                         playsInline
                         preload="metadata"
-                        className="w-full h-full rounded-full object-cover"
+                        className={`w-full h-full ${mediaRadius} object-cover`}
                         onError={(e) => {
                           (e.currentTarget as HTMLElement).style.display = "none";
                         }}
@@ -283,28 +338,30 @@ export function StoriesBar({
                     );
                   }
                   if (latest.image_url) {
-                    return <img src={latest.image_url} alt="" className="w-full h-full rounded-full object-cover" />;
+                    return <img src={latest.image_url} alt="" className={`w-full h-full ${mediaRadius} object-cover`} />;
                   }
-                  return <Avatar url={g.author.avatar_url} name={g.author.display_name} size={56} className="!rounded-full" />;
+                  return <Avatar url={g.author.avatar_url} name={g.author.display_name} size={56} className={isGraffiti || isScrapbook ? "!rounded-lg" : "!rounded-full"} />;
                 })()}
                 <div className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-background">
                   <Avatar url={g.author.avatar_url} name={g.author.display_name} size={20} className="!rounded-full" />
                 </div>
                 {g.segments.length > 1 && (
-                  <span className="absolute top-0 right-0 bg-snap text-snap-foreground text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 grid place-items-center leading-none">
+                  <span className={`absolute top-0 right-0 text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 grid place-items-center leading-none ${
+                    isGraffiti ? "bg-[#ff3e9d] text-white border border-[#070709]" : "bg-snap text-snap-foreground"
+                  }`}>
                     {g.segments.length}
                   </span>
                 )}
               </div>
             </div>
-            <span className="text-[11px] font-medium text-foreground/85 truncate max-w-[68px]">
+            <span className={`text-[11px] text-foreground/85 truncate max-w-[68px] ${isGraffiti ? "graffiti-poster-label text-[10px]" : "font-medium"}`}>
               @{g.author.handle}
             </span>
           </motion.button>
         ))}
 
-        {/* Compact inline refresh trigger on Classic / Neubrutalism bar */}
-        {!isStudio && (
+        {/* Compact inline refresh trigger on Classic bar */}
+        {!isStudio && !isGraffiti && !isScrapbook && (
           <motion.button
             type="button"
             whileTap={{ scale: 0.88 }}

@@ -53,7 +53,9 @@ import { PeepingFlickerMascot } from "./mascot/PeepingFlickerMascot";
 import { setNotchActiveUserId } from "@/lib/notchNotification";
 import { PWAInstallButton } from "./pwa/PWAInstallButton";
 import { clearThemeModeCloudUser, syncThemeModeFromCloud, useUiTheme } from "@/lib/themeMode";
-import { ensureNativeFaratechServices, syncDevicePrefsFromCloud } from "@/lib/devicePrefsSync";
+import { syncDevicePrefsFromCloud } from "@/lib/devicePrefsSync";
+import { initBackgroundManager } from "@/lib/background/backgroundManager";
+import { GraffitiLogo, GraffitiWallBackdrop, ScrapbookLogo } from "@/components/theme/ThemeChrome";
 import { ProfileSettings } from "./ProfileSettings";
 import { NearbyPulseManager } from "./location/NearbyPulseManager";
 import { isNativePlatform } from "@/lib/native/platform";
@@ -91,7 +93,7 @@ export function AppShell() {
   const [quotedPost, setQuotedPost] = useState<QuotedPostData | null>(null);
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
   const { connectionState } = useOnlinePresence();
-  const { uiTheme, isStudio, setUiTheme } = useUiTheme();
+  const { uiTheme, isStudio, isScrapbook, isGraffiti, setUiTheme } = useUiTheme();
 
   useHomeCameraSwipe();
 
@@ -162,9 +164,7 @@ export function AppShell() {
     void syncThemeModeFromCloud(user.id);
     void syncDevicePrefsFromCloud(user.id);
     const nativeApk = isNativePlatform();
-    if (nativeApk) {
-      ensureNativeFaratechServices();
-    }
+    const cleanupBackground = initBackgroundManager(user.id);
 
     // Proactive standard browser push notification permission prompt (web only)
     let webPromptTimer: number | undefined;
@@ -271,6 +271,7 @@ export function AppShell() {
       }
     };
     window.addEventListener("flick:dm-unread-updated", onDmUnreadEvent);
+    window.addEventListener("flick:dm-sync-request", loadDMs);
     window.addEventListener("focus", loadDMs);
     window.addEventListener("flick:system-resume", loadDMs);
 
@@ -307,10 +308,12 @@ export function AppShell() {
       if (nativePushTimer) window.clearTimeout(nativePushTimer);
       stopNews();
       cleanupRealtimePush();
+      cleanupBackground();
       clearInterval(dmInterval);
       window.removeEventListener("flick:notifications-updated", loadNotifs);
       window.removeEventListener("flick:app-prefs-changed", loadNotifs);
       window.removeEventListener("flick:dm-unread-updated", onDmUnreadEvent);
+      window.removeEventListener("flick:dm-sync-request", loadDMs);
       window.removeEventListener("focus", loadDMs);
       window.removeEventListener("flick:system-resume", loadDMs);
       supabase.removeChannel(notifCh);
@@ -364,7 +367,11 @@ export function AppShell() {
       {/* Persistent desktop sidebar — wide desktops ≥1280px so tablets keep the bottom dock */}
       <aside
         className={`hidden xl:flex w-[272px] shrink-0 flex-col border-r border-border p-6 h-full overflow-y-auto z-30 ${
-          isStudio ? "studio-sidebar-surface" : "bg-background"
+          isStudio
+            ? "studio-sidebar-surface"
+            : isGraffiti
+              ? "graffiti-sidebar-surface"
+              : "bg-background"
         }`}
       >
         <div className="flex items-center justify-between gap-2 mb-3">
@@ -381,6 +388,10 @@ export function AppShell() {
                   flick<span className="text-snap">.</span>
                 </span>
               </>
+            ) : isGraffiti ? (
+              <GraffitiLogo />
+            ) : isScrapbook ? (
+              <ScrapbookLogo />
             ) : (
               <span className="font-display text-3xl tracking-tight">
                 flick<span className="text-snap">.</span>
@@ -414,9 +425,11 @@ export function AppShell() {
             aria-label="Home"
             className={`flex items-center justify-start gap-3.5 px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
               pathname === "/"
-                ? isStudio
-                  ? "text-foreground font-semibold bg-accent"
-                  : "bg-secondary font-semibold"
+                ? isGraffiti
+                  ? "graffiti-nav-active font-bold"
+                  : isStudio
+                    ? "text-foreground font-semibold bg-accent"
+                    : "bg-secondary font-semibold"
                 : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
@@ -432,9 +445,11 @@ export function AppShell() {
             data-coach="coach-explore"
             className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
               pathname.startsWith("/explore")
-                ? isStudio
-                  ? "text-foreground font-semibold bg-accent"
-                  : "bg-secondary font-semibold"
+                ? isGraffiti
+                  ? "graffiti-nav-active font-bold"
+                  : isStudio
+                    ? "text-foreground font-semibold bg-accent"
+                    : "bg-secondary font-semibold"
                 : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
@@ -453,10 +468,16 @@ export function AppShell() {
               }}
               aria-label="Create: New post, Camera, or Go live"
               title="Create"
-              className="flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-full text-[15px] transition bg-snap text-snap-foreground hover:opacity-95 font-bold shadow-md shadow-snap/20 my-1 group focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer"
+              className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 text-[15px] transition font-bold my-1 group focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer ${
+                isGraffiti
+                  ? "graffiti-tag-btn rounded-xl -rotate-1"
+                  : isScrapbook
+                    ? "rounded-xl bg-[#1d4ed8] text-white border-2 border-[#1f1b16] shadow-[3px_3px_0_rgba(31,27,22,0.22)] hover:opacity-95"
+                    : "rounded-full bg-snap text-snap-foreground hover:opacity-95 shadow-md shadow-snap/20"
+              }`}
             >
-              <Plus className="w-5 h-5 shrink-0 text-snap-foreground group-hover:rotate-90 transition-transform duration-200" />
-              <span className="hidden xl:inline">Create</span>
+              <Plus className="w-5 h-5 shrink-0 group-hover:rotate-90 transition-transform duration-200" />
+              <span className="hidden xl:inline">{isGraffiti ? "DROP FLICK" : "Create"}</span>
             </button>
           )}
 
@@ -468,9 +489,11 @@ export function AppShell() {
             data-coach="coach-dm"
             className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition relative focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
               pathname.startsWith("/messages")
-                ? isStudio
-                  ? "text-foreground font-semibold bg-accent"
-                  : "bg-secondary font-semibold"
+                ? isGraffiti
+                  ? "graffiti-nav-active font-bold"
+                  : isStudio
+                    ? "text-foreground font-semibold bg-accent"
+                    : "bg-secondary font-semibold"
                 : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
@@ -491,9 +514,11 @@ export function AppShell() {
             data-coach="coach-profile"
             className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
               pathname.startsWith("/profile")
-                ? isStudio
-                  ? "text-foreground font-semibold bg-accent"
-                  : "bg-secondary font-semibold"
+                ? isGraffiti
+                  ? "graffiti-nav-active font-bold"
+                  : isStudio
+                    ? "text-foreground font-semibold bg-accent"
+                    : "bg-secondary font-semibold"
                 : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
@@ -744,6 +769,10 @@ export function AppShell() {
                       flick<span className="text-snap">.</span>
                     </span>
                   </>
+                ) : isGraffiti ? (
+                  <GraffitiLogo compact />
+                ) : isScrapbook ? (
+                  <ScrapbookLogo compact />
                 ) : (
                   <span className="font-display text-[26px] leading-none tracking-tight">
                     flick<span className="text-snap">.</span>
@@ -801,6 +830,7 @@ export function AppShell() {
             fullBleed ? "overflow-y-hidden h-full flex flex-col" : "overflow-y-auto"
           }`}
         >
+          {isGraffiti && !fullBleed && <GraffitiWallBackdrop />}
           <AnimatePresence mode="wait">
             <motion.div
               key={pathname}
@@ -808,7 +838,7 @@ export function AppShell() {
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -24 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className={`w-full min-w-0 overflow-x-hidden ${
+              className={`w-full min-w-0 overflow-x-hidden relative z-10 ${
                 fullBleed
                   ? "h-full flex flex-col flex-1 min-h-0"
                   : `w-full mx-auto max-w-[640px] md:max-w-[760px] lg:max-w-[840px] xl:max-w-none md:px-6 xl:px-10 ${chrome ? "pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] xl:pb-10" : ""}`
@@ -862,21 +892,38 @@ export function AppShell() {
                   >
                     <motion.div
                       whileTap={{ scale: 0.9 }}
-                      className={`w-[58px] h-[58px] rounded-full grid place-items-center cursor-pointer ${
+                      className={`w-[58px] h-[58px] grid place-items-center cursor-pointer ${
                         isStudio
-                          ? "btn-studio-gradient"
-                          : "shadow-[0_0_30px_rgba(180,255,80,0.5)]"
+                          ? "rounded-full btn-studio-gradient"
+                          : isGraffiti
+                            ? "rounded-2xl -rotate-3 border-2 border-[#070709] shadow-[3px_3px_0_#ff3e9d]"
+                            : isScrapbook
+                              ? "rounded-2xl rotate-2 bg-[#1d4ed8] border-2 border-[#1f1b16] shadow-[3px_3px_0_rgba(31,27,22,0.28)]"
+                              : "rounded-full shadow-[0_0_30px_rgba(180,255,80,0.5)]"
                       }`}
                       style={
-                        isStudio
+                        isStudio || isScrapbook
                           ? undefined
-                          : {
-                              background:
-                                "radial-gradient(circle at 30% 30%, oklch(0.95 0.18 130), oklch(0.7 0.22 150))",
-                            }
+                          : isGraffiti
+                            ? {
+                                background:
+                                  "linear-gradient(135deg, #ff6a1a 0%, #ff3e9d 45%, #84f526 100%)",
+                              }
+                            : {
+                                background:
+                                  "radial-gradient(circle at 30% 30%, oklch(0.95 0.18 130), oklch(0.7 0.22 150))",
+                              }
                       }
                     >
-                      <Plus className={`w-7 h-7 stroke-[2.5] ${isStudio ? "text-white" : "text-snap-foreground"}`} />
+                      <Plus
+                        className={`w-7 h-7 stroke-[2.8] ${
+                          isStudio || isScrapbook
+                            ? "text-white"
+                            : isGraffiti
+                              ? "text-[#070709]"
+                              : "text-snap-foreground"
+                        }`}
+                      />
                     </motion.div>
                     <span className="text-[11px] font-bold mt-1 text-foreground/90 tracking-tight">
                       {t.label}

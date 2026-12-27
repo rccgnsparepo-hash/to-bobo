@@ -27,6 +27,7 @@ import {
   VolumeX,
   Sun,
   Moon,
+  Zap,
 } from "lucide-react";
 import { useEffect } from "react";
 import { useAuth } from "@/lib/auth";
@@ -101,6 +102,12 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
           label: "Notifications",
           sub: !soundOn && !voiceOn ? "Muted" : "Alerts on",
           onClick: () => setPanel("notifications"),
+        },
+        {
+          icon: Zap,
+          label: "Background Activity",
+          sub: prefs.backgroundSyncEnabled ? "Sync on" : "Paused",
+          onClick: () => setPanel("background"),
         },
         { icon: Clock, label: "Time management", sub: prefs.dailyLimitMin ? `${prefs.dailyLimitMin}m limit` : "Track stats", onClick: () => setPanel("time") },
         { icon: HardDrive, label: "Media & storage", sub: "Auto-download & cache", onClick: () => setPanel("mediaStorage") },

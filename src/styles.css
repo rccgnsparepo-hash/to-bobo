@@ -207,11 +207,11 @@ html.dark[data-ui-theme="studio"] .studio-card {
   background: var(--studio-sidebar, var(--background));
 }
 
-/* ===== THEME 3: SCRAPBOOK (Warm Kraft Paper, Cutout Cobalt, Coral & Mustard Tape) ===== */
+/* ===== THEME 3: SCRAPBOOK (Warm Kraft Paper, Cutout Ransom Tiles, Cobalt, Coral & Tape) ===== */
 html.light[data-ui-theme="scrapbook"],
 html[data-ui-theme="scrapbook"] {
   color-scheme: light;
-  --background: #f4ede0;
+  --background: #f3ebdc;
   --foreground: #1f1b16;
   --card: #fffdf8;
   --card-foreground: #1f1b16;
@@ -219,81 +219,132 @@ html[data-ui-theme="scrapbook"] {
   --popover-foreground: #1f1b16;
   --primary: #1d4ed8;
   --primary-foreground: #ffffff;
-  --secondary: #ebe1cf;
+  --secondary: #e9deca;
   --secondary-foreground: #1f1b16;
-  --muted: #efe7d8;
-  --muted-foreground: #5e5346;
+  --muted: #ede3d1;
+  --muted-foreground: #5a4f42;
   --accent: #f6e3a1;
   --accent-foreground: #1f1b16;
   --destructive: #d94136;
   --destructive-foreground: #ffffff;
-  --border: #d8cbb4;
+  --border: #d2c2a8;
   --input: #fbf7ef;
   --ring: #1d4ed8;
   --snap: #1d4ed8;
   --snap-foreground: #ffffff;
+  --font-display: "Caveat", "Bricolage Grotesque", cursive;
+  --font-headline: "Caveat", "Bricolage Grotesque", cursive;
   --sb-ink: #1f1b16;
   --sb-coral: #e85a4f;
   --sb-mustard: #eab308;
   --sb-cobalt: #1d4ed8;
   --sb-teal: #0f766e;
-  --sb-shadow: rgba(31, 27, 22, 0.14);
+  --sb-tape: rgba(245, 204, 84, 0.72);
+  --sb-shadow: rgba(31, 27, 22, 0.16);
   --gradient-snap: linear-gradient(135deg, #1d4ed8 0%, #e85a4f 58%, #eab308 100%);
   --shadow-glow: 0 8px 24px -10px rgba(29, 78, 216, 0.28);
   --shadow-snap: 0 6px 18px -6px rgba(29, 78, 216, 0.34);
-  --radius: 0.9rem;
+  --radius: 0.75rem;
 }
 
 html.dark[data-ui-theme="scrapbook"] {
   color-scheme: dark;
   --background: #171310;
   --foreground: #f7efe3;
-  --card: #231d17;
+  --card: #241e18;
   --card-foreground: #f7efe3;
-  --popover: #29221b;
+  --popover: #2b231c;
   --popover-foreground: #f7efe3;
   --primary: #60a5fa;
   --primary-foreground: #0b1224;
-  --secondary: #302820;
+  --secondary: #312921;
   --secondary-foreground: #f7efe3;
-  --muted: #29221b;
+  --muted: #2a231c;
   --muted-foreground: #c4b5a0;
   --accent: #3d311b;
   --accent-foreground: #fde68a;
   --destructive: #f87171;
   --destructive-foreground: #1a0d0d;
-  --border: #3f3429;
-  --input: #2b241d;
+  --border: #43372c;
+  --input: #2c241d;
   --ring: #60a5fa;
   --snap: #60a5fa;
   --snap-foreground: #0b1224;
+  --font-display: "Caveat", "Bricolage Grotesque", cursive;
+  --font-headline: "Caveat", "Bricolage Grotesque", cursive;
   --sb-ink: #f7efe3;
   --sb-coral: #ff7a6b;
   --sb-mustard: #f5c451;
   --sb-cobalt: #60a5fa;
   --sb-teal: #2dd4bf;
-  --sb-shadow: rgba(0, 0, 0, 0.45);
+  --sb-tape: rgba(245, 196, 81, 0.45);
+  --sb-shadow: rgba(0, 0, 0, 0.5);
   --gradient-snap: linear-gradient(135deg, #60a5fa 0%, #ff7a6b 58%, #f5c451 100%);
   --shadow-glow: 0 10px 26px -10px rgba(96, 165, 250, 0.32);
   --shadow-snap: 0 8px 20px -8px rgba(96, 165, 250, 0.36);
-  --radius: 0.9rem;
+  --radius: 0.75rem;
 }
 
-/* Subtle lined/kraft dot paper canvas for Scrapbook */
-html.light[data-ui-theme="scrapbook"] body {
+/* Lined notebook / kraft paper canvas for Scrapbook */
+html.light[data-ui-theme="scrapbook"] body,
+html.light[data-ui-theme="scrapbook"] main {
+  background-color: var(--background);
   background-image:
-    radial-gradient(rgba(31, 27, 22, 0.065) 1px, transparent 1px),
-    linear-gradient(180deg, rgba(255, 253, 248, 0.45) 0%, rgba(235, 225, 207, 0.32) 100%);
-  background-size: 20px 20px, 100% 100%;
-  background-attachment: fixed;
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 29px,
+      rgba(29, 78, 216, 0.055) 30px
+    ),
+    radial-gradient(rgba(31, 27, 22, 0.06) 1px, transparent 1px);
+  background-size: 100% 30px, 22px 22px;
 }
 
-html.dark[data-ui-theme="scrapbook"] body {
+html.dark[data-ui-theme="scrapbook"] body,
+html.dark[data-ui-theme="scrapbook"] main {
+  background-color: var(--background);
   background-image:
-    radial-gradient(rgba(245, 196, 81, 0.07) 1px, transparent 1px),
-    linear-gradient(180deg, rgba(35, 29, 23, 0.35) 0%, rgba(23, 19, 16, 0.65) 100%);
-  background-size: 22px 22px, 100% 100%;
-  background-attachment: fixed;
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 29px,
+      rgba(245, 196, 81, 0.045) 30px
+    ),
+    radial-gradient(rgba(245, 196, 81, 0.065) 1px, transparent 1px);
+  background-size: 100% 30px, 22px 22px;
+}
+
+html[data-ui-theme="scrapbook"] h1,
+html[data-ui-theme="scrapbook"] h2,
+html[data-ui-theme="scrapbook"] h3,
+html[data-ui-theme="scrapbook"] .font-display {
+  font-family: "Caveat", "Bricolage Grotesque", cursive !important;
+  letter-spacing: 0.01em;
+}
+
+html[data-ui-theme="scrapbook"] .scrapbook-card {
+  position: relative;
+  background: var(--card);
+  border: 1.5px solid var(--border);
+  box-shadow: 3px 3px 0 var(--sb-shadow), 0 10px 24px -16px var(--sb-shadow);
+  border-radius: 10px;
+}
+html[data-ui-theme="scrapbook"] .scrapbook-card::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  transform: translateX(-50%) rotate(-1.5deg);
+  width: 68px;
+  height: 14px;
+  background: var(--sb-tape);
+  border: 1px solid rgba(31, 27, 22, 0.14);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+html[data-ui-theme="scrapbook"] .scrapbook-card:nth-of-type(even)::before {
+  transform: translateX(-50%) rotate(2deg);
 }
 
 html[data-ui-theme="scrapbook"] .card-glass,
@@ -302,8 +353,8 @@ html[data-ui-theme="scrapbook"] .bento-surface {
   background: var(--card);
   backdrop-filter: none;
   border: 1.5px solid var(--border);
-  box-shadow: 0 2px 0 var(--sb-shadow), 0 10px 24px -16px var(--sb-shadow);
-  border-radius: 16px;
+  box-shadow: 3px 3px 0 var(--sb-shadow);
+  border-radius: 12px;
 }
 
 html[data-ui-theme="scrapbook"] .mobile-dock-surface {
@@ -318,7 +369,7 @@ html[data-ui-theme="scrapbook"] .dm-bubble-incoming {
   color: var(--foreground);
   border: 1.5px solid var(--border);
   box-shadow: 2px 2px 0 var(--sb-shadow);
-  border-radius: 16px 16px 16px 4px;
+  border-radius: 12px 12px 12px 2px;
 }
 
 html[data-ui-theme="scrapbook"] .dm-bubble-outgoing {
@@ -326,7 +377,7 @@ html[data-ui-theme="scrapbook"] .dm-bubble-outgoing {
   color: #ffffff;
   border: 1.5px solid #1e3a8a;
   box-shadow: 2px 2px 0 var(--sb-shadow);
-  border-radius: 16px 16px 4px 16px;
+  border-radius: 12px 12px 2px 12px;
 }
 
 html.dark[data-ui-theme="scrapbook"] .dm-bubble-outgoing {
@@ -338,7 +389,8 @@ html.dark[data-ui-theme="scrapbook"] .dm-bubble-outgoing {
 html[data-ui-theme="scrapbook"] .story-ring {
   background: linear-gradient(135deg, var(--sb-cobalt) 0%, var(--sb-coral) 55%, var(--sb-mustard) 100%);
   padding: 2.5px;
-  border-radius: 9999px;
+  border-radius: 14px;
+  transform: rotate(-1.5deg);
 }
 
 html[data-ui-theme="scrapbook"] main article {
@@ -346,94 +398,219 @@ html[data-ui-theme="scrapbook"] main article {
 }
 
 html[data-ui-theme="scrapbook"] main article:hover {
-  background-color: color-mix(in srgb, var(--secondary) 55%, transparent);
+  background-color: color-mix(in srgb, var(--card) 92%, var(--accent));
 }
 
-/* ===== THEME 4: GRAFFITI (Asphalt Charcoal / Gallery Plaster & Spray-Paint Accents) ===== */
+/* ===== THEME 4: GRAFFITI (Full Street-Art Typography, Brick Wall, Spray Tags & Stickers) ===== */
 html[data-ui-theme="graffiti"],
 html.dark[data-ui-theme="graffiti"] {
   color-scheme: dark;
-  --background: #0f0f13;
-  --foreground: #f7f7fb;
-  --card: #18181f;
-  --card-foreground: #f7f7fb;
-  --popover: #1e1e27;
-  --popover-foreground: #f7f7fb;
+  --background: #111116;
+  --foreground: #f8f8fc;
+  --card: #1a1a22;
+  --card-foreground: #f8f8fc;
+  --popover: #20202a;
+  --popover-foreground: #f8f8fc;
   --primary: #84f526;
-  --primary-foreground: #0c1306;
-  --secondary: #24242f;
-  --secondary-foreground: #f7f7fb;
-  --muted: #1d1d26;
-  --muted-foreground: #a8a8ba;
-  --accent: #2c1e2e;
-  --accent-foreground: #ff85c0;
-  --destructive: #ff4567;
+  --primary-foreground: #0a0f04;
+  --secondary: #262632;
+  --secondary-foreground: #f8f8fc;
+  --muted: #1f1f29;
+  --muted-foreground: #b4b4c6;
+  --accent: #ff3e9d;
+  --accent-foreground: #ffffff;
+  --destructive: #ff3358;
   --destructive-foreground: #ffffff;
-  --border: rgba(255, 255, 255, 0.13);
-  --input: #1d1d26;
+  --border: #050507;
+  --input: #22222c;
   --ring: #84f526;
   --snap: #84f526;
-  --snap-foreground: #0c1306;
+  --snap-foreground: #0a0f04;
+  --font-display: "Permanent Marker", "Rubik Spray Paint", "Anton", sans-serif;
+  --font-headline: "Rubik Bubbles", "Permanent Marker", sans-serif;
   --gf-lime: #84f526;
   --gf-orange: #ff6a1a;
   --gf-pink: #ff3e9d;
   --gf-cyan: #22d3ee;
-  --gf-shadow: rgba(0, 0, 0, 0.55);
+  --gf-ink: #070709;
+  --gf-outline: rgba(255, 255, 255, 0.22);
+  --gf-shadow: #050507;
   --gradient-snap: linear-gradient(135deg, #ff6a1a 0%, #ff3e9d 50%, #84f526 100%);
-  --shadow-glow: 0 10px 30px -10px rgba(132, 245, 38, 0.34);
-  --shadow-snap: 0 8px 22px -8px rgba(255, 62, 157, 0.36);
-  --radius: 1rem;
+  --shadow-glow: 4px 4px 0 #ff3e9d;
+  --shadow-snap: 4px 4px 0 #070709;
+  --radius: 0.75rem;
 }
 
 html.light[data-ui-theme="graffiti"] {
   color-scheme: light;
-  --background: #f5f2eb;
-  --foreground: #141418;
+  --background: #f8ecf2;
+  --foreground: #121216;
   --card: #ffffff;
-  --card-foreground: #141418;
+  --card-foreground: #121216;
   --popover: #ffffff;
-  --popover-foreground: #141418;
-  --primary: #16a34a;
+  --popover-foreground: #121216;
+  --primary: #ff3e9d;
   --primary-foreground: #ffffff;
-  --secondary: #ece7dc;
-  --secondary-foreground: #141418;
-  --muted: #efeae0;
-  --muted-foreground: #52525b;
-  --accent: #fce7f3;
-  --accent-foreground: #9d174d;
+  --secondary: #f2dce6;
+  --secondary-foreground: #121216;
+  --muted: #f3e4eb;
+  --muted-foreground: #4c4450;
+  --accent: #84f526;
+  --accent-foreground: #0a0f04;
   --destructive: #e11d48;
   --destructive-foreground: #ffffff;
-  --border: #2c2c34;
-  --input: #f8f6f2;
-  --ring: #16a34a;
+  --border: #121216;
+  --input: #fff7fa;
+  --ring: #ff3e9d;
   --snap: #16a34a;
   --snap-foreground: #ffffff;
+  --font-display: "Permanent Marker", "Rubik Spray Paint", "Anton", sans-serif;
+  --font-headline: "Rubik Bubbles", "Permanent Marker", sans-serif;
   --gf-lime: #16a34a;
-  --gf-orange: #ea580c;
-  --gf-pink: #e11d74;
+  --gf-orange: #ff6a1a;
+  --gf-pink: #ff3e9d;
   --gf-cyan: #0891b2;
-  --gf-shadow: rgba(20, 20, 24, 0.16);
-  --gradient-snap: linear-gradient(135deg, #ea580c 0%, #e11d74 52%, #16a34a 100%);
-  --shadow-glow: 0 10px 26px -10px rgba(22, 163, 74, 0.28);
-  --shadow-snap: 0 8px 20px -8px rgba(225, 29, 116, 0.26);
-  --radius: 1rem;
+  --gf-ink: #121216;
+  --gf-outline: #121216;
+  --gf-shadow: #121216;
+  --gradient-snap: linear-gradient(135deg, #ff6a1a 0%, #ff3e9d 52%, #16a34a 100%);
+  --shadow-glow: 4px 4px 0 #121216;
+  --shadow-snap: 4px 4px 0 #121216;
+  --radius: 0.75rem;
 }
 
-/* Soft, controlled corner spray-mist ambiance so text stays crystal sharp */
-html.dark[data-ui-theme="graffiti"] body {
+/* Painted brick-wall masonry + soft corner spray-mist glows */
+html.dark[data-ui-theme="graffiti"] body,
+html.dark[data-ui-theme="graffiti"] main {
+  background-color: #111116;
   background-image:
-    radial-gradient(620px circle at 6% 0%, rgba(255, 106, 26, 0.1), transparent 60%),
-    radial-gradient(680px circle at 96% 12%, rgba(255, 62, 157, 0.11), transparent 58%),
-    radial-gradient(560px circle at 82% 96%, rgba(132, 245, 38, 0.08), transparent 60%);
+    radial-gradient(560px circle at 8% 4%, rgba(255, 106, 26, 0.16), transparent 60%),
+    radial-gradient(640px circle at 94% 12%, rgba(255, 62, 157, 0.18), transparent 58%),
+    radial-gradient(560px circle at 78% 92%, rgba(132, 245, 38, 0.14), transparent 60%),
+    url("data:image/svg+xml,%3Csvg width='88' height='44' viewBox='0 0 88 44' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 21h88v2H0zM0 43h88v1H0zM43 0h2v22h-2zM21 22h2v22h-2zM65 22h2v22h-2z' fill='%23ffffff' fill-opacity='0.045'/%3E%3C/svg%3E");
   background-attachment: fixed;
 }
 
-html.light[data-ui-theme="graffiti"] body {
+html.light[data-ui-theme="graffiti"] body,
+html.light[data-ui-theme="graffiti"] main {
+  background-color: #f8ecf2;
   background-image:
-    radial-gradient(540px circle at 8% 0%, rgba(234, 88, 12, 0.09), transparent 62%),
-    radial-gradient(620px circle at 95% 15%, rgba(225, 29, 116, 0.09), transparent 60%),
-    radial-gradient(520px circle at 80% 96%, rgba(22, 163, 74, 0.08), transparent 60%);
+    radial-gradient(540px circle at 6% 4%, rgba(255, 62, 157, 0.2), transparent 60%),
+    radial-gradient(600px circle at 96% 14%, rgba(255, 106, 26, 0.16), transparent 58%),
+    radial-gradient(520px circle at 80% 92%, rgba(132, 245, 38, 0.18), transparent 60%),
+    url("data:image/svg+xml,%3Csvg width='88' height='44' viewBox='0 0 88 44' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 21h88v2H0zM0 43h88v1H0zM43 0h2v22h-2zM21 22h2v22h-2zM65 22h2v22h-2z' fill='%23121216' fill-opacity='0.06'/%3E%3C/svg%3E");
   background-attachment: fixed;
+}
+
+/* Expressive Graffiti Logo — chunky bubble throw-up with hard ink outline & neon pop shadow */
+.graffiti-logo-text {
+  font-family: "Rubik Bubbles", "Permanent Marker", sans-serif;
+  color: #84f526;
+  -webkit-text-stroke: 1.5px #070709;
+  paint-order: stroke fill;
+  text-shadow: 3px 3px 0 #ff3e9d, 5px 5px 0 #070709;
+  transform: rotate(-3deg);
+}
+html.light[data-ui-theme="graffiti"] .graffiti-logo-text {
+  color: #16a34a;
+  -webkit-text-stroke: 1.5px #121216;
+  text-shadow: 3px 3px 0 #ff3e9d, 5px 5px 0 #121216;
+}
+.graffiti-logo-bang {
+  font-family: "Permanent Marker", sans-serif;
+  color: #ff6a1a;
+  -webkit-text-stroke: 1.2px #070709;
+  paint-order: stroke fill;
+  text-shadow: 2.5px 2.5px 0 #070709;
+  transform: rotate(8deg) translateY(-1px);
+}
+.graffiti-wall-watermark {
+  font-family: "Rubik Spray Paint", "Rubik Bubbles", sans-serif;
+  color: #ff3e9d;
+}
+
+/* Real Graffiti Typography everywhere inside the Graffiti UI */
+html[data-ui-theme="graffiti"] h1,
+html[data-ui-theme="graffiti"] h2,
+html[data-ui-theme="graffiti"] h3,
+html[data-ui-theme="graffiti"] .font-display {
+  font-family: "Permanent Marker", "Rubik Spray Paint", sans-serif !important;
+  letter-spacing: 0.025em;
+}
+
+html[data-ui-theme="graffiti"] .graffiti-poster-label {
+  font-family: "Anton", "Plus Jakarta Sans", sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+html[data-ui-theme="graffiti"] nav[aria-label="Main sidebar"] a,
+html[data-ui-theme="graffiti"] nav[aria-label="Main sidebar"] button:not(.graffiti-keep-sans) {
+  font-family: "Anton", "Plus Jakarta Sans", sans-serif;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+html[data-ui-theme="graffiti"] .graffiti-nav-active {
+  background: #84f526 !important;
+  color: #0a0f04 !important;
+  border: 2px solid #070709 !important;
+  box-shadow: 3px 3px 0 #ff3e9d !important;
+  transform: rotate(-1deg);
+}
+html.light[data-ui-theme="graffiti"] .graffiti-nav-active {
+  background: #84f526 !important;
+  color: #121216 !important;
+  border: 2px solid #121216 !important;
+  box-shadow: 3px 3px 0 #ff3e9d !important;
+}
+
+/* Graffiti Poster Feed Cards — alternating neon offset shadows & crisp ink outlines */
+html[data-ui-theme="graffiti"] .graffiti-card {
+  position: relative;
+  background: var(--card);
+  border: 2px solid var(--gf-outline);
+  box-shadow: 4px 4px 0 #ff3e9d;
+  border-radius: 14px;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+html[data-ui-theme="graffiti"] .graffiti-card:nth-of-type(3n + 2) {
+  box-shadow: 4px 4px 0 #84f526;
+}
+html[data-ui-theme="graffiti"] .graffiti-card:nth-of-type(3n) {
+  box-shadow: 4px 4px 0 #ff6a1a;
+}
+html[data-ui-theme="graffiti"] .graffiti-card:hover {
+  transform: translate(-1px, -2px);
+}
+html.dark[data-ui-theme="graffiti"] .graffiti-card {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+html[data-ui-theme="graffiti"] .graffiti-tag-btn {
+  font-family: "Anton", sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: #84f526;
+  color: #0a0f04;
+  border: 2px solid #070709;
+  box-shadow: 3px 3px 0 #ff3e9d;
+}
+html[data-ui-theme="graffiti"] .graffiti-tag-btn:hover {
+  transform: translate(-1px, -1px) rotate(-1deg);
+}
+
+html[data-ui-theme="graffiti"] .graffiti-story-ring {
+  background: linear-gradient(135deg, #ff6a1a 0%, #ff3e9d 50%, #84f526 100%);
+  padding: 3px;
+  border-radius: 18px;
+  border: 2px solid #070709;
+  box-shadow: 3px 3px 0 #070709;
+}
+
+html[data-ui-theme="graffiti"] .graffiti-sidebar-surface {
+  background: var(--background);
+  border-right: 2px solid var(--gf-outline) !important;
 }
 
 html[data-ui-theme="graffiti"] .card-glass,
@@ -441,54 +618,58 @@ html[data-ui-theme="graffiti"] .studio-card,
 html[data-ui-theme="graffiti"] .bento-surface {
   background: var(--card);
   backdrop-filter: none;
-  border: 1.5px solid var(--border);
-  box-shadow: 0 10px 28px -16px var(--gf-shadow);
-  border-radius: 18px;
+  border: 2px solid var(--gf-outline);
+  box-shadow: 4px 4px 0 #ff3e9d;
+  border-radius: 14px;
 }
 
 html[data-ui-theme="graffiti"] .mobile-dock-surface {
-  background: color-mix(in srgb, var(--card) 92%, transparent);
-  backdrop-filter: blur(14px);
-  border: 1.5px solid var(--border);
-  box-shadow: 0 12px 30px -14px var(--gf-shadow);
+  background: var(--card);
+  backdrop-filter: blur(12px);
+  border: 2px solid var(--gf-outline);
+  box-shadow: 0 4px 0 #ff3e9d, 0 10px 24px -10px rgba(0, 0, 0, 0.55);
 }
 
 html[data-ui-theme="graffiti"] .dm-bubble-incoming {
   background: var(--card);
   color: var(--foreground);
-  border: 1.5px solid var(--border);
-  box-shadow: 0 6px 18px -10px var(--gf-shadow);
-  border-radius: 18px 18px 18px 4px;
+  border: 2px solid var(--gf-outline);
+  box-shadow: 3px 3px 0 #070709;
+  border-radius: 16px 16px 16px 3px;
 }
 
 html[data-ui-theme="graffiti"] .dm-bubble-outgoing {
   background: #84f526;
-  color: #0c1306;
-  border: 1.5px solid #a8ff5e;
-  box-shadow: 0 6px 20px -10px rgba(132, 245, 38, 0.45);
-  border-radius: 18px 18px 4px 18px;
+  color: #0a0f04;
+  border: 2px solid #070709;
+  box-shadow: 3px 3px 0 #ff3e9d;
+  border-radius: 16px 16px 3px 16px;
+  font-weight: 600;
 }
 
 html.light[data-ui-theme="graffiti"] .dm-bubble-outgoing {
   background: #16a34a;
   color: #ffffff;
-  border: 1.5px solid #15803d;
-  box-shadow: 0 6px 18px -10px rgba(22, 163, 74, 0.38);
+  border: 2px solid #121216;
+  box-shadow: 3px 3px 0 #ff3e9d;
 }
 
 html[data-ui-theme="graffiti"] .story-ring {
   background: linear-gradient(135deg, var(--gf-orange) 0%, var(--gf-pink) 50%, var(--gf-lime) 100%);
   padding: 2.5px;
-  border-radius: 9999px;
+  border-radius: 16px;
+  border: 2px solid #070709;
+  box-shadow: 2.5px 2.5px 0 #070709;
 }
 
 html[data-ui-theme="graffiti"] main article {
-  border-color: var(--border);
+  border-color: var(--gf-outline);
 }
 
 html[data-ui-theme="graffiti"] main article:hover {
-  background-color: color-mix(in srgb, var(--secondary) 60%, transparent);
+  background-color: color-mix(in srgb, var(--secondary) 68%, transparent);
 }
+
 
 
 .space-cinema {

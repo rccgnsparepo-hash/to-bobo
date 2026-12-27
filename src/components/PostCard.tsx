@@ -101,7 +101,7 @@ export function PostCard({
 }) {
   const navigate = useNavigate();
   const { user, profile } = useAuth();
-  const { isStudio } = useUiTheme();
+  const { isStudio, isScrapbook, isGraffiti } = useUiTheme();
   const { isFollowingCategory, toggleFollowCategory } = useInstitutionalNews();
   const [likeCount, setLikeCount] = useState(0);
   const [liked, setLiked] = useState(false);
@@ -516,7 +516,11 @@ export function PostCard({
         className={
           isStudio
             ? "studio-card p-4 sm:p-5 transition flex flex-col gap-3.5 cursor-pointer"
-            : "px-4 py-4 border-b border-border hover:bg-secondary/20 transition flex gap-3.5 cursor-pointer"
+            : isGraffiti
+              ? "graffiti-card p-4 sm:p-5 my-3 mx-2 sm:mx-0 flex gap-3.5 cursor-pointer"
+              : isScrapbook
+                ? "scrapbook-card p-4 sm:p-5 my-3 mx-2 sm:mx-0 flex gap-3.5 cursor-pointer"
+                : "px-4 py-4 border-b border-border hover:bg-secondary/20 transition flex gap-3.5 cursor-pointer"
         }
       >
         {isStudio ? (
@@ -586,7 +590,11 @@ export function PostCard({
             <div className="flex items-center gap-1.5 text-[15.5px]">
               <Link
                 to={post.author?.handle ? `/u/${post.author.handle}` : "#"}
-                className="font-bold truncate hover:underline flex items-center gap-1.5"
+                className={`truncate hover:underline flex items-center gap-1.5 ${
+                  isGraffiti
+                    ? "graffiti-poster-label text-[17px] tracking-wide font-normal"
+                    : "font-bold"
+                }`}
               >
                 <span>{post.author?.display_name ?? "Unknown"}</span>
                 {isUserVerified(post.author?.id) && <FlickVerifiedBadge size={15} />}
