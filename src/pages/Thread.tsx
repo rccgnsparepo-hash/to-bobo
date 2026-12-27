@@ -103,6 +103,13 @@ import {
   markOutboxMessageAttempt,
 } from "@/lib/offlineManager";
 import { isPeerMuted, setPeerMutedLocal } from "@/lib/notifications/muteStore";
+import {
+  CHAT_SETTINGS_EVT,
+  getCachedChatSettings,
+  persistChatSettings,
+  saveChatSettingsLocal,
+  type CachedChatSettings,
+} from "@/lib/devicePrefsSync";
 
 type Msg = {
   id: string;
@@ -315,15 +322,40 @@ export default function ThreadPage() {
         }
       });
     const onMuteChanged = (e: Event) => {
-      const detail = (e as CustomEvent<{ peerId?: string; muted?: boolean }>).detail;
+      const detail = (e as CustomEvent<{ peerId?: string; muted?: boolean; synced?: boolean }>).detail;
       if (detail?.peerId === userId && typeof detail.muted === "boolean") {
         setChatMuted(detail.muted);
+      } else if (detail?.synced) {
+        setChatMuted(isPeerMuted(userId));
       }
     };
+    const muteCh = supabase
+      .channel(`thread-mute-sync-${user.id}-${userId}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "muted_chats", filter: `owner_id=eq.${user.id}` },
+        () => {
+          if (!alive) return;
+          void supabase
+            .from("muted_chats")
+            .select("peer_id")
+            .eq("owner_id", user.id)
+            .eq("peer_id", userId)
+            .maybeSingle()
+            .then(({ data }) => {
+              if (!alive) return;
+              const isM = Boolean(data);
+              setChatMuted(isM);
+              setPeerMutedLocal(userId, isM, true);
+            });
+        },
+      )
+      .subscribe();
     window.addEventListener("flick:chat-mute-changed", onMuteChanged);
     return () => {
       alive = false;
       window.removeEventListener("flick:chat-mute-changed", onMuteChanged);
+      void supabase.removeChannel(muteCh);
     };
   }, [user?.id, userId]);
 
@@ -594,6 +626,7 @@ export default function ThreadPage() {
     shouldScroll: false,
   });
   const loadDebounceRef = useRef<number | null>(null);
+  const settingsCleanupRef = useRef<(() => void) | null>(null);
 
   const load = async (shouldScroll = true) => {
     if (!user || !userId) return;
@@ -720,26 +753,77 @@ export default function ThreadPage() {
       .eq("id", userId)
       .maybeSingle()
       .then(({ data }) => setOther(data as Profile | null));
-    if (user)
-      supabase
-        .from("chat_settings")
-        .select("bg_url, font_scale, font_family, disappearing_seconds")
-        .eq("owner_id", user.id)
-        .eq("peer_id", userId)
-        .maybeSingle()
-        .then(({ data }) => {
-          const row = data as {
-            bg_url: string | null;
-            font_scale: number | null;
-            font_family: string | null;
-            disappearing_seconds: number | null;
-          } | null;
-          setBg(row?.bg_url ?? null);
-          setFontScale(row?.font_scale ?? 1);
-          setFontFamily(row?.font_family ?? "system");
-          setDisappearSec(row?.disappearing_seconds ?? null);
-        });
-    if (user)
+    if (user) {
+      const cached = getCachedChatSettings(userId);
+      setBg(cached.bg_url);
+      setFontScale(cached.font_scale);
+      setFontFamily(cached.font_family);
+      setDisappearSec(cached.disappearing_seconds);
+
+      const syncSettingsFromDb = () =>
+        supabase
+          .from("chat_settings")
+          .select("bg_url, font_scale, font_family, disappearing_seconds, updated_at")
+          .eq("owner_id", user.id)
+          .eq("peer_id", userId)
+          .maybeSingle()
+          .then(({ data }) => {
+            const row = data as {
+              bg_url: string | null;
+              font_scale: number | null;
+              font_family: string | null;
+              disappearing_seconds: number | null;
+              updated_at: string | null;
+            } | null;
+            if (!row) return;
+            const nextBg = row.bg_url ?? null;
+            const nextScale = row.font_scale ?? 1;
+            const nextFont = row.font_family ?? "system";
+            const nextDisappear = row.disappearing_seconds ?? null;
+            setBg(nextBg);
+            setFontScale(nextScale);
+            setFontFamily(nextFont);
+            setDisappearSec(nextDisappear);
+            saveChatSettingsLocal(
+              userId,
+              {
+                bg_url: nextBg,
+                font_scale: nextScale,
+                font_family: nextFont,
+                disappearing_seconds: nextDisappear,
+                updated_at: row.updated_at ?? new Date().toISOString(),
+              },
+              { userId: user.id, emit: false },
+            );
+          });
+
+      void syncSettingsFromDb();
+
+      const onSettingsChanged = (e: Event) => {
+        const detail = (e as CustomEvent<{ peerId?: string; settings?: CachedChatSettings }>).detail;
+        if (detail?.peerId === userId && detail.settings) {
+          setBg(detail.settings.bg_url);
+          setFontScale(detail.settings.font_scale);
+          setFontFamily(detail.settings.font_family);
+          setDisappearSec(detail.settings.disappearing_seconds);
+        }
+      };
+      window.addEventListener(CHAT_SETTINGS_EVT, onSettingsChanged);
+
+      const settingsCh = supabase
+        .channel(`thread-settings-sync-${user.id}-${userId}`)
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "chat_settings", filter: `owner_id=eq.${user.id}` },
+          (payload) => {
+            const rec = (payload.new || payload.old) as { peer_id?: string } | null;
+            if (!rec?.peer_id || rec.peer_id === userId) {
+              void syncSettingsFromDb();
+            }
+          },
+        )
+        .subscribe();
+
       supabase
         .from("blocks")
         .select("blocked_id")
@@ -747,6 +831,14 @@ export default function ThreadPage() {
         .eq("blocked_id", userId)
         .maybeSingle()
         .then(({ data }) => setBlocked(!!data));
+
+      // Clean up settings listeners when thread changes
+      const prevCleanupSettings = () => {
+        window.removeEventListener(CHAT_SETTINGS_EVT, onSettingsChanged);
+        void supabase.removeChannel(settingsCh);
+      };
+      settingsCleanupRef.current = prevCleanupSettings;
+    }
     void load(true);
     const ch = supabase
       .channel(`dm-${[user?.id, userId].sort().join("-")}`)
@@ -885,6 +977,10 @@ export default function ThreadPage() {
       if (loadDebounceRef.current) {
         window.clearTimeout(loadDebounceRef.current);
         loadDebounceRef.current = null;
+      }
+      if (settingsCleanupRef.current) {
+        settingsCleanupRef.current();
+        settingsCleanupRef.current = null;
       }
       window.removeEventListener("flick:new-message-received", onNewIncomingMessage);
       window.removeEventListener("flick:dm-messages-read", onMessagesRead);
@@ -1850,13 +1946,12 @@ export default function ThreadPage() {
       return;
     }
     const url = supabase.storage.from("media").getPublicUrl(path).data.publicUrl;
-    await supabase
-      .from("chat_settings")
-      .upsert(
-        { owner_id: user.id, peer_id: userId, bg_url: url, updated_at: new Date().toISOString() },
-        { onConflict: "owner_id,peer_id" },
-      );
     setBg(url);
+    const { error } = await persistChatSettings(user.id, userId, { bg_url: url });
+    if (error) {
+      toast.error("Wallpaper saved locally — failed to sync to cloud");
+      return;
+    }
     toast.success("Chat background updated");
   };
 
@@ -1864,20 +1959,21 @@ export default function ThreadPage() {
     setDisappearSec(sec);
     setShowTimerMenu(false);
     if (!user || !userId) return;
-    await supabase
-      .from("chat_settings")
-      .upsert(
-        {
-          owner_id: user.id,
-          peer_id: userId,
-          disappearing_seconds: sec,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "owner_id,peer_id" },
-      );
-    toast.success(
-      sec ? `Disappearing messages set to ${sec >= 3600 ? `${sec / 3600}h` : `${sec}s`}` : "Disappearing messages off",
-    );
+    const { error } = await persistChatSettings(user.id, userId, { disappearing_seconds: sec });
+    if (error) {
+      toast.error("Timer saved locally — will sync when online");
+      return;
+    }
+    const label = sec
+      ? sec >= 86400
+        ? `${sec / 86400}d`
+        : sec >= 3600
+          ? `${sec / 3600}h`
+          : sec >= 60
+            ? `${sec / 60}m`
+            : `${sec}s`
+      : null;
+    toast.success(label ? `Disappearing messages set to ${label}` : "Disappearing messages off");
   };
 
   const addReaction = (msgId: string, emoji: string) => {
@@ -2233,10 +2329,11 @@ export default function ThreadPage() {
                           setBg(null);
                           localStorage.removeItem(`flick:chat_bg:${userId}`);
                           if (user && userId) {
-                            await supabase.from("chat_settings").upsert(
-                              { owner_id: user.id, peer_id: userId, bg_url: null, updated_at: new Date().toISOString() },
-                              { onConflict: "owner_id,peer_id" },
-                            );
+                            const { error } = await persistChatSettings(user.id, userId, { bg_url: null });
+                            if (error) {
+                              toast.error("Removed locally — cloud sync failed");
+                              return;
+                            }
                           }
                           toast.success("Wallpaper reset to default");
                         }}
@@ -3304,10 +3401,7 @@ export default function ThreadPage() {
                     const v = Number(e.target.value);
                     setFontScale(v);
                     if (user && userId) {
-                      void supabase.from("chat_settings").upsert(
-                        { owner_id: user.id, peer_id: userId, font_scale: v, updated_at: new Date().toISOString() },
-                        { onConflict: "owner_id,peer_id" },
-                      );
+                      void persistChatSettings(user.id, userId, { font_scale: v });
                     }
                   }}
                   className="w-full accent-snap mt-2"
@@ -3327,10 +3421,7 @@ export default function ThreadPage() {
                     const v = e.target.value;
                     setFontFamily(v);
                     if (user && userId) {
-                      void supabase.from("chat_settings").upsert(
-                        { owner_id: user.id, peer_id: userId, font_family: v, updated_at: new Date().toISOString() },
-                        { onConflict: "owner_id,peer_id" },
-                      );
+                      void persistChatSettings(user.id, userId, { font_family: v });
                     }
                   }}
                   className="w-full mt-2 bg-secondary border border-border rounded-xl px-3 py-2 text-sm focus:outline-none"
@@ -3353,10 +3444,11 @@ export default function ThreadPage() {
                         setBg(null);
                         localStorage.removeItem(`flick:chat_bg:${userId}`);
                         if (user && userId) {
-                          await supabase.from("chat_settings").upsert(
-                            { owner_id: user.id, peer_id: userId, bg_url: null, updated_at: new Date().toISOString() },
-                            { onConflict: "owner_id,peer_id" },
-                          );
+                          const { error } = await persistChatSettings(user.id, userId, { bg_url: null });
+                          if (error) {
+                            toast.error("Removed locally — cloud sync failed");
+                            return;
+                          }
                         }
                         toast.success("Wallpaper reset to default");
                       }}
@@ -3395,10 +3487,11 @@ export default function ThreadPage() {
           setBg(null);
           localStorage.removeItem(`flick:chat_bg:${userId}`);
           if (user && userId) {
-            await supabase.from("chat_settings").upsert(
-              { owner_id: user.id, peer_id: userId, bg_url: null, updated_at: new Date().toISOString() },
-              { onConflict: "owner_id,peer_id" },
-            );
+            const { error } = await persistChatSettings(user.id, userId, { bg_url: null });
+            if (error) {
+              toast.error("Removed locally — cloud sync failed");
+              return;
+            }
           }
           toast.success("Wallpaper reset to default");
         }}

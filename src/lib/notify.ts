@@ -4,9 +4,11 @@ import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
 import { sendSmartNativeNotification } from "@/lib/notifications/smartPush";
 import { isPeerMuted } from "@/lib/notifications/muteStore";
 import { isPushCategoryEnabled } from "@/lib/notifications/pushPolicy";
+import { getAppOrigin } from "@/lib/appLinks";
 
 export type NotifyKind =
   | "post"
+  | "news"
   | "message"
   | "story"
   | "comment"
@@ -81,7 +83,7 @@ if (typeof window !== "undefined") {
 async function send(input: NotifyInput, attempts = 3): Promise<boolean> {
   for (let i = 0; i < attempts; i++) {
     try {
-      const origin = typeof window !== "undefined" ? window.location.origin : undefined;
+      const origin = getAppOrigin();
       const { error } = await supabase.functions.invoke("notify", {
         body: {
           ...input,
@@ -292,7 +294,10 @@ export async function notify(input: NotifyInput) {
         const notchKind: NotchNotificationItem["kind"] =
           sanitizedInput.kind === "reaction"
             ? "like"
-            : sanitizedInput.kind === "follow" || sanitizedInput.kind === "verification" || sanitizedInput.kind === "other"
+            : sanitizedInput.kind === "follow" ||
+                sanitizedInput.kind === "verification" ||
+                sanitizedInput.kind === "news" ||
+                sanitizedInput.kind === "other"
               ? "system"
               : sanitizedInput.kind;
 

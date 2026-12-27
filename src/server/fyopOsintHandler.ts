@@ -142,6 +142,14 @@ function buildSearchSeed(input: {
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const preParsed = (req as unknown as { body?: unknown }).body;
+  if (preParsed && typeof preParsed === "object" && !Buffer.isBuffer(preParsed)) {
+    return preParsed as Record<string, unknown>;
+  }
+  if (typeof preParsed === "string") {
+    const trimmed = preParsed.trim();
+    return trimmed ? (JSON.parse(trimmed) as Record<string, unknown>) : {};
+  }
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks: Buffer[] = [];
@@ -169,6 +177,9 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 function sendJson(res: ServerResponse, status: number, payload: unknown) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
   res.end(JSON.stringify(payload));
 }
 
@@ -876,6 +887,15 @@ export async function handleFyopOsintMiddleware(
     pathname !== "/api/osint/nearby"
   ) {
     return false;
+  }
+
+  if (req.method === "OPTIONS") {
+    res.statusCode = 204;
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.end();
+    return true;
   }
 
   if (req.method !== "POST") {

@@ -1,10 +1,16 @@
 /**
  * Unified, synchronous mute store for Flick.
- * Backed by localStorage for 0ms checks inside every notification gate
- * (notch banner, audio, smartPush, realtimeNotifications) and synced with
+ * Backed by persistent native storage (localStorage mirrored to Android SharedPreferences
+ * + unified device JSON snapshot) for 0ms checks inside every notification gate
+ * (notch banner, audio, smartPush, realtimeNotifications) and strictly synced with
  * Supabase `muted_chats` & `user_mutes` across devices/tabs.
  */
 import { supabase } from "@/integrations/supabase/client";
+import {
+  readPersistentAuthItem,
+  writePersistentAuthItem,
+} from "@/integrations/supabase/nativeAuthStorage";
+import { readDevicePrefsJson, saveMutedPeersToDeviceJson } from "@/lib/devicePrefsSync";
 
 const MUTE_EVT = "flick:chat-mute-changed";
 
@@ -18,11 +24,13 @@ function storageKey(uid: string): string {
 
 function persistLocal() {
   if (!activeUserId) return;
+  const list = Array.from(mutedPeerIds);
   try {
-    localStorage.setItem(storageKey(activeUserId), JSON.stringify(Array.from(mutedPeerIds)));
+    writePersistentAuthItem(storageKey(activeUserId), JSON.stringify(list));
   } catch {
     /* ignore storage quota */
   }
+  saveMutedPeersToDeviceJson(activeUserId, list);
 }
 
 export function setMuteStoreUser(userId: string | null) {
@@ -32,11 +40,19 @@ export function setMuteStoreUser(userId: string | null) {
   hydratedForUser = null;
   if (!userId) return;
   try {
-    const raw = localStorage.getItem(storageKey(userId));
+    const raw = readPersistentAuthItem(storageKey(userId));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
         parsed.forEach((id) => {
+          if (typeof id === "string" && id) mutedPeerIds.add(id);
+        });
+      }
+    }
+    if (mutedPeerIds.size === 0) {
+      const snap = readDevicePrefsJson();
+      if (snap.userId === userId && Array.isArray(snap.mutedPeerIds)) {
+        snap.mutedPeerIds.forEach((id) => {
           if (typeof id === "string" && id) mutedPeerIds.add(id);
         });
       }
@@ -85,6 +101,9 @@ export async function syncMutedPeersFromCloud(userId: string, force = false): Pr
       if (r?.muted_user_id) mutedPeerIds.add(r.muted_user_id);
     });
     persistLocal();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(MUTE_EVT, { detail: { synced: true } }));
+    }
   } catch {
     /* keep cached local set when offline */
   }

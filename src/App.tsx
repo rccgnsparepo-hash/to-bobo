@@ -77,11 +77,13 @@ function IntroGate() {
 }
 
 function Protected({ children }: { children: React.ReactNode }) {
-  const { session, loading } = useAuth();
+  const { session, loading, sessionExpired } = useAuth();
   if (loading) {
     return <FullPageSkeleton />;
   }
-  if (!session) return <Navigate to="/auth" replace />;
+  if (!session) {
+    return <Navigate to={sessionExpired ? "/auth?reason=expired" : "/auth"} replace />;
+  }
   return <>{children}</>;
 }
 

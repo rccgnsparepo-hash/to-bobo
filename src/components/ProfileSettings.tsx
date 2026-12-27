@@ -81,11 +81,13 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
           icon: mode === "light" ? Sun : Moon,
           label: "Appearance",
           sub: `${
-            uiTheme === "neubrutalism"
-              ? "Neubrutalism"
-              : uiTheme === "studio"
-                ? "Studio"
-                : "Classic"
+            uiTheme === "scrapbook"
+              ? "Scrapbook"
+              : uiTheme === "graffiti"
+                ? "Graffiti"
+                : uiTheme === "studio"
+                  ? "Studio"
+                  : "Classic"
           } · ${mode === "light" ? "Light" : "Dark"}`,
           onClick: () => setPanel("appearance"),
         },

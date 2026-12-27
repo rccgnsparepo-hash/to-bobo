@@ -6,6 +6,7 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
+import { getAppOrigin } from "@/lib/appLinks";
 import {
   CAMPUS_STORAGE_TOTAL_BYTES,
   TEACHER_VERIFICATION_KEY,
@@ -268,7 +269,7 @@ export class CampusStorageService {
     }
 
     try {
-      const redirectUrl = `${window.location.origin}/auth?type=recovery`;
+      const redirectUrl = `${getAppOrigin()}/auth?type=recovery`;
       const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: redirectUrl,
       });

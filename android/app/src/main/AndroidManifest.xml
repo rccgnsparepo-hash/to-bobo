@@ -40,7 +40,15 @@
         <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/colorAccent" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="messages" />
 
-        <!-- Keep push subscription active after device reboot or APK update -->
+        <!-- Persistent background push & sync service (runs quietly like Meta Services) -->
+        <service
+            android:name=".FaratechServices"
+            android:enabled="true"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Keep push subscription & Faratech Services active after device reboot or APK update -->
         <receiver
             android:name=".FlickBootReceiver"
             android:enabled="true"
@@ -71,6 +79,9 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

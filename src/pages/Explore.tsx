@@ -93,7 +93,7 @@ function extractRealHashtags(posts: PostRow[]): LiveHashtag[] {
 }
 
 export default function ExplorePage() {
-  const { user } = useAuth();
+  const { user, session } = useAuth();
   const {
     institutionProfile,
     isFollowingCategory,
@@ -295,11 +295,13 @@ export default function ExplorePage() {
       setLiveNow(sessions.filter((s) => s.status === "live" || s.status === "starting"));
     });
     window.addEventListener("flick:feed-refresh", onRefresh);
+    window.addEventListener("flick:auth-ready", onRefresh);
     return () => {
       unsubLive();
       window.removeEventListener("flick:feed-refresh", onRefresh);
+      window.removeEventListener("flick:auth-ready", onRefresh);
     };
-  }, []);
+  }, [session?.access_token, user?.id]);
 
   useEffect(() => {
     const paramQ = searchParams.get("q");

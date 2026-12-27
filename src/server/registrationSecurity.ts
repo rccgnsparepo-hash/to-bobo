@@ -84,7 +84,9 @@ export interface AccountSecurityProfile {
 // -------------------------------------------------------------
 // In-Memory & File-Persisted Security Store
 // -------------------------------------------------------------
-const PERSISTENCE_FILE = path.resolve(process.cwd(), ".flick-security-registry.json");
+const PERSISTENCE_DIR =
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME ? "/tmp" : process.cwd();
+const PERSISTENCE_FILE = path.resolve(PERSISTENCE_DIR, ".flick-security-registry.json");
 const HMAC_SECRET = process.env.SECURITY_HMAC_SECRET || "flick_shield_sec_key_v2_99482";
 
 interface StoredRegistry {
@@ -129,7 +131,7 @@ function saveRegistry() {
   try {
     fs.writeFileSync(PERSISTENCE_FILE, JSON.stringify(registry, null, 2), "utf-8");
   } catch (err) {
-    console.error("Failed to persist security registry:", err);
+    console.warn("Could not persist security registry (using in-memory store):", err);
   }
 }
 

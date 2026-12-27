@@ -368,7 +368,7 @@ export function Composer({
       };
 
       notify({
-        kind: "post",
+        kind: isInstitutionMode ? "news" : "post",
         title: isInstitutionMode
           ? `${institutionProfile?.institutionName || "Institution"} · ${categoryLabel}`
           : undefined,

@@ -1,15 +1,32 @@
 import { toast } from "sonner";
+import { isNativePlatform } from "@/lib/native/platform";
+
+const DEFAULT_PUBLIC_APP_ORIGIN = "https://itzflick.vercel.app";
+
+export const PUBLIC_APP_ORIGIN = (
+  ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PUBLIC_APP_URL || "")
+    .trim()
+    .replace(/\/+$/, "") || DEFAULT_PUBLIC_APP_ORIGIN
+);
+
+function isLocalhostHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "0.0.0.0" || h.endsWith(".localhost");
+}
 
 /**
  * Canonical embedded Flick app link helpers.
- * Ensures every shared or copied link points back to Flick itself,
- * never exposing raw backend/storage URLs to users.
+ * Ensures every shared or copied link points back to the real public Flick origin,
+ * never exposing localhost (inside the APK) or raw backend/storage URLs to users.
  */
 export function getAppOrigin(): string {
   if (typeof window !== "undefined" && window.location?.origin) {
+    if (isNativePlatform() || isLocalhostHost(window.location.hostname || "")) {
+      return PUBLIC_APP_ORIGIN;
+    }
     return window.location.origin.replace(/\/+$/, "");
   }
-  return "";
+  return PUBLIC_APP_ORIGIN;
 }
 
 export function isExternalStorageUrl(rawUrl: string | null | undefined): boolean {
@@ -51,6 +68,16 @@ export function getAnonDropShareUrl(dropId: string): string {
 export function sanitizeShareUrl(rawUrl: string | null | undefined, fallbackPath = "/"): string {
   if (!rawUrl || isExternalStorageUrl(rawUrl)) {
     return `${getAppOrigin()}${fallbackPath.startsWith("/") ? fallbackPath : `/${fallbackPath}`}`;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (isLocalhostHost(parsed.hostname)) {
+      return `${getAppOrigin()}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+  } catch {
+    if (rawUrl.startsWith("/")) {
+      return `${getAppOrigin()}${rawUrl}`;
+    }
   }
   return rawUrl;
 }

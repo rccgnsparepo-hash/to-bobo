@@ -12,15 +12,16 @@ export function ThemeSwitcher() {
       <div>
         <h3 className="font-display text-lg">Appearance</h3>
         <p className="text-sm text-muted-foreground mt-0.5">
-          Choose Flick Classic, Studio, or Neubrutalism. Saved to your account automatically.
+          Choose Classic, Studio, Scrapbook, or Graffiti. Synced to your device and account.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {THEMES.map((t) => {
           const active = uiTheme === t.id;
           const isStudio = t.id === "studio";
-          const isNeo = t.id === "neubrutalism";
+          const isScrapbook = t.id === "scrapbook";
+          const isGraffiti = t.id === "graffiti";
           return (
             <button
               key={t.id}
@@ -36,20 +37,32 @@ export function ThemeSwitcher() {
               }`}
             >
               <div
-                className={`h-24 rounded-xl mb-3 p-3 flex items-end ${
-                  isNeo
-                    ? "bg-[#fffdf5] border-2 border-[#0a0a0a] shadow-[3px_3px_0_#0a0a0a]"
-                    : isStudio
-                      ? "bg-[#050907] border border-emerald-500/25"
-                      : "bg-[#090a0c] border border-white/10"
+                className={`h-24 rounded-xl mb-3 p-3 flex items-end relative overflow-hidden ${
+                  isScrapbook
+                    ? "bg-[#f4ede0] border border-[#d8cbb4] shadow-[0_2px_0_rgba(31,27,22,0.14)]"
+                    : isGraffiti
+                      ? "bg-[#0f0f13] border border-white/15"
+                      : isStudio
+                        ? "bg-[#050907] border border-emerald-500/25"
+                        : "bg-[#090a0c] border border-white/10"
                 }`}
               >
+                {isScrapbook && (
+                  <>
+                    <span className="absolute top-2 right-3 w-8 h-2.5 -rotate-6 rounded-[2px] bg-[#eab308]/80 border border-[#b45309]/25" />
+                    <span className="absolute top-3 left-3 w-9 h-9 rounded-lg bg-[#fffdf8] border border-[#d8cbb4] shadow-sm rotate-[-3deg]" />
+                    <span className="absolute top-5 left-9 w-5 h-5 rounded-full bg-[#e85a4f] border border-[#1f1b16]/20" />
+                  </>
+                )}
+                {isGraffiti && (
+                  <>
+                    <span className="absolute -top-4 -left-4 w-20 h-20 rounded-full bg-[#ff6a1a]/30 blur-xl" />
+                    <span className="absolute -top-4 right-0 w-20 h-20 rounded-full bg-[#ff3e9d]/30 blur-xl" />
+                    <span className="absolute bottom-0 right-4 w-16 h-16 rounded-full bg-[#84f526]/25 blur-xl" />
+                  </>
+                )}
                 <span
-                  className={
-                    isNeo
-                      ? "h-4 w-16 rounded-md border-2 border-[#0a0a0a]"
-                      : "h-3 w-16 rounded-full"
-                  }
+                  className="relative z-10 h-3.5 w-20 rounded-full shadow-sm"
                   style={{ background: t.accentGradient || t.accentHex }}
                 />
               </div>

@@ -1,7 +1,9 @@
 package com.faratech.faraflick;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -12,6 +14,8 @@ import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -23,6 +27,8 @@ import java.util.List;
 
 public class MainActivity extends BridgeActivity {
     private static final String AUTH_PREFS = "flick_native_auth";
+    private static final String DEVICE_PREFS = "flick_device_prefs";
+    private static final String DEVICE_PREFS_KEY = "snapshot_v1";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -95,6 +101,38 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {
             // Never crash startup if WebView bridge is not ready yet
         }
+
+        // Start Faratech Services quietly in the background to keep native push connected
+        startFaratechServicesIfPermitted();
+
+        // Keep Flick warm in RAM when pressing Back at the root screen instead of closing & reloading
+        try {
+            getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    try {
+                        WebView wv = bridge != null ? bridge.getWebView() : null;
+                        if (wv != null && wv.canGoBack()) {
+                            wv.goBack();
+                            return;
+                        }
+                    } catch (Throwable ignored) {}
+                    moveTaskToBack(true);
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private void startFaratechServicesIfPermitted() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                int granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS);
+                if (granted != PackageManager.PERMISSION_GRANTED) {
+                    return;
+                }
+            }
+            FaratechServices.startSafely(getApplicationContext());
+        } catch (Throwable ignored) {}
     }
 
     @Override
@@ -169,6 +207,35 @@ public class MainActivity extends BridgeActivity {
                 SharedPreferences prefs = getApplicationContext().getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE);
                 prefs.edit().remove(key).apply();
             } catch (Throwable ignored) {}
+        }
+
+        @JavascriptInterface
+        public void saveDevicePrefs(String json) {
+            if (json == null) return;
+            try {
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences(DEVICE_PREFS, Context.MODE_PRIVATE);
+                prefs.edit().putString(DEVICE_PREFS_KEY, json).apply();
+            } catch (Throwable ignored) {}
+        }
+
+        @JavascriptInterface
+        public String getDevicePrefs() {
+            try {
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences(DEVICE_PREFS, Context.MODE_PRIVATE);
+                return prefs.getString(DEVICE_PREFS_KEY, null);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        @JavascriptInterface
+        public void startFaratechServices() {
+            startFaratechServicesIfPermitted();
+        }
+
+        @JavascriptInterface
+        public boolean isFaratechServiceRunning() {
+            return FaratechServices.isServiceRunning();
         }
 
         @JavascriptInterface

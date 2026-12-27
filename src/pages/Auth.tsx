@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { getAppOrigin } from "@/lib/appLinks";
 import {
   motion,
   AnimatePresence,
@@ -107,14 +108,24 @@ export default function AuthPage() {
   const [params] = useSearchParams();
   const rawNext = params.get("next") ?? "";
   const next = /^\/(?!\/)/.test(rawNext) ? rawNext : "";
+  const isExpiredRedirect = params.get("reason") === "expired";
 
-  const [mode, setMode] = useState<"signin" | "signup">("signup");
+  const [mode, setMode] = useState<"signin" | "signup">(isExpiredRedirect ? "signin" : "signup");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [handle, setHandle] = useState("");
   const [busy, setBusy] = useState(false);
   const [statusStep, setStatusStep] = useState<string>("");
-  const [feedback, setFeedback] = useState<FeedbackState>(null);
+  const [feedback, setFeedback] = useState<FeedbackState>(() =>
+    isExpiredRedirect
+      ? {
+          type: "warning",
+          title: "Session Expired",
+          message:
+            "Please sign in again to reconnect your account and load your flicks, stories, and messages.",
+        }
+      : null,
+  );
   const [isSuccessAnimated, setIsSuccessAnimated] = useState(false);
   const [successModal, setSuccessModal] = useState<{
     title: string;
@@ -339,7 +350,7 @@ export default function AuthPage() {
     setStatusStep("Registering profile & secure keys...");
     try {
       const cleanHandle = handle.trim().replace(/^@/, "").toLowerCase();
-      const returnUrl = next ? window.location.origin + next : window.location.origin;
+      const returnUrl = next ? `${getAppOrigin()}${next}` : getAppOrigin();
 
       const normalizedEmail = email.trim().toLowerCase();
       const { data, error } = await supabase.auth.signUp({
@@ -562,7 +573,7 @@ export default function AuthPage() {
     if (!cleanEmail) return;
     setResetBusy(true);
     try {
-      const redirectUrl = `${window.location.origin}/auth?type=recovery`;
+      const redirectUrl = `${getAppOrigin()}/auth?type=recovery`;
       const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: redirectUrl,
       });

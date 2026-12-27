@@ -2,6 +2,10 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
+import {
+  readPersistentAuthItem,
+  writePersistentAuthItem,
+} from "@/integrations/supabase/nativeAuthStorage";
 
 export type AppPrefs = {
   /** iOS-style in-app news banners */
@@ -134,7 +138,7 @@ export async function syncAppPrefsFromCloud(userId: string): Promise<AppPrefs> {
     if (remote) {
       const merged: AppPrefs = { ...DEFAULT_APP_PREFS, ...local, ...remote };
       try {
-        localStorage.setItem(KEY, JSON.stringify(merged));
+        writePersistentAuthItem(KEY, JSON.stringify(merged));
       } catch {
         /* noop */
       }
@@ -157,7 +161,7 @@ export function clearAppPrefsCloudUser() {
 
 export function readAppPrefs(): AppPrefs {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readPersistentAuthItem(KEY);
     return raw ? { ...DEFAULT_APP_PREFS, ...(JSON.parse(raw) as Partial<AppPrefs>) } : DEFAULT_APP_PREFS;
   } catch {
     return DEFAULT_APP_PREFS;
@@ -166,7 +170,7 @@ export function readAppPrefs(): AppPrefs {
 
 export function writeAppPrefs(p: AppPrefs, opts?: { skipCloud?: boolean }) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(p));
+    writePersistentAuthItem(KEY, JSON.stringify(p));
   } catch {
     /* noop */
   }

@@ -53,6 +53,7 @@ import { PeepingFlickerMascot } from "./mascot/PeepingFlickerMascot";
 import { setNotchActiveUserId } from "@/lib/notchNotification";
 import { PWAInstallButton } from "./pwa/PWAInstallButton";
 import { clearThemeModeCloudUser, syncThemeModeFromCloud, useUiTheme } from "@/lib/themeMode";
+import { ensureNativeFaratechServices, syncDevicePrefsFromCloud } from "@/lib/devicePrefsSync";
 import { ProfileSettings } from "./ProfileSettings";
 import { NearbyPulseManager } from "./location/NearbyPulseManager";
 import { isNativePlatform } from "@/lib/native/platform";
@@ -76,7 +77,7 @@ export function AppShell() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   useLenis(viewportRef);
   const navigate = useNavigate();
-  const { profile, signOut, user } = useAuth();
+  const { profile, signOut, user, sessionExpired } = useAuth();
   const [inboxOpen, setInboxOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [studioQuery, setStudioQuery] = useState("");
@@ -159,7 +160,11 @@ export function AppShell() {
     if (!user) return;
     void syncAppPrefsFromCloud(user.id);
     void syncThemeModeFromCloud(user.id);
+    void syncDevicePrefsFromCloud(user.id);
     const nativeApk = isNativePlatform();
+    if (nativeApk) {
+      ensureNativeFaratechServices();
+    }
 
     // Proactive standard browser push notification permission prompt (web only)
     let webPromptTimer: number | undefined;
@@ -555,21 +560,25 @@ export function AppShell() {
                 uiTheme === "classic"
                   ? "studio"
                   : uiTheme === "studio"
-                    ? "neubrutalism"
-                    : "classic";
+                    ? "scrapbook"
+                    : uiTheme === "scrapbook"
+                      ? "graffiti"
+                      : "classic";
               setUiTheme(next, { autoMode: true });
             }}
-            title="Cycle theme (Classic, Studio, Neubrutalism)"
+            title="Cycle theme (Classic, Studio, Scrapbook, Graffiti)"
             className="w-full flex items-center justify-center xl:justify-between gap-2 px-3 py-2 rounded-xl bg-secondary/60 hover:bg-secondary text-xs font-medium text-muted-foreground hover:text-foreground transition cursor-pointer"
           >
             <span className="flex items-center gap-2 min-w-0">
               <Palette className="w-3.5 h-3.5 text-snap shrink-0" />
               <span className="hidden xl:inline truncate">
-                {uiTheme === "neubrutalism"
-                  ? "Neubrutalism"
-                  : isStudio
-                    ? "Studio theme"
-                    : "Classic theme"}
+                {uiTheme === "scrapbook"
+                  ? "Scrapbook"
+                  : uiTheme === "graffiti"
+                    ? "Graffiti"
+                    : isStudio
+                      ? "Studio theme"
+                      : "Classic theme"}
               </span>
             </span>
             <span className="hidden xl:inline text-[10px] font-semibold text-snap shrink-0">
@@ -630,6 +639,18 @@ export function AppShell() {
           <div className="shrink-0 z-40 bg-amber-500/20 backdrop-blur-xl border-b border-amber-500/40 text-amber-200 text-xs py-2 px-4 flex items-center justify-center gap-2 font-semibold shadow-md">
             <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
             <span>You&rsquo;re offline &mdash; showing cached flicks</span>
+          </div>
+        )}
+        {sessionExpired && (
+          <div className="shrink-0 z-40 bg-destructive/20 backdrop-blur-xl border-b border-destructive/40 text-foreground text-xs py-2.5 px-4 flex items-center justify-center gap-3 font-semibold shadow-md">
+            <span>Your session expired &mdash; sign in again to load your feed, stories &amp; DMs.</span>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="px-3 py-1 rounded-full bg-snap text-snap-foreground text-xs font-bold cursor-pointer hover:opacity-90 transition"
+            >
+              Sign in again
+            </button>
           </div>
         )}
 

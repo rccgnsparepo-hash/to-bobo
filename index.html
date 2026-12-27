@@ -6,7 +6,15 @@
       // Apply saved theme immediately before first paint (zero flash on Web, APK, and EXE)
       try {
         var savedTheme = window.localStorage.getItem("flick:theme-mode") === "light" ? "light" : "dark";
-        var savedUiTheme = window.localStorage.getItem("flick:ui-theme") === "studio" ? "studio" : "classic";
+        var rawUiTheme = window.localStorage.getItem("flick:ui-theme");
+        var savedUiTheme =
+          rawUiTheme === "studio"
+            ? "studio"
+            : rawUiTheme === "scrapbook" || rawUiTheme === "neubrutalism"
+              ? "scrapbook"
+              : rawUiTheme === "graffiti"
+                ? "graffiti"
+                : "classic";
         document.documentElement.classList.remove("dark", "light");
         document.documentElement.classList.add(savedTheme);
         document.documentElement.setAttribute("data-ui-theme", savedUiTheme);

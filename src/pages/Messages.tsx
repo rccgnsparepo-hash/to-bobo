@@ -88,10 +88,11 @@ type StoryRow = {
 };
 
 export default function MessagesPage() {
-  const { user, profile } = useAuth();
+  const { user, profile, session } = useAuth();
   const navigate = useNavigate();
   const [people, setPeople] = useState<Profile[]>([]);
   const [loadingChats, setLoadingChats] = useState(true);
+  const [chatLoadError, setChatLoadError] = useState<string | null>(null);
   const [metaMap, setMetaMap] = useState<Record<string, ConversationMeta>>({});
   const [typingMap, setTypingMap] = useState<Record<string, boolean>>({});
   const typingTimeouts = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -385,8 +386,19 @@ export default function MessagesPage() {
 
       // Never wipe already-loaded conversations on a transient network error
       if (profilesRes.error || !profilesRes.data) {
+        setChatLoadError(
+          profilesRes.error?.message || "Could not load your conversations right now."
+        );
         return;
       }
+      if (profilesRes.data.length === 0) {
+        const { data: authCheck } = await supabase.auth.getSession();
+        if (!authCheck?.session?.access_token) {
+          setChatLoadError("Reconnect your account to load conversations.");
+          return;
+        }
+      }
+      setChatLoadError(null);
 
       const rawProfiles = [...(profilesRes.data as Profile[])];
       const messages = messagesRes.error ? null : messagesRes.data;
@@ -618,6 +630,7 @@ export default function MessagesPage() {
 
     window.addEventListener("flick:space-live-updated", onSpaceLiveUpdate);
     window.addEventListener("flick:space-rooms-updated", onSpaceLiveUpdate);
+    window.addEventListener("flick:auth-ready", onWake);
 
     return () => {
       unsubGlobalTyping();
@@ -633,12 +646,13 @@ export default function MessagesPage() {
       window.removeEventListener("flick:chat-draft-updated", refreshDrafts);
       window.removeEventListener("flick:space-live-updated", onSpaceLiveUpdate);
       window.removeEventListener("flick:space-rooms-updated", onSpaceLiveUpdate);
+      window.removeEventListener("flick:auth-ready", onWake);
       window.removeEventListener("storage", refreshDrafts);
       window.removeEventListener("online", onWake);
       document.removeEventListener("visibilitychange", onWake);
       clearInterval(interval);
     };
-  }, [user?.id]);
+  }, [user?.id, session?.access_token]);
 
   const sortedPeople = useMemo(() => {
     return [...people].sort((a, b) => {
@@ -1025,17 +1039,39 @@ export default function MessagesPage() {
               <div className="w-12 h-12 rounded-full bg-secondary/80 text-snap mx-auto grid place-items-center">
                 <Layers className="w-6 h-6" />
               </div>
-              <div className="font-bold text-sm text-foreground">No conversations yet</div>
+              <div className="font-bold text-sm text-foreground">
+                {chatLoadError ? "Couldn't load conversations" : "No conversations yet"}
+              </div>
               <p className="text-xs text-muted-foreground max-w-xs mx-auto">
-                Start a direct chat with any registered flicker!
+                {chatLoadError || "Start a direct chat with any registered flicker!"}
               </p>
-              <button
-                type="button"
-                onClick={() => setShowNewChatModal(true)}
-                className="px-4 py-2 rounded-full bg-primary text-primary-foreground font-bold text-xs hover:opacity-90 transition cursor-pointer"
-              >
-                Start New Chat
-              </button>
+              <div className="flex items-center justify-center gap-2">
+                {chatLoadError ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void loadConversations()}
+                      className="px-4 py-2 rounded-full bg-snap text-snap-foreground font-bold text-xs hover:opacity-90 transition cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                    <Link
+                      to="/auth?reason=expired"
+                      className="px-4 py-2 rounded-full bg-secondary border border-border text-foreground font-bold text-xs hover:bg-secondary/80 transition"
+                    >
+                      Sign in again
+                    </Link>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewChatModal(true)}
+                    className="px-4 py-2 rounded-full bg-primary text-primary-foreground font-bold text-xs hover:opacity-90 transition cursor-pointer"
+                  >
+                    Start New Chat
+                  </button>
+                )}
+              </div>
             </div>
           )
         ) : (
@@ -1369,18 +1405,38 @@ export default function MessagesPage() {
                 <div className="w-12 h-12 rounded-full bg-secondary/80 text-snap mx-auto grid place-items-center">
                   <MessageSquare className="w-6 h-6" />
                 </div>
-                <div className="font-bold text-sm text-foreground">No conversations yet</div>
+                <div className="font-bold text-sm text-foreground">
+                  {chatLoadError ? "Couldn't load conversations" : "No conversations yet"}
+                </div>
                 <p className="text-xs text-muted-foreground max-w-xs mx-auto">
-                  Start a direct chat with any registered flicker!
+                  {chatLoadError || "Start a direct chat with any registered flicker!"}
                 </p>
                 <div className="flex items-center justify-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowNewChatModal(true)}
-                    className="px-4 py-2 rounded-full bg-primary text-primary-foreground font-bold text-xs hover:opacity-90 transition cursor-pointer"
-                  >
-                    Start New Chat
-                  </button>
+                  {chatLoadError ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void loadConversations()}
+                        className="px-4 py-2 rounded-full bg-snap text-snap-foreground font-bold text-xs hover:opacity-90 transition cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                      <Link
+                        to="/auth?reason=expired"
+                        className="px-4 py-2 rounded-full bg-secondary border border-border text-foreground font-bold text-xs hover:bg-secondary/80 transition"
+                      >
+                        Sign in again
+                      </Link>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowNewChatModal(true)}
+                      className="px-4 py-2 rounded-full bg-primary text-primary-foreground font-bold text-xs hover:opacity-90 transition cursor-pointer"
+                    >
+                      Start New Chat
+                    </button>
+                  )}
                 </div>
               </div>
             )}

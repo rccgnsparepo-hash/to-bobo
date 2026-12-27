@@ -23,6 +23,7 @@ type AuthCtx = {
   profile: Profile | null;
   loading: boolean;
   isOffline: boolean;
+  sessionExpired: boolean;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 };
@@ -30,6 +31,27 @@ type AuthCtx = {
 const OFFLINE_SESSION_KEY = "flick:offline_auth_session";
 const OFFLINE_PROFILE_KEY = "flick:offline_auth_profile";
 const MANUAL_SIGNOUT_KEY = "flick:manual_signout";
+
+function isDefinitiveAuthRejection(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { status?: number; message?: string; name?: string; code?: string };
+  const status = typeof e.status === "number" ? e.status : 0;
+  const msg = `${e.name ?? ""} ${e.code ?? ""} ${e.message ?? ""}`.toLowerCase();
+  if (
+    msg.includes("failed to fetch") ||
+    msg.includes("networkerror") ||
+    msg.includes("network request failed") ||
+    msg.includes("load failed") ||
+    msg.includes("timeout") ||
+    msg.includes("aborted")
+  ) {
+    return false;
+  }
+  if (status === 400 || status === 401 || status === 403) return true;
+  return /invalid refresh token|refresh token not found|already used|token is expired|jwt expired|invalid jwt|bad_jwt|session_not_found|user_not_found|revoked|invalid claim|signature is invalid|authsessionmissingerror/.test(
+    msg
+  );
+}
 
 function getCachedOfflineSession(): Session | null {
   try {
@@ -72,13 +94,23 @@ function saveCachedOfflineProfile(p: Profile | null) {
   } catch {}
 }
 
+function emitAuthReady(s: Session | null) {
+  if (typeof window === "undefined" || !s?.user?.id || !s.access_token) return;
+  window.dispatchEvent(
+    new CustomEvent("flick:auth-ready", {
+      detail: { userId: s.user.id, accessToken: s.access_token },
+    })
+  );
+}
+
 const Ctx = createContext<AuthCtx | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  // Initialize synchronously with cached/native-backed credentials so cold start is never signed out
+  // Initialize synchronously with cached/native-backed credentials so cold start is instant
   const [session, setSession] = useState<Session | null>(getCachedOfflineSession);
   const [profile, setProfile] = useState<Profile | null>(getCachedOfflineProfile);
   const [loading, setLoading] = useState(() => !getCachedOfflineSession());
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== "undefined" ? !navigator.onLine : false
   );
@@ -109,28 +141,112 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let recoveringSession = false;
+    let rejectedToken = false;
+    let unmounted = false;
+
+    const handleExpiredSession = () => {
+      if (rejectedToken || unmounted) return;
+      rejectedToken = true;
+      setSessionExpired(true);
+      saveCachedOfflineSession(null);
+      saveCachedOfflineProfile(null);
+      setSession(null);
+      setProfile(null);
+      setLoading(false);
+      void supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    };
+
+    const verifyLiveSession = async (candidate: Session) => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      try {
+        const { error } = await supabase.auth.getUser(candidate.access_token);
+        if (!error) return;
+        if (!isDefinitiveAuthRejection(error)) return;
+        // Access token rejected — try one refresh before declaring the session dead
+        if (candidate.refresh_token) {
+          const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession({
+            refresh_token: candidate.refresh_token,
+          });
+          if (!refreshErr && refreshed?.session?.user && !unmounted) {
+            rejectedToken = false;
+            setSessionExpired(false);
+            setSession(refreshed.session);
+            saveCachedOfflineSession(refreshed.session);
+            emitAuthReady(refreshed.session);
+            void loadProfile(refreshed.session.user.id);
+            return;
+          }
+          if (refreshErr && !isDefinitiveAuthRejection(refreshErr)) return;
+        }
+        handleExpiredSession();
+      } catch {
+        // Transient network hiccup — keep cached session intact
+      }
+    };
 
     const tryRestoreCachedSession = async () => {
-      if (recoveringSession) return;
+      if (recoveringSession || rejectedToken || unmounted) return;
       const cached = getCachedOfflineSession();
       if (!cached) return;
-      setSession(cached);
-      const cachedP = getCachedOfflineProfile();
-      if (cachedP) setProfile(cachedP);
-      if (!cached.access_token || !cached.refresh_token || !navigator.onLine) return;
+      if (!cached.refresh_token) {
+        if (typeof navigator !== "undefined" && navigator.onLine) {
+          handleExpiredSession();
+        }
+        return;
+      }
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setSession(cached);
+        const cachedP = getCachedOfflineProfile();
+        if (cachedP) setProfile(cachedP);
+        return;
+      }
+
       recoveringSession = true;
+      let sawDefinitiveRejection = false;
       try {
-        const { data } = await supabase.auth.setSession({
-          access_token: cached.access_token,
-          refresh_token: cached.refresh_token,
-        });
-        if (data?.session?.user) {
-          setSession(data.session);
-          saveCachedOfflineSession(data.session);
-          void loadProfile(data.session.user.id);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const tokenExpired =
+          !cached.access_token || !cached.expires_at || cached.expires_at <= nowSec + 60;
+
+        let liveSession: Session | null = null;
+        if (!tokenExpired) {
+          const { data, error } = await supabase.auth.setSession({
+            access_token: cached.access_token,
+            refresh_token: cached.refresh_token,
+          });
+          if (!error && data?.session?.user) {
+            liveSession = data.session;
+          } else if (isDefinitiveAuthRejection(error)) {
+            sawDefinitiveRejection = true;
+          }
+        }
+
+        if (!liveSession) {
+          const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession({
+            refresh_token: cached.refresh_token,
+          });
+          if (!refreshErr && refreshed?.session?.user) {
+            liveSession = refreshed.session;
+          } else if (isDefinitiveAuthRejection(refreshErr)) {
+            sawDefinitiveRejection = true;
+          }
+        }
+
+        if (liveSession && !unmounted) {
+          rejectedToken = false;
+          setSessionExpired(false);
+          setSession(liveSession);
+          saveCachedOfflineSession(liveSession);
+          emitAuthReady(liveSession);
+          void loadProfile(liveSession.user.id);
+        } else if (sawDefinitiveRejection && navigator.onLine) {
+          // Server explicitly rejected both access & refresh tokens while online.
+          // Clearing the zombie session lets Protected route cleanly to /auth?reason=expired
+          // instead of trapping the user on an empty 0-flicks screen.
+          handleExpiredSession();
         }
       } catch {
-        // Keep cached session active until next online wake
+        // Keep cached session active on transient network errors
       } finally {
         recoveringSession = false;
       }
@@ -141,9 +257,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       supabase.auth.startAutoRefresh();
       void supabase.auth.getSession().then(({ data }) => {
         if (data.session) {
+          rejectedToken = false;
+          setSessionExpired(false);
           setSession(data.session);
           saveCachedOfflineSession(data.session);
-        } else {
+          emitAuthReady(data.session);
+          void verifyLiveSession(data.session);
+        } else if (!rejectedToken) {
           void tryRestoreCachedSession();
         }
       });
@@ -153,9 +273,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       supabase.auth.startAutoRefresh();
       void supabase.auth.getSession().then(({ data }) => {
         if (data.session) {
+          rejectedToken = false;
+          setSessionExpired(false);
           setSession(data.session);
           saveCachedOfflineSession(data.session);
-        } else if (readPersistentAuthItem(MANUAL_SIGNOUT_KEY) !== "1") {
+          emitAuthReady(data.session);
+        } else if (!rejectedToken && readPersistentAuthItem(MANUAL_SIGNOUT_KEY) !== "1") {
           void tryRestoreCachedSession();
         }
       });
@@ -175,43 +298,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.addEventListener("flick:system-pause", handlePause);
     document.addEventListener("visibilitychange", handleVisibility);
 
-    // 1. Listen for Supabase auth state changes
-    const { data: sub } = supabase.auth.onAuthStateChange(async (event, s) => {
+    // 1. Listen for Supabase auth state changes (never call auth methods synchronously inside callback)
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
       if (s?.user) {
+        rejectedToken = false;
         removePersistentAuthItem(MANUAL_SIGNOUT_KEY);
+        setSessionExpired(false);
         setSession(s);
         saveCachedOfflineSession(s);
-        setTimeout(() => void loadProfile(s.user.id), 0);
+        emitAuthReady(s);
+        window.setTimeout(() => void loadProfile(s.user.id), 0);
       } else if (event === "SIGNED_OUT") {
-        // NEVER kick the user out unless they explicitly tapped Sign Out.
-        // Transient token refresh hiccups on mobile/APK wake can emit SIGNED_OUT.
         const manualSignout =
           readPersistentAuthItem(MANUAL_SIGNOUT_KEY) === "1" ||
           sessionStorage.getItem(MANUAL_SIGNOUT_KEY) === "1";
         if (manualSignout) {
           removePersistentAuthItem(MANUAL_SIGNOUT_KEY);
           sessionStorage.removeItem(MANUAL_SIGNOUT_KEY);
+          setSessionExpired(false);
           setSession(null);
           setProfile(null);
           saveCachedOfflineSession(null);
           saveCachedOfflineProfile(null);
-        } else {
-          void tryRestoreCachedSession();
+        } else if (!rejectedToken) {
+          window.setTimeout(() => void tryRestoreCachedSession(), 0);
         }
       }
     });
 
-    // 2. Fetch session on app boot (never wipe cached session on transient null)
+    // 2. Fetch & verify session on app boot
     supabase.auth
       .getSession()
       .then(({ data }) => {
         if (data.session) {
+          rejectedToken = false;
           removePersistentAuthItem(MANUAL_SIGNOUT_KEY);
+          setSessionExpired(false);
           setSession(data.session);
           saveCachedOfflineSession(data.session);
+          emitAuthReady(data.session);
           if (data.session.user) {
             void loadProfile(data.session.user.id);
           }
+          void verifyLiveSession(data.session);
         } else if (readPersistentAuthItem(MANUAL_SIGNOUT_KEY) !== "1") {
           void tryRestoreCachedSession();
         }
@@ -220,10 +349,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         void tryRestoreCachedSession();
       })
       .finally(() => {
-        setLoading(false);
+        if (!unmounted) setLoading(false);
       });
 
     return () => {
+      unmounted = true;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("flick:system-resume", handleResume);
@@ -239,6 +369,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionStorage.setItem(MANUAL_SIGNOUT_KEY, "1");
       saveCachedOfflineSession(null);
       saveCachedOfflineProfile(null);
+      setSessionExpired(false);
       setSession(null);
       setProfile(null);
       await supabase.auth.signOut();
@@ -263,6 +394,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profile,
         loading,
         isOffline,
+        sessionExpired,
         signOut,
         refreshProfile,
       }}

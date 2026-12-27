@@ -9,6 +9,9 @@
     },
     "api/security/*.ts": {
       "maxDuration": 15
+    },
+    "api/osint/*.ts": {
+      "maxDuration": 25
     }
   },
   "headers": [

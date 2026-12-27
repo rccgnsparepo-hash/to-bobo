@@ -1,12 +1,16 @@
-// Theme mode ("dark" | "light") and UI Theme ("classic" | "studio" | "neubrutalism") synced per logged-in user
-// via Supabase user_settings.theme and cached in localStorage for instant zero-flash startup
-// on Web, Android APK, and Windows EXE.
+// Theme mode ("dark" | "light") and UI Theme ("classic" | "studio" | "scrapbook" | "graffiti")
+// synced per logged-in user via Supabase user_settings.theme and cached in the unified device
+// JSON prefs (mirrored to native Android SharedPreferences on APK) for zero-flash startup.
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
+import {
+  readPersistentAuthItem,
+  writePersistentAuthItem,
+} from "@/integrations/supabase/nativeAuthStorage";
 
 export type ThemeMode = "dark" | "light";
-export type UiTheme = "classic" | "studio" | "neubrutalism";
+export type UiTheme = "classic" | "studio" | "scrapbook" | "graffiti";
 
 export const THEME_MODE_KEY = "flick:theme-mode";
 export const UI_THEME_KEY = "flick:ui-theme";
@@ -20,20 +24,21 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
 }
 
-function normalizeThemeMode(raw: unknown): ThemeMode {
+export function normalizeThemeMode(raw: unknown): ThemeMode {
   return raw === "light" ? "light" : "dark";
 }
 
-function normalizeUiTheme(raw: unknown): UiTheme {
+export function normalizeUiTheme(raw: unknown): UiTheme {
   if (raw === "studio") return "studio";
-  if (raw === "neubrutalism") return "neubrutalism";
+  if (raw === "scrapbook" || raw === "neubrutalism") return "scrapbook";
+  if (raw === "graffiti") return "graffiti";
   return "classic";
 }
 
 export function getThemeMode(): ThemeMode {
   if (typeof window === "undefined") return "dark";
   try {
-    return normalizeThemeMode(window.localStorage.getItem(THEME_MODE_KEY));
+    return normalizeThemeMode(readPersistentAuthItem(THEME_MODE_KEY));
   } catch {
     return "dark";
   }
@@ -42,9 +47,30 @@ export function getThemeMode(): ThemeMode {
 export function getUiTheme(): UiTheme {
   if (typeof window === "undefined") return "classic";
   try {
-    return normalizeUiTheme(window.localStorage.getItem(UI_THEME_KEY));
+    const raw = readPersistentAuthItem(UI_THEME_KEY);
+    if (raw === "neubrutalism") {
+      try {
+        writePersistentAuthItem(UI_THEME_KEY, "scrapbook");
+      } catch {
+        /* ignore */
+      }
+    }
+    return normalizeUiTheme(raw);
   } catch {
     return "classic";
+  }
+}
+
+export function getThemeMetaColor(mode: ThemeMode, uiTheme: UiTheme): string {
+  switch (uiTheme) {
+    case "scrapbook":
+      return mode === "light" ? "#f4ede0" : "#171310";
+    case "graffiti":
+      return mode === "light" ? "#f5f2eb" : "#0f0f13";
+    case "studio":
+      return mode === "light" ? "#eef4f0" : "#050907";
+    default:
+      return mode === "light" ? "#ffffff" : "#090a0c";
   }
 }
 
@@ -59,19 +85,7 @@ export function applyThemeModeToDOM(mode: ThemeMode, uiTheme?: UiTheme) {
 
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) {
-    const color =
-      activeUi === "neubrutalism"
-        ? mode === "light"
-          ? "#fffdf5"
-          : "#121212"
-        : activeUi === "studio"
-          ? mode === "light"
-            ? "#eef4f0"
-            : "#050907"
-          : mode === "light"
-            ? "#ffffff"
-            : "#090a0c";
-    themeMeta.setAttribute("content", color);
+    themeMeta.setAttribute("content", getThemeMetaColor(mode, activeUi));
   }
 }
 
@@ -123,7 +137,7 @@ export function setThemeMode(mode: ThemeMode, opts?: { skipCloud?: boolean }) {
   const normalized = normalizeThemeMode(mode);
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(THEME_MODE_KEY, normalized);
+      writePersistentAuthItem(THEME_MODE_KEY, normalized);
     } catch {
       /* noop */
     }
@@ -141,20 +155,20 @@ export function setUiTheme(uiTheme: UiTheme, opts?: { skipCloud?: boolean; autoM
   const normalized = normalizeUiTheme(uiTheme);
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(UI_THEME_KEY, normalized);
+      writePersistentAuthItem(UI_THEME_KEY, normalized);
     } catch {
       /* noop */
     }
   }
   const nextMode: ThemeMode = opts?.autoMode
-    ? normalized === "neubrutalism"
+    ? normalized === "scrapbook"
       ? "light"
       : "dark"
     : getThemeMode();
 
   if (opts?.autoMode && typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(THEME_MODE_KEY, nextMode);
+      writePersistentAuthItem(THEME_MODE_KEY, nextMode);
     } catch {
       /* noop */
     }
@@ -187,21 +201,27 @@ export async function syncThemeModeFromCloud(userId: string): Promise<ThemeMode>
     const remoteMode = themeObj?.mode;
     const remoteUi = themeObj?.ui_theme;
 
+    const validRemoteUi =
+      remoteUi === "studio" ||
+      remoteUi === "classic" ||
+      remoteUi === "scrapbook" ||
+      remoteUi === "graffiti" ||
+      remoteUi === "neubrutalism";
+
     const resolvedMode: ThemeMode =
       remoteMode === "light" || remoteMode === "dark" ? remoteMode : localMode;
-    const resolvedUi: UiTheme =
-      remoteUi === "studio" || remoteUi === "classic" || remoteUi === "neubrutalism"
-        ? remoteUi
-        : localUi;
+    const resolvedUi: UiTheme = validRemoteUi ? normalizeUiTheme(remoteUi) : localUi;
 
-    if (remoteUi === "studio" || remoteUi === "classic" || remoteUi === "neubrutalism") {
+    if (validRemoteUi) {
       setUiTheme(resolvedUi, { skipCloud: true });
     }
     if (remoteMode === "light" || remoteMode === "dark") {
       setThemeMode(resolvedMode, { skipCloud: true });
     }
 
-    if (!remoteMode && !remoteUi && (localMode === "light" || localUi !== "classic")) {
+    if (remoteUi === "neubrutalism") {
+      scheduleCloudSave({ mode: resolvedMode, ui_theme: "scrapbook" });
+    } else if (!remoteMode && !remoteUi && (localMode === "light" || localUi !== "classic")) {
       scheduleCloudSave({ mode: localMode, ui_theme: localUi });
     }
 
@@ -286,7 +306,8 @@ export function useUiTheme() {
     uiTheme,
     isStudio: uiTheme === "studio",
     isClassic: uiTheme === "classic",
-    isNeubrutalism: uiTheme === "neubrutalism",
+    isScrapbook: uiTheme === "scrapbook",
+    isGraffiti: uiTheme === "graffiti",
     setUiTheme: updateUiTheme,
   };
 }

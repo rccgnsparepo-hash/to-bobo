@@ -13,7 +13,7 @@ import {
   banAccountCluster,
   canonicalizeEmail,
   type IdentitySignals,
-} from "./registrationSecurity";
+} from "./registrationSecurity.js";
 
 function parseJsonBody<T = any>(req: IncomingMessage): Promise<T> {
   const preParsed = (req as unknown as { body?: unknown }).body;

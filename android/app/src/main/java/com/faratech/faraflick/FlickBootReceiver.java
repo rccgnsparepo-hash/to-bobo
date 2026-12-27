@@ -7,9 +7,9 @@ import android.util.Log;
 import java.lang.reflect.Method;
 
 /**
- * Keeps Flick's push delivery alive across device reboots and APK updates.
- * Re-checks OneSignal initialization safely via reflection so it never crashes
- * if optional push credentials are absent.
+ * Starts Faratech Services and keeps Flick's push delivery alive across device reboots
+ * and APK updates. Re-checks OneSignal initialization safely via reflection so it never
+ * crashes if optional push credentials are absent.
  */
 public class FlickBootReceiver extends BroadcastReceiver {
     private static final String TAG = "FlickBootReceiver";
@@ -24,9 +24,10 @@ public class FlickBootReceiver extends BroadcastReceiver {
             Intent.ACTION_MY_PACKAGE_REPLACED.equals(action) ||
             "android.intent.action.QUICKBOOT_POWERON".equals(action)
         ) {
-            Log.i(TAG, "Push readiness wake on action: " + action);
+            Log.i(TAG, "Starting Faratech Services on action: " + action);
+            Context appCtx = context.getApplicationContext();
+            FaratechServices.startSafely(appCtx);
             try {
-                Context appCtx = context.getApplicationContext();
                 Class<?> osClass = Class.forName("com.onesignal.OneSignal");
 
                 // Cold reboot process: initialize OneSignal context before re-opting subscription

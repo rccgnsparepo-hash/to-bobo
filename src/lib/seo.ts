@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
+import { getAppOrigin } from "@/lib/appLinks";
 
 interface RouteSeo {
   title: string;
@@ -129,7 +130,7 @@ export function SeoManager() {
     upsertMeta("name", "twitter:title", found.title);
     upsertMeta("name", "twitter:description", found.description);
 
-    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    const canonicalUrl = `${getAppOrigin()}${window.location.pathname}`;
     upsertMeta("property", "og:url", canonicalUrl);
     let canonicalLink = document.querySelector('link[rel="canonical"]');
     if (!canonicalLink) {

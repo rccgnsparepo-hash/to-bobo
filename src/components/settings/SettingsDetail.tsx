@@ -554,7 +554,7 @@ export function SettingsDetail({
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {/* Theme 1: Flick Classic (Noir Lime) */}
                     <button
                       type="button"
@@ -665,41 +665,88 @@ export function SettingsDetail({
                       </div>
                     </button>
 
-                    {/* Theme 3: Neubrutalism (Bold Ink Borders & Acid Yellow) */}
+                    {/* Theme 3: Scrapbook (Warm Kraft Paper & Cobalt Ink) */}
                     <button
                       type="button"
                       onClick={() => {
-                        setUiTheme("neubrutalism", { autoMode: true });
-                        toast.success("Neubrutalism theme enabled");
+                        setUiTheme("scrapbook", { autoMode: true });
+                        toast.success("Scrapbook theme enabled");
                       }}
                       className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
-                        uiTheme === "neubrutalism"
+                        uiTheme === "scrapbook"
                           ? "border-snap ring-2 ring-snap/30 bg-card"
                           : "border-border bg-card/40 hover:bg-card/70"
                       }`}
                     >
-                      <div className="h-28 rounded-xl bg-[#fffdf5] border-2 border-[#0a0a0a] shadow-[3px_3px_0_#0a0a0a] p-2 flex flex-col gap-2 mb-3 overflow-hidden">
+                      <div className="h-28 rounded-xl bg-[#f4ede0] border border-[#d8cbb4] shadow-[0_2px_0_rgba(31,27,22,0.14)] p-2.5 flex flex-col gap-2 mb-3 overflow-hidden relative">
+                        <span className="absolute top-1.5 right-3 w-9 h-2.5 -rotate-6 rounded-[2px] bg-[#eab308]/80 border border-[#a16207]/25" />
                         <div className="flex items-center gap-1.5">
-                          <span className="w-5 h-5 rounded-full bg-[#ffe500] border-2 border-[#0a0a0a]" />
-                          <span className="w-5 h-5 rounded-full bg-[#ff6b9d] border-2 border-[#0a0a0a]" />
-                          <span className="w-5 h-5 rounded-full bg-[#5ce1e6] border-2 border-[#0a0a0a]" />
+                          <span className="w-5 h-5 rounded-full bg-[#1d4ed8] border border-[#fffdf8] shadow-sm" />
+                          <span className="w-5 h-5 rounded-full bg-[#e85a4f] border border-[#fffdf8] shadow-sm" />
+                          <span className="w-5 h-5 rounded-full bg-[#eab308] border border-[#fffdf8] shadow-sm" />
                         </div>
-                        <div className="flex-1 rounded-lg bg-white border-2 border-[#0a0a0a] shadow-[2px_2px_0_#0a0a0a] p-1.5 flex flex-col justify-between">
+                        <div className="flex-1 rounded-lg bg-[#fffdf8] border border-[#d8cbb4] shadow-[2px_2px_0_rgba(31,27,22,0.12)] p-1.5 flex flex-col justify-between -rotate-[0.7deg]">
                           <div className="space-y-1">
-                            <div className="h-1.5 w-1/2 rounded bg-[#0a0a0a]" />
-                            <div className="h-1.5 w-4/5 rounded bg-[#0a0a0a]/30" />
+                            <div className="h-1.5 w-1/2 rounded bg-[#1f1b16]" />
+                            <div className="h-1.5 w-4/5 rounded bg-[#1f1b16]/25" />
                           </div>
-                          <div className="h-4 w-12 rounded bg-[#ffe500] border-2 border-[#0a0a0a]" />
+                          <div className="flex items-center gap-1.5">
+                            <span className="h-3.5 w-12 rounded-full bg-[#1d4ed8]" />
+                            <span className="h-3.5 w-8 rounded bg-[#e85a4f]/25 border border-[#e85a4f]/40" />
+                          </div>
                         </div>
                       </div>
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <div className="text-sm font-bold text-foreground">Neubrutalism</div>
+                          <div className="text-sm font-bold text-foreground">Scrapbook</div>
                           <div className="text-[11px] text-muted-foreground mt-0.5">
-                            Ink outlines · Acid yellow pop
+                            Kraft paper · Cobalt, coral &amp; tape
                           </div>
                         </div>
-                        {uiTheme === "neubrutalism" && (
+                        {uiTheme === "scrapbook" && (
+                          <Check className="w-4 h-4 text-snap shrink-0 mt-0.5" />
+                        )}
+                      </div>
+                    </button>
+
+                    {/* Theme 4: Graffiti (Asphalt Wall & Spray-Paint Pop) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUiTheme("graffiti", { autoMode: true });
+                        toast.success("Graffiti theme enabled");
+                      }}
+                      className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                        uiTheme === "graffiti"
+                          ? "border-snap ring-2 ring-snap/30 bg-card"
+                          : "border-border bg-card/40 hover:bg-card/70"
+                      }`}
+                    >
+                      <div className="h-28 rounded-xl bg-[#0f0f13] border border-white/15 p-2.5 flex flex-col gap-2 mb-3 overflow-hidden relative">
+                        <span className="absolute -top-4 -left-4 w-20 h-20 rounded-full bg-[#ff6a1a]/30 blur-xl" />
+                        <span className="absolute -top-4 -right-2 w-20 h-20 rounded-full bg-[#ff3e9d]/30 blur-xl" />
+                        <span className="absolute -bottom-4 right-4 w-16 h-16 rounded-full bg-[#84f526]/25 blur-xl" />
+                        <div className="relative z-10 flex items-center gap-1.5">
+                          <span className="w-5 h-5 rounded-full bg-[#84f526] ring-2 ring-[#ff3e9d]/60" />
+                          <span className="w-5 h-5 rounded-full bg-[#ff3e9d] ring-2 ring-[#ff6a1a]/60" />
+                          <span className="w-5 h-5 rounded-full bg-[#ff6a1a] ring-2 ring-white/25" />
+                        </div>
+                        <div className="relative z-10 flex-1 rounded-lg bg-[#18181f]/95 border border-white/15 p-1.5 flex flex-col justify-between">
+                          <div className="space-y-1">
+                            <div className="h-1.5 w-1/2 rounded bg-white/85" />
+                            <div className="h-1.5 w-4/5 rounded bg-white/25" />
+                          </div>
+                          <div className="h-3.5 w-20 rounded-full bg-gradient-to-r from-[#ff6a1a] via-[#ff3e9d] to-[#84f526]" />
+                        </div>
+                      </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-bold text-foreground">Graffiti</div>
+                          <div className="text-[11px] text-muted-foreground mt-0.5">
+                            Asphalt wall · Acid lime &amp; pink
+                          </div>
+                        </div>
+                        {uiTheme === "graffiti" && (
                           <Check className="w-4 h-4 text-snap shrink-0 mt-0.5" />
                         )}
                       </div>

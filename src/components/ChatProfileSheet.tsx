@@ -26,7 +26,8 @@ import { Avatar } from "./Avatar";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { getChatPrivacyOverride, setChatPrivacyOverride } from "@/lib/privacy/privacyService";
-import { setPeerMutedLocal } from "@/lib/notifications/muteStore";
+import { isPeerMuted, setPeerMutedLocal } from "@/lib/notifications/muteStore";
+import { getCachedChatSettings, persistChatSettings, saveChatSettingsLocal } from "@/lib/devicePrefsSync";
 
 type Profile = { id: string; handle: string; display_name: string; avatar_url: string | null; bio?: string | null };
 
@@ -71,10 +72,14 @@ export function ChatProfileSheet({
       const override = getChatPrivacyOverride(conversationId);
       setHideTypingAndPresence(override.hideTyping && override.hidePresence);
 
+      const cached = getCachedChatSettings(peer.id);
+      setMuted(isPeerMuted(peer.id));
+      setDisappearSec(cached.disappearing_seconds);
+
       const [{ data: m }, { data: b }, { data: cs }, { data: msgs }] = await Promise.all([
         supabase.from("muted_chats").select("peer_id").eq("owner_id", u.user.id).eq("peer_id", peer.id).maybeSingle(),
         supabase.from("blocks").select("blocked_id").eq("blocker_id", u.user.id).eq("blocked_id", peer.id).maybeSingle(),
-        supabase.from("chat_settings").select("disappearing_seconds").eq("owner_id", u.user.id).eq("peer_id", peer.id).maybeSingle(),
+        supabase.from("chat_settings").select("bg_url, font_scale, font_family, disappearing_seconds, updated_at").eq("owner_id", u.user.id).eq("peer_id", peer.id).maybeSingle(),
         supabase
           .from("messages")
           .select("id, media_url, media_type, created_at, content")
@@ -84,9 +89,32 @@ export function ChatProfileSheet({
           .limit(30),
       ]);
       if (!alive) return;
-      setMuted(!!m);
+      const isMutedNow = !!m;
+      setMuted(isMutedNow);
+      setPeerMutedLocal(peer.id, isMutedNow, false);
       setBlocked(!!b);
-      setDisappearSec((cs as { disappearing_seconds: number | null } | null)?.disappearing_seconds ?? null);
+      const csRow = cs as {
+        bg_url: string | null;
+        font_scale: number | null;
+        font_family: string | null;
+        disappearing_seconds: number | null;
+        updated_at: string | null;
+      } | null;
+      if (csRow) {
+        const nextDisappear = csRow.disappearing_seconds ?? null;
+        setDisappearSec(nextDisappear);
+        saveChatSettingsLocal(
+          peer.id,
+          {
+            bg_url: csRow.bg_url ?? null,
+            font_scale: csRow.font_scale ?? 1,
+            font_family: csRow.font_family ?? "system",
+            disappearing_seconds: nextDisappear,
+            updated_at: csRow.updated_at ?? new Date().toISOString(),
+          },
+          { userId: u.user.id, emit: true },
+        );
+      }
       setSharedMedia((msgs ?? []) as typeof sharedMedia);
 
       if (!syncChannel) {
@@ -162,7 +190,7 @@ export function ChatProfileSheet({
     } else {
       const { error } = await supabase
         .from("muted_chats")
-        .upsert({ owner_id: u.user.id, peer_id: peer.id });
+        .upsert({ owner_id: u.user.id, peer_id: peer.id }, { onConflict: "owner_id,peer_id" });
       if (error) {
         setMuted(false);
         setPeerMutedLocal(peer.id, false, true);
@@ -209,13 +237,21 @@ export function ChatProfileSheet({
     const { data: u } = await supabase.auth.getUser();
     if (!u.user) return;
     setDisappearSec(sec);
-    await supabase.from("chat_settings").upsert({
-      owner_id: u.user.id,
-      peer_id: peer.id,
-      disappearing_seconds: sec,
-      updated_at: new Date().toISOString(),
-    });
-    toast.success(sec ? `Disappearing timer set to ${sec >= 86400 ? `${sec / 86400}d` : sec >= 3600 ? `${sec / 3600}h` : `${sec / 60}m`}` : "Disappearing messages turned off");
+    const { error } = await persistChatSettings(u.user.id, peer.id, { disappearing_seconds: sec });
+    if (error) {
+      toast.error("Saved on this device — will sync when online");
+      return;
+    }
+    const label = sec
+      ? sec >= 86400
+        ? `${sec / 86400}d`
+        : sec >= 3600
+          ? `${sec / 3600}h`
+          : sec >= 60
+            ? `${sec / 60}m`
+            : `${sec}s`
+      : null;
+    toast.success(label ? `Disappearing timer set to ${label}` : "Disappearing messages turned off");
   };
 
   const report = async (kind: "conversation" | "user") => {

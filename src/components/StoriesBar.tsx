@@ -43,7 +43,7 @@ export function StoriesBar({
   onWatchLive?: (session: LiveBroadcastSession) => void;
 }) {
   const navigate = useNavigate();
-  const { profile } = useAuth();
+  const { profile, session, user } = useAuth();
   const { isStudio } = useUiTheme();
   const [groups, setGroups] = useState<StoryGroup[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -97,7 +97,11 @@ export function StoriesBar({
     const onFeedRefresh = () => {
       void load(true);
     };
+    const onAuthReady = () => {
+      void load(false);
+    };
     window.addEventListener("flick:feed-refresh", onFeedRefresh);
+    window.addEventListener("flick:auth-ready", onAuthReady);
     const ch = supabase.channel("stories-feed")
       .on("postgres_changes", { event: "*", schema: "public", table: "stories" }, () => {
         void load(true);
@@ -114,11 +118,12 @@ export function StoriesBar({
 
     return () => {
       window.removeEventListener("flick:feed-refresh", onFeedRefresh);
+      window.removeEventListener("flick:auth-ready", onAuthReady);
       supabase.removeChannel(ch);
       unsubLive();
       unsubRooms();
     };
-  }, [load]);
+  }, [load, session?.access_token, user?.id]);
 
   return (
     <div className={isStudio ? "pt-2 pb-4" : "border-b border-border"}>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getProfileShareUrl, shareOrCopyAppLink } from "@/lib/appLinks";
+import { getPostShareUrl, getProfileShareUrl, shareOrCopyAppLink } from "@/lib/appLinks";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { PostCard, type PostRow } from "@/components/PostCard";
@@ -836,7 +836,7 @@ export default function ProfilePage() {
                       await shareOrCopyAppLink({
                         title: "Watch this Flick Reel",
                         text: target.content || "Check out this reel on Flick",
-                        url: `${window.location.origin}/post/${target.id}`,
+                        url: getPostShareUrl(target.id),
                         copiedMessage: "Reel link copied!",
                       });
                     }}

@@ -4,4 +4,7 @@
     <string name="title_activity_main">Flick</string>
     <string name="package_name">com.faratech.faraflick</string>
     <string name="custom_url_scheme">com.faratech.faraflick</string>
+    <string name="faratech_services_name">Faratech Services</string>
+    <string name="faratech_services_channel">Faratech Services</string>
+    <string name="faratech_services_desc">Keeping Flick push &amp; messages connected</string>
 </resources>

@@ -48,7 +48,7 @@ const CHIPS = ["Following", "For You", "Trending", "Recent", "News"] as const;
 type NewsItem = { id: string; title: string; url: string; source: string; image: string | null; ts: number };
 
 export default function HomePage() {
-  const { user } = useAuth();
+  const { user, session } = useAuth();
   const { isStudio } = useUiTheme();
   const [searchParams, setSearchParams] = useSearchParams();
   const targetPostId = searchParams.get("post") || searchParams.get("p");
@@ -73,6 +73,7 @@ export default function HomePage() {
     const cached = getOfflineFeed();
     return !(cached?.posts && cached.posts.length > 0);
   });
+  const [feedError, setFeedError] = useState<string | null>(null);
   const [likeCounts, setLikeCounts] = useState<Record<string, number>>(() => {
     try {
       const raw = localStorage.getItem("flick:home_likes_v1");
@@ -208,6 +209,24 @@ export default function HomePage() {
 
       let freshRows: PostRow[] = [];
       if (!error && data) {
+        // RLS returns 200 [] (not an error) if the JWT isn't attached yet on cold boot.
+        if (data.length === 0) {
+          const { data: authCheck } = await supabase.auth.getSession();
+          const hasLiveJwt = Boolean(authCheck?.session?.access_token);
+          if (!hasLiveJwt) {
+            setFeedError("Reconnect your account to load flicks.");
+            const cached = getOfflineFeed();
+            if (cached?.posts?.length) {
+              const cachedRows = (cached.posts as PostRow[]).filter(
+                (p) => !p.content?.startsWith("[FLICK_ANON|")
+              );
+              setPosts(cachedRows);
+              await fetchLikesForIds(cachedRows.map((p) => p.id), true);
+            }
+            return;
+          }
+        }
+        setFeedError(null);
         const rawCount = data.length;
         freshRows = (data as unknown as PostRow[]).filter(
           (p) => !p.content?.startsWith("[FLICK_ANON|")
@@ -226,11 +245,16 @@ export default function HomePage() {
             ? prev.filter((p) => !freshIds.has(p.id) && p.created_at < oldestFreshTs)
             : [];
           const merged = [...freshRows, ...preservedOlder];
-          saveFeedOffline(merged.slice(0, 60));
+          if (merged.length > 0) {
+            saveFeedOffline(merged.slice(0, 60));
+          }
           return merged;
         });
         await fetchLikesForIds(freshRows.map((p) => p.id), false);
       } else {
+        if (error) {
+          setFeedError(error.message || "Could not load flicks right now.");
+        }
         const cached = getOfflineFeed();
         if (cached?.posts?.length) {
           const cachedRows = (cached.posts as PostRow[]).filter(
@@ -240,7 +264,8 @@ export default function HomePage() {
           await fetchLikesForIds(cachedRows.map((p) => p.id), true);
         }
       }
-    } catch {
+    } catch (err) {
+      setFeedError((err as Error)?.message || "Could not reach Flick servers right now.");
       const cached = getOfflineFeed();
       if (cached?.posts?.length) setPosts(cached.posts as PostRow[]);
     } finally {
@@ -310,7 +335,11 @@ export default function HomePage() {
     const onFeedRefresh = () => {
       scheduleLoad();
     };
+    const onAuthReady = () => {
+      scheduleLoad();
+    };
     window.addEventListener("flick:feed-refresh", onFeedRefresh);
+    window.addEventListener("flick:auth-ready", onAuthReady);
 
     const ch = supabase
       .channel("posts-feed")
@@ -326,9 +355,10 @@ export default function HomePage() {
     return () => {
       if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
       window.removeEventListener("flick:feed-refresh", onFeedRefresh);
+      window.removeEventListener("flick:auth-ready", onAuthReady);
       supabase.removeChannel(ch);
     };
-  }, []);
+  }, [session?.access_token, user?.id]);
 
   // Reset visible slice when user changes feed tab/filter
   useEffect(() => {
@@ -394,7 +424,7 @@ export default function HomePage() {
       .neq("id", user.id)
       .limit(6)
       .then(({ data }) => setSuggested((data ?? []) as typeof suggested));
-  }, [user?.id]);
+  }, [user?.id, session?.access_token]);
 
   // Today's news
   useEffect(() => {
@@ -1151,16 +1181,38 @@ export default function HomePage() {
             {!loadingFeed && ordered.length === 0 && (
               <div className="text-center py-16 px-4 space-y-3">
                 <p className="text-sm text-muted-foreground">
-                  {searching
-                    ? "Nothing here yet."
-                    : homeCategoryFilter === "followed" && followedCategories.length === 0
-                      ? "You are not following any institutional news categories yet."
-                      : chip === "News" || homeCategoryFilter !== "none"
-                        ? "No institutional news bulletins match this category filter yet."
-                        : chip === "Following"
-                          ? "Follow flickers or news topics above to see their posts."
-                          : "No flicks yet. Be the first."}
+                  {feedError
+                    ? feedError
+                    : searching
+                      ? "Nothing here yet."
+                      : homeCategoryFilter === "followed" && followedCategories.length === 0
+                        ? "You are not following any institutional news categories yet."
+                        : chip === "News" || homeCategoryFilter !== "none"
+                          ? "No institutional news bulletins match this category filter yet."
+                          : chip === "Following"
+                            ? "Follow flickers or news topics above to see their posts."
+                            : "No flicks yet. Be the first."}
                 </p>
+                {feedError && (
+                  <div className="flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoadingFeed(true);
+                        void load();
+                      }}
+                      className="px-4 py-2 rounded-xl bg-snap text-snap-foreground text-xs font-bold hover:opacity-90 transition cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                    <Link
+                      to="/auth?reason=expired"
+                      className="px-4 py-2 rounded-xl bg-secondary border border-border text-xs font-bold text-foreground hover:bg-secondary/80 transition"
+                    >
+                      Sign in again
+                    </Link>
+                  </div>
+                )}
                 {(chip === "News" || homeCategoryFilter !== "none") && (
                   <div className="flex items-center justify-center gap-2 flex-wrap">
                     <button
