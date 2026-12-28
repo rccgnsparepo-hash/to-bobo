@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Flick</string>
     <string name="title_activity_main">Flick</string>
-    <string name="package_name">com.faratech.faraflick</string>
-    <string name="custom_url_scheme">com.faratech.faraflick</string>
+    <string name="package_name">com.faratech.flick</string>
+    <string name="custom_url_scheme">com.faratech.flick</string>
 
     <!-- Notification Channels -->
     <string name="channel_messages_name">Messages</string>

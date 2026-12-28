@@ -6,7 +6,7 @@
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
 # Preserve Flick native JS bridge for runtime Firebase detection
--keepclassmembers class com.faratech.faraflick.MainActivity$FlickAndroidBridge {
+-keepclassmembers class com.faratech.flick.MainActivity$FlickAndroidBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
 -keepattributes JavascriptInterface

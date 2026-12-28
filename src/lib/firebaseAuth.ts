@@ -8,6 +8,7 @@ const FIREBASE_API_KEY =
 export const firebaseConfig = {
   apiKey: FIREBASE_API_KEY,
   authDomain: "gen-lang-client-0982710068.firebaseapp.com",
+  databaseURL: "https://gen-lang-client-0982710068-default-rtdb.firebaseio.com",
   projectId: "gen-lang-client-0982710068",
   storageBucket: "gen-lang-client-0982710068.firebasestorage.app",
   messagingSenderId: "894267205842",

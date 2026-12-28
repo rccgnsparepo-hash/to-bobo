@@ -42,9 +42,11 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             echo "$GOOGLE_SERVICES_JSON" | base64 -d > android/app/google-services.json 2>/dev/null || printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-            echo "Applied google-services.json for native FCM push."
+            echo "Applied google-services.json from GitHub secret for native FCM push."
+          elif [ -f android/app/google-services.json ]; then
+            echo "Using committed android/app/google-services.json for native FCM push."
           else
-            echo "GOOGLE_SERVICES_JSON secret not set — building without raw FCM plugin."
+            echo "No google-services.json found — building without raw FCM plugin."
           fi
 
       - name: Build web application

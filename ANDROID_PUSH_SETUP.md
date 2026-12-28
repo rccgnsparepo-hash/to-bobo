@@ -4,12 +4,12 @@ The `android/` folder is committed so GitHub Actions (or Android Studio) builds 
 
 ## OneSignal App ID linked to this project
 `050ecfbd-c43d-453d-a578-2f3ece4649ea` (see `src/config/onesignal.ts`)  
-Android package: `com.faratech.faraflick`
+Android package: `com.faratech.flick` (aligned with Firebase project `gen-lang-client-0982710068`, app ID `1:894267205842:android:f37fa6c6c6b92fe82c250b`)
 
 ## What powers closed-app, minimized & post-reboot delivery
 1. **FCM (`google-services.json`)** — REQUIRED for Android OS-level push when Flick is closed, minimized, or rebooted.
-   - Because `android/app/google-services.json` is gitignored, store its contents (raw JSON or base64) in GitHub Actions secret **`GOOGLE_SERVICES_JSON`**. Both `android-build.yml`, `android.yml`, and `release.yml` automatically write `android/app/google-services.json` during the APK build.
-   - In **OneSignal Dashboard → Settings → Platforms → Google Android (FCM)**, make sure the Firebase service account private key JSON for `com.faratech.faraflick` is uploaded.
+   - `android/app/google-services.json` is now committed directly in the repo (and can still be overridden at build time via the `GOOGLE_SERVICES_JSON` GitHub Actions secret).
+   - In **OneSignal Dashboard → Settings → Platforms → Google Android (FCM)**, make sure the Firebase service account private key JSON for `gen-lang-client-0982710068` (`com.faratech.flick`) is uploaded.
 2. **Supabase Edge Function secrets**
    - `ONESIGNAL_APP_ID`: `050ecfbd-c43d-453d-a578-2f3ece4649ea` (also defaulted in code)
    - `ONESIGNAL_REST_API_KEY`: supports both legacy REST keys (`Basic`) and modern `os_v2_app_...` keys (`Key`).

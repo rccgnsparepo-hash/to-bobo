@@ -1,4 +1,4 @@
-package com.faratech.faraflick;
+package com.faratech.flick;
 
 import android.app.NotificationChannel;
 import android.app.NotificationManager;

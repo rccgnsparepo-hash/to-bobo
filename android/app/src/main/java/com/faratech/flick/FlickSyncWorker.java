@@ -1,4 +1,4 @@
-package com.faratech.faraflick;
+package com.faratech.flick;
 
 import android.content.Context;
 import android.content.Intent;
@@ -34,7 +34,7 @@ public class FlickSyncWorker extends Worker {
     private static final String BG_PREFS = "flick_background_prefs";
     private static final String ONESIGNAL_APP_ID = "050ecfbd-c43d-453d-a578-2f3ece4649ea";
 
-    public static final String ACTION_SYNC_SIGNAL = "com.faratech.faraflick.ACTION_SYNC_SIGNAL";
+    public static final String ACTION_SYNC_SIGNAL = "com.faratech.flick.ACTION_SYNC_SIGNAL";
 
     public FlickSyncWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);

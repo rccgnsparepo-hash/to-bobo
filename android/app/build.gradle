@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "com.faratech.faraflick"
+    namespace = "com.faratech.flick"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.faratech.faraflick"
+        applicationId "com.faratech.flick"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode System.getenv("ANDROID_VERSION_CODE") ? System.getenv("ANDROID_VERSION_CODE").toInteger() : 1

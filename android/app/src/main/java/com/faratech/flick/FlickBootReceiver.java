@@ -1,4 +1,4 @@
-package com.faratech.faraflick;
+package com.faratech.flick;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

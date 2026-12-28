@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
-  appId: "com.faratech.faraflick",
+  appId: "com.faratech.flick",
   appName: "Flick",
   webDir: "dist",
   backgroundColor: "#0a0a0a",
