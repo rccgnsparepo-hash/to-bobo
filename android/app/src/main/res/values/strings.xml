@@ -16,6 +16,16 @@
     <string name="channel_account_desc">Important account updates and security alerts</string>
     <string name="channel_uploads_name">Background Uploads</string>
     <string name="channel_uploads_desc">Progress and completion alerts for posts and media uploads</string>
+    <string name="channel_likes_name">Likes &amp; Reactions</string>
+    <string name="channel_likes_desc">Likes, reactions, and reposts on your flicks</string>
+    <string name="channel_posts_name">New Flicks &amp; Replies</string>
+    <string name="channel_posts_desc">Comments, replies, mentions, and new flicks from people you follow</string>
+    <string name="channel_stories_name">Stories</string>
+    <string name="channel_stories_desc">Story replies, reactions, and new stories from friends</string>
+    <string name="channel_news_name">News Wire</string>
+    <string name="channel_news_desc">Breaking news, campus alerts, and official bulletins</string>
+    <string name="channel_typing_name">Typing Activity</string>
+    <string name="channel_typing_desc">Silent indicators when someone is typing in chat</string>
 
     <!-- Optional Transparent Background Status Notification -->
     <string name="faratech_services_name">FLICK · Faratech Services</string>

@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { VitePWA } from "vite-plugin-pwa";
 import path from "node:path";
+import fs from "node:fs";
 import { handleSecurityMiddleware } from "./src/server/securityApiHandler";
 import { handleGeminiGroundingMiddleware } from "./src/server/geminiGroundingHandler";
 import { handlePresenceMiddleware } from "./src/server/presenceHandler";
@@ -229,9 +230,83 @@ function fyopOsintApiPlugin() {
   };
 }
 
+function readBaseVersionManifest(): {
+  version: string;
+  build: number;
+  releaseDate: string;
+  appName: string;
+  changelog: string[];
+} {
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, "public/version.json"), "utf8");
+    const parsed = JSON.parse(raw);
+    return {
+      version: String(parsed.version || "2.2.0"),
+      build: Number(parsed.build || 220),
+      releaseDate: String(parsed.releaseDate || new Date().toISOString().slice(0, 10)),
+      appName: String(parsed.appName || "Flick"),
+      changelog: Array.isArray(parsed.changelog) ? parsed.changelog.map(String) : [],
+    };
+  } catch {
+    return {
+      version: "2.2.0",
+      build: 220,
+      releaseDate: new Date().toISOString().slice(0, 10),
+      appName: "Flick",
+      changelog: [],
+    };
+  }
+}
+
+function createVersionManifest() {
+  const base = readBaseVersionManifest();
+  const commitSha =
+    process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 8) ||
+    process.env.GITHUB_SHA?.slice(0, 8) ||
+    "";
+  const builtAt = new Date().toISOString();
+  const isBuildCmd = process.argv.some((a) => a === "build");
+  const buildId = commitSha || (isBuildCmd ? `b${Math.floor(Date.now() / 1000)}` : "dev");
+
+  return {
+    ...base,
+    buildId,
+    commitSha: commitSha || null,
+    builtAt,
+    releaseDate: builtAt.slice(0, 10),
+    updateSource: "https://itzflick.vercel.app",
+  };
+}
+
+const FLICK_MANIFEST = createVersionManifest();
+
+function emitVersionManifestPlugin() {
+  return {
+    name: "flick-version-manifest",
+    closeBundle() {
+      try {
+        const outDir = path.resolve(__dirname, "dist");
+        if (!fs.existsSync(outDir)) return;
+        fs.writeFileSync(
+          path.join(outDir, "version.json"),
+          JSON.stringify(FLICK_MANIFEST, null, 2),
+          "utf8",
+        );
+      } catch {
+        /* non-fatal */
+      }
+    },
+  };
+}
+
 export default defineConfig({
+  define: {
+    __FLICK_APP_VERSION__: JSON.stringify(FLICK_MANIFEST.version),
+    __FLICK_BUILD_ID__: JSON.stringify(FLICK_MANIFEST.buildId),
+  },
   server: { host: "0.0.0.0", port: 3000, allowedHosts: true, hmr: false },
   plugins: [
+    emitVersionManifestPlugin(),
     registrationSecurityPlugin(),
     presenceApiPlugin(),
     fyopOsintApiPlugin(),
@@ -264,7 +339,7 @@ export default defineConfig({
         skipWaiting: true,
         importScripts: ["/sw-push.js"],
         navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/~oauth/, /^\/api\//, /^\/functions\//, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
+        navigateFallbackDenylist: [/^\/~oauth/, /^\/api\//, /^\/functions\//, /^\/version\.json$/, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
         globPatterns: ["**/*.{js,css,html,svg,png,ico,webp,woff2}"],
         // Never let Workbox intercept push or OneSignal SW files — they must be served fresh.
         navigateFallbackAllowlist: [/^(?!\/(OneSignalSDKWorker|sw-push)\.js).*/],

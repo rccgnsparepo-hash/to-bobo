@@ -81,15 +81,15 @@ function evaluatePasswordStrength(pw: string): StrengthResult {
     return { score: 0, label: "", barColor: "bg-secondary", textColor: "text-muted-foreground", checks };
   }
   if (passed <= 2 || !checks.length) {
-    return { score: 1, label: "Weak", barColor: "bg-red-500", textColor: "text-red-400", checks };
+    return { score: 1, label: "Weak", barColor: "bg-red-500", textColor: "text-red-700 dark:text-red-400", checks };
   }
   if (passed === 3) {
-    return { score: 2, label: "Fair", barColor: "bg-amber-500", textColor: "text-amber-400", checks };
+    return { score: 2, label: "Fair", barColor: "bg-amber-500", textColor: "text-amber-800 dark:text-amber-400", checks };
   }
   if (passed === 4) {
-    return { score: 3, label: "Good", barColor: "bg-emerald-400", textColor: "text-emerald-400", checks };
+    return { score: 3, label: "Good", barColor: "bg-emerald-500", textColor: "text-emerald-700 dark:text-emerald-400", checks };
   }
-  return { score: 4, label: "Strong", barColor: "bg-snap", textColor: "text-snap", checks };
+  return { score: 4, label: "Strong", barColor: "bg-snap", textColor: "text-[#365314] dark:text-snap", checks };
 }
 
 type FeedbackState = {
@@ -798,7 +798,7 @@ export default function AuthPage() {
           {/* Specular pointer-follow highlight */}
           <motion.div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-20"
+            className="pointer-events-none absolute inset-0 opacity-10 dark:opacity-20"
             style={{ background: glowBackground }}
           />
 
@@ -806,7 +806,7 @@ export default function AuthPage() {
             <div>
               <Link
                 to="/"
-                className="md:hidden inline-flex items-center gap-2.5 mb-5 font-display text-4xl text-snap"
+                className="md:hidden inline-flex items-center gap-2.5 mb-5 font-display text-4xl text-[#365314] dark:text-snap"
               >
                 <motion.img
                   whileTap={{ rotateY: 180 }}
@@ -873,10 +873,10 @@ export default function AuthPage() {
                   transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
                   style={{ transformOrigin: "center top" }}
                 >
-                  <span className="text-[11px] font-bold uppercase tracking-[0.25em] text-snap">
+                  <span className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#3f6212] dark:text-snap">
                     {isRecovery ? "Security" : mode === "signup" ? "Get Started" : "Welcome Back"}
                   </span>
-                  <h2 className="font-display text-3xl md:text-4xl mt-1 tracking-tight">
+                  <h2 className="font-display text-3xl md:text-4xl mt-1 tracking-tight text-foreground">
                     {isRecovery
                       ? "Set new password"
                       : mode === "signup"
@@ -906,24 +906,24 @@ export default function AuthPage() {
                   style={{ transformOrigin: "top center" }}
                   className={`p-4 rounded-2xl border backdrop-blur-xl relative overflow-hidden shadow-lg ${
                     feedback.type === "error"
-                      ? "bg-red-500/15 border-red-500/40 text-red-100 shadow-red-500/10"
+                      ? "bg-red-50 border-red-300 text-red-950 shadow-red-500/10 dark:bg-red-500/15 dark:border-red-500/40 dark:text-red-100"
                       : feedback.type === "success"
-                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-100 shadow-emerald-500/10"
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-950 shadow-emerald-500/10 dark:bg-emerald-500/15 dark:border-emerald-500/40 dark:text-emerald-100"
                         : feedback.type === "warning"
-                          ? "bg-amber-500/15 border-amber-500/40 text-amber-100 shadow-amber-500/10"
-                          : "bg-blue-500/15 border-blue-500/40 text-blue-100 shadow-blue-500/10"
+                          ? "bg-amber-50 border-amber-300 text-amber-950 shadow-amber-500/10 dark:bg-amber-500/15 dark:border-amber-500/40 dark:text-amber-100"
+                          : "bg-blue-50 border-blue-300 text-blue-950 shadow-blue-500/10 dark:bg-blue-500/15 dark:border-blue-500/40 dark:text-blue-100"
                   }`}
                 >
                   <div className="flex items-start gap-3">
                     <div
                       className={`p-1.5 rounded-xl shrink-0 ${
                         feedback.type === "error"
-                          ? "bg-red-500/20 text-red-400"
+                          ? "bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400"
                           : feedback.type === "success"
-                            ? "bg-emerald-500/20 text-emerald-400"
+                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400"
                             : feedback.type === "warning"
-                              ? "bg-amber-500/20 text-amber-400"
-                              : "bg-blue-500/20 text-blue-400"
+                              ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-400"
+                              : "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-400"
                       }`}
                     >
                       {feedback.type === "error" && <AlertCircle className="w-5 h-5" />}
@@ -940,7 +940,7 @@ export default function AuthPage() {
                         <button
                           type="button"
                           onClick={feedback.action.onClick}
-                          className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white/20 hover:bg-white/30 text-white transition active:scale-95 cursor-pointer"
+                          className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-foreground/10 hover:bg-foreground/15 text-foreground dark:bg-white/20 dark:hover:bg-white/30 dark:text-white transition active:scale-95 cursor-pointer"
                         >
                           <RefreshCw className="w-3 h-3" />
                           <span>{feedback.action.label}</span>
@@ -1012,7 +1012,7 @@ export default function AuthPage() {
                       {confirmPassword && (
                         <p
                           className={`text-[11px] font-medium px-1 flex items-center gap-1 ${
-                            confirmPassword === newPassword ? "text-emerald-400" : "text-amber-400"
+                            confirmPassword === newPassword ? "text-emerald-700 dark:text-emerald-400" : "text-amber-800 dark:text-amber-400"
                           }`}
                         >
                           {confirmPassword === newPassword ? (
@@ -1029,7 +1029,7 @@ export default function AuthPage() {
                     </div>
 
                     {capsLockOn && (
-                      <p className="text-[11px] text-amber-400 flex items-center gap-1.5 px-1">
+                      <p className="text-[11px] font-medium text-amber-800 dark:text-amber-400 flex items-center gap-1.5 px-1">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Caps Lock is on
                       </p>
                     )}
@@ -1078,7 +1078,7 @@ export default function AuthPage() {
                     className="space-y-4"
                   >
                     {mode === "signup" && (
-                      <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-snap/10 border border-snap/25 text-snap text-[11.5px] font-semibold">
+                      <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-snap/15 dark:bg-snap/10 border border-snap/40 dark:border-snap/25 text-[#365314] dark:text-snap text-[11.5px] font-semibold">
                         <Lock className="w-3.5 h-3.5 shrink-0" />
                         <span>Strict email mode · Verified email &amp; strong password required</span>
                       </div>
@@ -1142,7 +1142,7 @@ export default function AuthPage() {
                         </div>
 
                         {capsLockOn && (
-                          <p className="text-[11px] text-amber-400 flex items-center gap-1.5 px-1">
+                          <p className="text-[11px] font-medium text-amber-800 dark:text-amber-400 flex items-center gap-1.5 px-1">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Caps Lock is on
                           </p>
                         )}
@@ -1160,7 +1160,7 @@ export default function AuthPage() {
                               if (email.trim() && !resetEmail) setResetEmail(email.trim());
                               setShowForgotModal(true);
                             }}
-                            className="text-xs text-snap hover:underline font-medium cursor-pointer"
+                            className="text-xs text-[#3f6212] dark:text-snap hover:underline font-semibold cursor-pointer"
                           >
                             Forgot password?
                           </button>
@@ -1240,7 +1240,7 @@ export default function AuthPage() {
               className="w-full max-w-md bg-card border border-border rounded-3xl p-6 shadow-2xl relative"
             >
               <div className="flex items-center gap-2 mb-2">
-                <div className="w-9 h-9 rounded-xl bg-snap/15 border border-snap/30 text-snap flex items-center justify-center">
+                <div className="w-9 h-9 rounded-xl bg-snap/15 border border-snap/35 text-[#365314] dark:text-snap flex items-center justify-center">
                   <KeyRound className="w-5 h-5" />
                 </div>
                 <div>
@@ -1365,7 +1365,7 @@ function PasswordToggleButton({
       aria-label={visible ? "Hide password" : "Show password"}
       aria-pressed={visible}
       title={visible ? "Hide password" : "Show password"}
-      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl grid place-items-center text-muted-foreground hover:text-snap hover:bg-secondary/80 transition cursor-pointer"
+      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl grid place-items-center text-muted-foreground hover:text-foreground dark:hover:text-snap hover:bg-secondary/80 transition cursor-pointer"
     >
       <AnimatePresence mode="wait" initial={false}>
         <motion.span
@@ -1415,7 +1415,7 @@ function PasswordStrengthMeter({ strength }: { strength: StrengthResult }) {
         ].map((req) => (
           <span
             key={req.label}
-            className={`inline-flex items-center gap-1 transition ${req.ok ? "text-emerald-400 font-semibold" : ""}`}
+            className={`inline-flex items-center gap-1 transition ${req.ok ? "text-emerald-700 dark:text-emerald-400 font-semibold" : ""}`}
           >
             <Check className={`w-2.5 h-2.5 ${req.ok ? "opacity-100" : "opacity-30"}`} />
             {req.label}

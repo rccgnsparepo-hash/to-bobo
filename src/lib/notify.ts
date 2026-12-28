@@ -340,8 +340,8 @@ export async function notify(input: NotifyInput) {
       }
     }
 
-    // 3. Dispatch to external push gateway ONLY for categories enabled in central push policy (NEWS_WIRE).
-    //    All other events (messages, likes, comments, stories, etc.) are already stored in the database.
+    // 3. Dispatch to central backend push gateway (Supabase Edge Function -> OneSignal -> FCM / APNs / Web Push)
+    //    for every enabled notification category (DMs, likes, comments, replies, follows, mentions, stories, calls, news).
     if (!isPushCategoryEnabled(sanitizedInput.kind)) {
       return;
     }

@@ -354,7 +354,7 @@ export async function sendSmartNativeNotification(
 ): Promise<{ delivered: boolean; channel: "electron" | "android" | "sw" | "window" | "suppressed"; reason?: string }> {
   const kind = (payload.kind || "system").toLowerCase();
 
-  // Central category policy: only NEWS_WIRE is enabled for remote/OS push in this release.
+  // Central category policy gate (typing stays local-only; social/DM/news/call/account enabled).
   if (!isPushCategoryEnabled(kind)) {
     return { delivered: false, channel: "suppressed", reason: "category_disabled_by_policy" };
   }
@@ -438,17 +438,23 @@ export async function sendSmartNativeNotification(
     if (isNativePlatform()) {
       const { LocalNotifications } = await import("@capacitor/local-notifications");
       const channelId =
-        kind === "message" || kind === "call"
+        kind === "message" || kind === "dm"
           ? "messages"
-          : kind === "typing"
-            ? "typing"
-            : kind === "news"
-              ? "news"
-              : kind === "story"
-                ? "stories"
-                : kind === "like"
-                  ? "likes"
-                  : "posts";
+          : kind === "call"
+            ? "calls"
+            : kind === "typing"
+              ? "typing"
+              : kind === "news" || kind === "breaking"
+                ? "news"
+                : kind === "story"
+                  ? "stories"
+                  : kind === "like" || kind === "reaction"
+                    ? "likes"
+                    : kind === "follow" || kind === "friend_request"
+                      ? "social"
+                      : kind === "system" || kind === "account" || kind === "safety" || kind === "verification"
+                        ? "account"
+                        : "posts";
       const isDm = (kind === "message" || kind === "dm") && !isTypingAlert;
       const senderIdFromUrl = targetUrl.startsWith("/messages/")
         ? targetUrl.split("/")[2]?.split("?")[0] || ""

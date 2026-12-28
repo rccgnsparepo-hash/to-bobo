@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  AlertTriangle,
   BatteryCharging,
   Bell,
   CloudUpload,
@@ -198,6 +199,20 @@ export function BackgroundActivityPanel() {
           </div>
         </div>
       </div>
+
+      {/* Missing FCM diagnostic on native Android builds without google-services.json */}
+      {status.nativeSupported && native && native.hasFirebase === false && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div className="leading-relaxed text-amber-950 dark:text-amber-100">
+            <span className="font-bold">Push wakeups not configured in this APK build.</span>{" "}
+            Firebase Cloud Messaging (<code className="font-mono text-[11px]">google-services.json</code>) is missing from{" "}
+            <code className="font-mono text-[11px]">android/app/</code>, so Android cannot wake Flick when closed, locked, or restarted. Add{" "}
+            <code className="font-mono text-[11px]">google-services.json</code> (or set the{" "}
+            <code className="font-mono text-[11px]">GOOGLE_SERVICES_JSON</code> GitHub secret) and rebuild the APK.
+          </div>
+        </div>
+      )}
 
       {/* Controls */}
       <div className="space-y-2.5">

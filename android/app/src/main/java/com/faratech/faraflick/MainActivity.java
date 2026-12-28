@@ -330,6 +330,7 @@ public class MainActivity extends BridgeActivity {
                 out.put("dataSavingMode", prefs.getBoolean("dataSavingMode", false));
                 out.put("lastSyncAttemptMs", prefs.getLong("lastSyncAttemptMs", 0L));
                 out.put("androidSdk", Build.VERSION.SDK_INT);
+                out.put("hasFirebase", hasFirebase());
                 return out.toString();
             } catch (Throwable ignored) {
                 return "{}";

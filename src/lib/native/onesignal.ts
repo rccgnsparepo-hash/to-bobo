@@ -272,11 +272,22 @@ export async function logoutPushUser() {
     if (currentExternalId) {
       const subId = await OneSignal.User.pushSubscription.getIdAsync().catch(() => null);
       if (subId) {
-        await supabase
-          .from("push_subscriptions")
-          .delete()
-          .eq("user_id", currentExternalId)
-          .eq("endpoint", `onesignal:${subId}`);
+        await Promise.allSettled([
+          supabase
+            .from("push_subscriptions")
+            .delete()
+            .eq("user_id", currentExternalId)
+            .eq("endpoint", `onesignal:${subId}`),
+          // Table is defined in supabase/migrations/20261226000000_news_wire_push_outbox.sql
+          (supabase as unknown as { from: (table: string) => any })
+            .from("notification_device_registrations")
+            .update({
+              subscription_status: "logged_out",
+              last_active_at: new Date().toISOString(),
+            })
+            .eq("user_id", currentExternalId)
+            .eq("onesignal_subscription_id", subId),
+        ]);
       }
     }
     OneSignal.logout();
@@ -287,24 +298,46 @@ export async function logoutPushUser() {
   }
 }
 
-/** Upsert the current OneSignal subscription id into `push_subscriptions` for this user. */
+/** Upsert the current OneSignal subscription id into `push_subscriptions` and `notification_device_registrations`. */
 async function syncSubscriptionId() {
   const OneSignal = await initOneSignal();
   if (!OneSignal || !currentExternalId) return;
   try {
     const subId = await OneSignal.User.pushSubscription.getIdAsync();
     if (!subId) return;
-    await supabase.from("push_subscriptions").upsert(
-      {
-        user_id: currentExternalId,
-        endpoint: `onesignal:${subId}`,
-        p256dh: "onesignal",
-        auth: subId,
-        user_agent: navigator.userAgent,
-        last_seen_at: new Date().toISOString(),
-      },
-      { onConflict: "endpoint" },
-    );
+    const optedIn =
+      typeof OneSignal.User.pushSubscription.getOptedInAsync === "function"
+        ? await OneSignal.User.pushSubscription.getOptedInAsync().catch(() => true)
+        : true;
+    const now = new Date().toISOString();
+    await Promise.allSettled([
+      supabase.from("push_subscriptions").upsert(
+        {
+          user_id: currentExternalId,
+          endpoint: `onesignal:${subId}`,
+          p256dh: "onesignal",
+          auth: subId,
+          user_agent: navigator.userAgent,
+          last_seen_at: now,
+        },
+        { onConflict: "endpoint" },
+      ),
+      (supabase as unknown as { from: (table: string) => any })
+        .from("notification_device_registrations")
+        .upsert(
+          {
+            user_id: currentExternalId,
+            onesignal_subscription_id: subId,
+            platform: "android",
+            permission_status: optedIn ? "granted" : "denied",
+            subscription_status: optedIn ? "active" : "unsubscribed",
+            user_agent: navigator.userAgent,
+            last_registered_at: now,
+            last_active_at: now,
+          },
+          { onConflict: "onesignal_subscription_id" },
+        ),
+    ]);
   } catch (e) {
     console.warn("[onesignal] syncSubscriptionId failed", e);
   }

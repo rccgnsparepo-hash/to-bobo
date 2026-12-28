@@ -1,13 +1,24 @@
 // Android notification channels. Created once at startup. No-op on web/iOS.
+// MUST stay strictly synchronized with FlickNotificationChannels.java and supabase/functions/notify/index.ts.
 import { isNativePlatform } from "./platform";
 
-export type ChannelId = "messages" | "typing" | "likes" | "posts" | "stories" | "news";
+export type ChannelId =
+  | "messages"
+  | "calls"
+  | "social"
+  | "likes"
+  | "posts"
+  | "stories"
+  | "news"
+  | "account"
+  | "uploads"
+  | "typing";
 
 const CHANNELS: Array<{
   id: ChannelId;
   name: string;
   description: string;
-  importance: 3 | 4 | 5;
+  importance: 2 | 3 | 4 | 5;
   vibration: boolean;
   sound?: string;
   visibility: -1 | 0 | 1;
@@ -15,11 +26,15 @@ const CHANNELS: Array<{
   lightColor?: string;
 }> = [
   { id: "messages", name: "Messages", description: "Direct messages, replies, and reactions", importance: 5, vibration: true, visibility: 1, lights: true, lightColor: "#C5E863" },
-  { id: "typing",   name: "Typing",   description: "Instant alerts when someone starts typing", importance: 4, vibration: false, visibility: 1, lights: false },
-  { id: "likes",    name: "Likes",    description: "Likes on your posts, comments and stories",  importance: 3, vibration: false, visibility: 0, lights: false },
-  { id: "posts",    name: "Posts",    description: "New posts, mentions and trending",           importance: 4, vibration: true, visibility: 1, lights: true, lightColor: "#C5E863" },
-  { id: "stories",  name: "Stories",  description: "Story updates, mentions and replies",         importance: 4, vibration: true, visibility: 1, lights: false },
-  { id: "news",     name: "News",     description: "Breaking news and featured announcements",    importance: 4, vibration: false, visibility: 1, lights: false },
+  { id: "calls",    name: "Calls",    description: "Incoming and missed voice or video calls", importance: 5, vibration: true, visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "social",   name: "Social Activity", description: "Follows and friend requests", importance: 4, vibration: true, visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "likes",    name: "Likes",    description: "Likes and reactions on your posts, comments and stories", importance: 3, vibration: false, visibility: 1, lights: false },
+  { id: "posts",    name: "Posts & Comments", description: "Comments, replies, mentions and tags", importance: 4, vibration: true, visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "stories",  name: "Stories",  description: "Story updates, mentions and replies", importance: 4, vibration: true, visibility: 1, lights: false },
+  { id: "news",     name: "News Wire", description: "Breaking news and featured announcements", importance: 4, vibration: false, visibility: 1, lights: false },
+  { id: "account",  name: "Account & Security", description: "Important account updates and security alerts", importance: 4, vibration: false, visibility: 1, lights: false },
+  { id: "uploads",  name: "Background Uploads", description: "Progress and completion alerts for uploads", importance: 2, vibration: false, visibility: 0, lights: false },
+  { id: "typing",   name: "Typing",   description: "In-app typing indicators", importance: 3, vibration: false, visibility: 1, lights: false },
 ];
 
 let created = false;

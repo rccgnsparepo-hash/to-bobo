@@ -1,10 +1,11 @@
 /**
  * Central push notification category policy for Flick.
  *
- * IMPORTANT (Current Release):
- * Only NEWS_WIRE is enabled for remote/OS push delivery.
- * All other categories remain stored, synced, and visible inside the app
- * when connected, but are gated off at the push dispatcher level.
+ * Single source of truth used by client dispatchers and notification checks.
+ * All user-facing social events (direct messages, likes, comments, replies,
+ * mentions, follows, stories, calls, News Wire, and account alerts) are enabled
+ * for remote OS push delivery. Typing indicators stay live in-app only so they
+ * never wake a locked device.
  */
 
 export type PushCategory =
@@ -22,67 +23,82 @@ export type PushCategory =
   | "SYSTEM";
 
 export const PUSH_CATEGORY_CONFIG: Readonly<
-  Record<PushCategory, { enabled: boolean; androidChannelId: string; description: string }>
+  Record<
+    PushCategory,
+    { enabled: boolean; androidChannelId: string; priority: number; description: string }
+  >
 > = {
   NEWS_WIRE: {
     enabled: true,
     androidChannelId: "news",
+    priority: 9,
     description: "Official News Wire bulletins and breaking updates",
   },
   DIRECT_MESSAGE: {
-    enabled: false,
+    enabled: true,
     androidChannelId: "messages",
-    description: "Direct chat messages (stored & synced in DB; push disabled for this release)",
+    priority: 10,
+    description: "Direct chat messages and replies",
   },
   GROUP_MESSAGE: {
-    enabled: false,
+    enabled: true,
     androidChannelId: "messages",
-    description: "Group chat messages (push disabled for this release)",
+    priority: 10,
+    description: "Group chat messages",
   },
   STORY_REPLY: {
-    enabled: false,
+    enabled: true,
     androidChannelId: "stories",
-    description: "Replies to stories (push disabled for this release)",
+    priority: 9,
+    description: "Replies to stories",
   },
   STORY_REACTION: {
-    enabled: false,
+    enabled: true,
     androidChannelId: "stories",
-    description: "Reactions on stories (push disabled for this release)",
+    priority: 7,
+    description: "New stories and reactions on stories",
   },
   LIKE: {
-    enabled: false,
+    enabled: true,
     androidChannelId: "likes",
-    description: "Likes on posts and comments (push disabled for this release)",
+    priority: 7,
+    description: "Likes and reactions on posts and comments",
   },
   COMMENT: {
-    enabled: false,
+    enabled: true,
     androidChannelId: "posts",
-    description: "Comments on posts (push disabled for this release)",
+    priority: 9,
+    description: "Comments and replies on posts",
   },
   MENTION: {
-    enabled: false,
+    enabled: true,
     androidChannelId: "posts",
-    description: "Mentions and tags (push disabled for this release)",
+    priority: 10,
+    description: "Mentions and tags",
   },
   FRIEND_REQUEST: {
-    enabled: false,
-    androidChannelId: "posts",
-    description: "Follows and friend requests (push disabled for this release)",
+    enabled: true,
+    androidChannelId: "social",
+    priority: 8,
+    description: "New followers and friend requests",
   },
   TYPING: {
     enabled: false,
     androidChannelId: "typing",
-    description: "Typing indicators (push disabled for this release)",
+    priority: 3,
+    description: "Live in-app typing indicators only (never sent as remote push)",
   },
   CALL: {
-    enabled: false,
-    androidChannelId: "messages",
-    description: "Incoming voice/video calls (push disabled for this release)",
+    enabled: true,
+    androidChannelId: "calls",
+    priority: 10,
+    description: "Incoming voice and video calls",
   },
   SYSTEM: {
-    enabled: false,
-    androidChannelId: "news",
-    description: "System announcements (push disabled for this release)",
+    enabled: true,
+    androidChannelId: "account",
+    priority: 8,
+    description: "Account, security, and verification updates",
   },
 };
 
@@ -114,6 +130,8 @@ export function normalizePushCategory(rawKind: string | null | undefined): PushC
     case "reaction":
       return "LIKE";
     case "comment":
+    case "reply":
+    case "post":
       return "COMMENT";
     case "mention":
     case "tag":
@@ -130,7 +148,11 @@ export function normalizePushCategory(rawKind: string | null | undefined): PushC
   }
 }
 
-/** True only when the category is enabled for remote/OS push delivery in this release. */
+export function getAndroidChannelForKind(rawKind: string | null | undefined): string {
+  return PUSH_CATEGORY_CONFIG[normalizePushCategory(rawKind)].androidChannelId;
+}
+
+/** True when the category is enabled for remote/OS push delivery. */
 export function isPushCategoryEnabled(rawKind: string | null | undefined): boolean {
   const category = normalizePushCategory(rawKind);
   return PUSH_CATEGORY_CONFIG[category].enabled;

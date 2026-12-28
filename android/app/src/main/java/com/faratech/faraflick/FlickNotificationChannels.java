@@ -16,6 +16,11 @@ public final class FlickNotificationChannels {
     public static final String CHANNEL_SOCIAL = "social";
     public static final String CHANNEL_ACCOUNT = "account";
     public static final String CHANNEL_UPLOADS = "uploads";
+    public static final String CHANNEL_LIKES = "likes";
+    public static final String CHANNEL_POSTS = "posts";
+    public static final String CHANNEL_STORIES = "stories";
+    public static final String CHANNEL_NEWS = "news";
+    public static final String CHANNEL_TYPING = "typing";
     public static final String CHANNEL_BACKGROUND_STATUS = "background_activity";
 
     private FlickNotificationChannels() {}
@@ -63,6 +68,50 @@ public final class FlickNotificationChannels {
 
             createIfMissing(
                 nm,
+                CHANNEL_LIKES,
+                context.getString(R.string.channel_likes_name),
+                context.getString(R.string.channel_likes_desc),
+                NotificationManager.IMPORTANCE_DEFAULT,
+                true,
+                false,
+                accent
+            );
+
+            createIfMissing(
+                nm,
+                CHANNEL_POSTS,
+                context.getString(R.string.channel_posts_name),
+                context.getString(R.string.channel_posts_desc),
+                NotificationManager.IMPORTANCE_DEFAULT,
+                true,
+                true,
+                accent
+            );
+
+            createIfMissing(
+                nm,
+                CHANNEL_STORIES,
+                context.getString(R.string.channel_stories_name),
+                context.getString(R.string.channel_stories_desc),
+                NotificationManager.IMPORTANCE_DEFAULT,
+                true,
+                true,
+                accent
+            );
+
+            createIfMissing(
+                nm,
+                CHANNEL_NEWS,
+                context.getString(R.string.channel_news_name),
+                context.getString(R.string.channel_news_desc),
+                NotificationManager.IMPORTANCE_HIGH,
+                true,
+                true,
+                accent
+            );
+
+            createIfMissing(
+                nm,
                 CHANNEL_ACCOUNT,
                 context.getString(R.string.channel_account_name),
                 context.getString(R.string.channel_account_desc),
@@ -82,6 +131,21 @@ public final class FlickNotificationChannels {
                 false,
                 accent
             );
+
+            NotificationChannel typing = nm.getNotificationChannel(CHANNEL_TYPING);
+            if (typing == null) {
+                typing = new NotificationChannel(
+                    CHANNEL_TYPING,
+                    context.getString(R.string.channel_typing_name),
+                    NotificationManager.IMPORTANCE_LOW
+                );
+                typing.setDescription(context.getString(R.string.channel_typing_desc));
+                typing.setShowBadge(false);
+                typing.enableLights(false);
+                typing.enableVibration(false);
+                typing.setSound(null, null);
+                nm.createNotificationChannel(typing);
+            }
 
             NotificationChannel bgStatus = nm.getNotificationChannel(CHANNEL_BACKGROUND_STATUS);
             if (bgStatus == null) {

@@ -37,6 +37,7 @@ export interface NativeBackgroundStatus {
   dataSavingMode: boolean;
   lastSyncAttemptMs: number;
   androidSdk: number;
+  hasFirebase?: boolean;
 }
 
 export interface BackgroundSnapshot {
@@ -103,6 +104,7 @@ export function getNativeBackgroundStatus(): NativeBackgroundStatus | null {
       dataSavingMode: Boolean(parsed.dataSavingMode),
       lastSyncAttemptMs: typeof parsed.lastSyncAttemptMs === "number" ? parsed.lastSyncAttemptMs : 0,
       androidSdk: typeof parsed.androidSdk === "number" ? parsed.androidSdk : 0,
+      hasFirebase: typeof parsed.hasFirebase === "boolean" ? parsed.hasFirebase : undefined,
     };
   } catch {
     return null;

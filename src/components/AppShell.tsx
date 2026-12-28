@@ -55,6 +55,7 @@ import { PWAInstallButton } from "./pwa/PWAInstallButton";
 import { clearThemeModeCloudUser, syncThemeModeFromCloud, useUiTheme } from "@/lib/themeMode";
 import { syncDevicePrefsFromCloud } from "@/lib/devicePrefsSync";
 import { initBackgroundManager } from "@/lib/background/backgroundManager";
+import { startUpdateListener } from "@/lib/appUpdater";
 import { GraffitiLogo, GraffitiWallBackdrop, ScrapbookLogo } from "@/components/theme/ThemeChrome";
 import { ProfileSettings } from "./ProfileSettings";
 import { NearbyPulseManager } from "./location/NearbyPulseManager";
@@ -111,6 +112,11 @@ export function AppShell() {
 
   useEffect(() => {
     return initOfflineEngine(setIsOnline);
+  }, []);
+
+  // Gentle OTA update listener ("middleman") against https://itzflick.vercel.app/version.json
+  useEffect(() => {
+    return startUpdateListener();
   }, []);
 
   // Keep local banner synchronized with verified backend/socket connectivity

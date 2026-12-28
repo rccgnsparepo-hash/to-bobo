@@ -341,7 +341,8 @@ export function PostCard({
           },
           data: { post_id: post.id },
           recipients: [post.author.id],
-          url: `/u/${post.author.handle}`,
+          url: `/post/${post.id}`,
+          dedupe_id: `like:${user.id}:${post.id}`,
         });
       }
     }
@@ -436,9 +437,11 @@ export function PostCard({
         playSound("message_sent");
       } catch {}
 
-      const { error } = await supabase
+      const { data: insertedComment, error } = await supabase
         .from("comments")
-        .insert({ post_id: post.id, author_id: user.id, content: c });
+        .insert({ post_id: post.id, author_id: user.id, content: c })
+        .select("id")
+        .maybeSingle();
 
       if (error) {
         toast.error("Failed to post comment");
@@ -467,9 +470,10 @@ export function PostCard({
             handle: actorHandle,
             avatar_url: actorAvatar,
           },
-          data: { post_id: post.id },
+          data: { post_id: post.id, comment_id: insertedComment?.id ?? null },
           recipients: [post.author.id],
-          url: `/u/${post.author.handle}`,
+          url: `/post/${post.id}`,
+          dedupe_id: `comment:${user.id}:${insertedComment?.id || `${post.id}:${c.slice(0, 20)}`}`,
         });
       }
 
@@ -515,12 +519,12 @@ export function PostCard({
         onClick={() => navigate(`/post/${post.id}`)}
         className={
           isStudio
-            ? "studio-card p-4 sm:p-5 transition flex flex-col gap-3.5 cursor-pointer"
+            ? "studio-card p-3.5 sm:p-5 transition flex flex-col gap-3.5 cursor-pointer overflow-x-clip max-w-full"
             : isGraffiti
-              ? "graffiti-card p-4 sm:p-5 my-3 mx-2 sm:mx-0 flex gap-3.5 cursor-pointer"
+              ? "graffiti-card p-3.5 sm:p-5 my-3 mx-2 sm:mx-0 flex gap-3 cursor-pointer overflow-x-clip max-w-full"
               : isScrapbook
-                ? "scrapbook-card p-4 sm:p-5 my-3 mx-2 sm:mx-0 flex gap-3.5 cursor-pointer"
-                : "px-4 py-4 border-b border-border hover:bg-secondary/20 transition flex gap-3.5 cursor-pointer"
+                ? "scrapbook-card p-3.5 sm:p-5 my-3 mx-2 sm:mx-0 flex gap-3 cursor-pointer overflow-x-clip max-w-full"
+                : "px-4 py-4 border-b border-border hover:bg-secondary/20 transition flex gap-3.5 cursor-pointer overflow-x-clip max-w-full"
         }
       >
         {isStudio ? (
@@ -860,150 +864,155 @@ export function PostCard({
             onCloseComposer={() => setShowNoteComposer(false)}
           />
 
-          <div className="flex items-center mt-3.5 text-muted-foreground text-[14px] gap-3.5 sm:gap-5">
-            <>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    navigate(`/post/${post.id}`);
-                  }}
-                  className="flex items-center gap-1.5 py-1 hover:text-snap transition shrink-0"
-                  title="View full flick and replies"
-                >
-                  <MessageCircle className="w-[20px] h-[20px]" /> {commentCount > 0 && <span className="tabular-nums">{commentCount}</span>}
-                </button>
-                <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    type="button"
-                    onClick={() => setShowRepostMenu((v) => !v)}
-                    className={`flex items-center gap-1.5 py-1 transition ${reshared ? "text-emerald-400" : "hover:text-emerald-400"}`}
-                    title="Repost or quote"
-                  >
-                    <Repeat2 className="w-[20px] h-[20px]" /> {reshareCount > 0 && <span className="tabular-nums">{reshareCount}</span>}
-                  </button>
-                  {showRepostMenu && (
-                    <div className="absolute left-0 bottom-8 z-30 w-36 rounded-xl bg-card border border-border shadow-xl p-1 space-y-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowRepostMenu(false);
-                          void toggleReshare();
-                        }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-secondary transition"
-                      >
-                        <Repeat2 className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>{reshared ? "Undo repost" : "Repost"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowRepostMenu(false);
-                          window.dispatchEvent(
-                            new CustomEvent("flick:open-post-modal", {
-                              detail: {
-                                mode: "flick",
-                                quotedPost: {
-                                  id: post.id,
-                                  content: post.content,
-                                  image_url: post.image_url,
-                                  media_url: post.media_url,
-                                  media_type: post.media_type,
-                                  created_at: post.created_at,
-                                  author: post.author,
-                                },
-                              },
-                            })
-                          );
-                        }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-secondary transition"
-                      >
-                        <Quote className="w-3.5 h-3.5 text-snap" />
-                        <span>Quote</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleLike();
-                  }}
-                  className={`flex items-center gap-1.5 py-1 transition shrink-0 ${liked ? "text-snap" : "hover:text-snap"}`}
-                  aria-label="Like"
-                >
-                  <Heart className={`w-[20px] h-[20px] ${liked ? "fill-current" : ""}`} />{" "}
-                  {likeCount > 0 && <span className="tabular-nums">{likeCount}</span>}
-                </button>
-                <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
-                  <Reactions postId={post.id} authorId={post.author?.id} postContent={cleanText} />
-                </div>
+          {/* Verification badge on its own compact row so action icons never crowd or clip */}
+          {factVerdict && (
+            <div className="mt-2.5 flex items-center">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFactCheckOpen(true);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold transition max-w-full ${getVerdictBadgeStyle(factVerdict.verdict)}`}
+                title={`${factVerdict.label} (${factVerdict.sourceCount} sources)`}
+                aria-label="View verification result"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{factVerdict.label}</span>
+              </button>
+            </div>
+          )}
 
-                {/* Flick Genuine Views Counter */}
-                <div
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    navigate(`/post/${post.id}`);
-                  }}
-                  className="hidden sm:flex items-center gap-1.5 py-1 text-muted-foreground hover:text-foreground transition cursor-pointer select-none shrink-0"
-                  title={`${viewCount} views on this flick`}
+          <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-1.5 mt-3 pt-1.5 border-t border-border/35 text-muted-foreground text-[13px] min-w-0 max-w-full">
+            <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-wrap">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate(`/post/${post.id}`);
+                }}
+                className="flex items-center gap-1 p-1.5 rounded-lg hover:bg-secondary/60 hover:text-snap transition shrink-0"
+                title="View full flick and replies"
+              >
+                <MessageCircle className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px]" />
+                {commentCount > 0 && <span className="tabular-nums">{commentCount}</span>}
+              </button>
+              <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => setShowRepostMenu((v) => !v)}
+                  className={`flex items-center gap-1 p-1.5 rounded-lg hover:bg-secondary/60 transition ${reshared ? "text-emerald-500 dark:text-emerald-400" : "hover:text-emerald-500 dark:hover:text-emerald-400"}`}
+                  title="Repost or quote"
                 >
-                  <Eye className="w-[19px] h-[19px] text-muted-foreground/80" />
-                  <span className="text-[13px] font-semibold tabular-nums">{formatFlickViews(viewCount)}</span>
-                </div>
-
-                <div className="ml-auto flex items-center gap-3 sm:gap-4 shrink-0">
-                  {factVerdict && (
+                  <Repeat2 className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px]" />
+                  {reshareCount > 0 && <span className="tabular-nums">{reshareCount}</span>}
+                </button>
+                {showRepostMenu && (
+                  <div className="absolute left-0 bottom-9 z-30 w-36 rounded-xl bg-card border border-border shadow-xl p-1 space-y-0.5">
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setFactCheckOpen(true);
+                      onClick={() => {
+                        setShowRepostMenu(false);
+                        void toggleReshare();
                       }}
-                      className={`flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold transition ${getVerdictBadgeStyle(factVerdict.verdict)}`}
-                      title={`${factVerdict.label} (${factVerdict.sourceCount} sources)`}
-                      aria-label="View verification result"
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-secondary transition"
                     >
-                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                      <span className="hidden sm:inline">{factVerdict.label}</span>
+                      <Repeat2 className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{reshared ? "Undo repost" : "Repost"}</span>
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowRepostMenu(false);
+                        window.dispatchEvent(
+                          new CustomEvent("flick:open-post-modal", {
+                            detail: {
+                              mode: "flick",
+                              quotedPost: {
+                                id: post.id,
+                                content: post.content,
+                                image_url: post.image_url,
+                                media_url: post.media_url,
+                                media_type: post.media_type,
+                                created_at: post.created_at,
+                                author: post.author,
+                              },
+                            },
+                          })
+                        );
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-secondary transition"
+                    >
+                      <Quote className="w-3.5 h-3.5 text-snap" />
+                      <span>Quote</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleLike();
+                }}
+                className={`flex items-center gap-1 p-1.5 rounded-lg hover:bg-secondary/60 transition shrink-0 ${liked ? "text-snap" : "hover:text-snap"}`}
+                aria-label="Like"
+              >
+                <Heart className={`w-[18px] h-[18px] sm:w-[19px] sm:h-[19px] ${liked ? "fill-current" : ""}`} />
+                {likeCount > 0 && <span className="tabular-nums">{likeCount}</span>}
+              </button>
+              <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                <Reactions postId={post.id} authorId={post.author?.id} postContent={cleanText} />
+              </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIntelOpen(true);
-                    }}
-                    className="flex items-center gap-1 p-1 hover:text-snap transition"
-                    title="Where is this post from?"
-                    aria-label="Find where this post is from"
-                  >
-                    <GitBranch className="w-[19px] h-[19px]" />
-                  </button>
+              {/* Flick Genuine Views Counter */}
+              <div
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate(`/post/${post.id}`);
+                }}
+                className="hidden sm:flex items-center gap-1 p-1.5 rounded-lg text-muted-foreground hover:text-foreground transition cursor-pointer select-none shrink-0"
+                title={`${viewCount} views on this flick`}
+              >
+                <Eye className="w-[17px] h-[17px] text-muted-foreground/80" />
+                <span className="text-[12.5px] font-semibold tabular-nums">{formatFlickViews(viewCount)}</span>
+              </div>
+            </div>
 
-                  <button
-                    onClick={handleToggleBookmark}
-                    className={`flex items-center gap-1 p-1 transition ${
-                      bookmarked ? "text-snap" : "hover:text-snap"
-                    }`}
-                    title={bookmarked ? "Saved to bookmarks" : "Save to bookmarks"}
-                    aria-label={bookmarked ? "Bookmarked" : "Bookmark"}
-                  >
-                    <Bookmark className={`w-[19px] h-[19px] ${bookmarked ? "fill-snap" : ""}`} />
-                  </button>
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 pr-0.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIntelOpen(true);
+                }}
+                className="flex items-center justify-center p-1.5 rounded-lg hover:bg-secondary/60 hover:text-snap transition"
+                title="Where is this post from?"
+                aria-label="Find where this post is from"
+              >
+                <GitBranch className="w-[18px] h-[18px]" />
+              </button>
 
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShareOpen(true);
-                    }}
-                    className="flex items-center gap-1 p-1 hover:text-snap transition"
-                    aria-label="Share flick"
-                  >
-                    <Share2 className="w-[19px] h-[19px]" />
-                  </button>
-                </div>
-              </>
+              <button
+                onClick={handleToggleBookmark}
+                className={`flex items-center justify-center p-1.5 rounded-lg hover:bg-secondary/60 transition ${
+                  bookmarked ? "text-snap" : "hover:text-snap"
+                }`}
+                title={bookmarked ? "Saved to bookmarks" : "Save to bookmarks"}
+                aria-label={bookmarked ? "Bookmarked" : "Bookmark"}
+              >
+                <Bookmark className={`w-[18px] h-[18px] ${bookmarked ? "fill-snap" : ""}`} />
+              </button>
+
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShareOpen(true);
+                }}
+                className="flex items-center justify-center p-1.5 rounded-lg hover:bg-secondary/60 hover:text-snap transition"
+                aria-label="Share flick"
+              >
+                <Share2 className="w-[18px] h-[18px]" />
+              </button>
+            </div>
           </div>
         </div>
         <ShareSheet

@@ -338,9 +338,16 @@ export default function PostDetailPage() {
           kind: "like",
           title: "New Like",
           message: `${profile?.display_name || "Someone"} liked your flick`,
-          actor: { id: user.id, display_name: profile?.display_name || "User", handle: profile?.handle || "user" },
+          actor: {
+            id: user.id,
+            display_name: profile?.display_name || "User",
+            handle: profile?.handle || "user",
+            avatar_url: profile?.avatar_url || null,
+          },
+          data: { post_id: post.id },
           recipients: [post.author.id],
           url: `/post/${post.id}`,
+          dedupe_id: `like:${user.id}:${post.id}`,
         });
       }
     } else {
@@ -415,9 +422,16 @@ export default function PostDetailPage() {
           kind: "comment",
           title: "New Reply",
           message: `${profile?.display_name || "Someone"} replied: "${textToSend.slice(0, 50)}"`,
-          actor: { id: user.id, display_name: profile?.display_name || "User", handle: profile?.handle || "user" },
+          actor: {
+            id: user.id,
+            display_name: profile?.display_name || "User",
+            handle: profile?.handle || "user",
+            avatar_url: profile?.avatar_url || null,
+          },
+          data: { post_id: post.id, comment_id: data.id },
           recipients: [post.author.id],
           url: `/post/${post.id}`,
+          dedupe_id: `comment:${user.id}:${data.id}`,
         });
       }
     } catch (err: any) {

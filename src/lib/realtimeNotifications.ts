@@ -308,7 +308,7 @@ export function initRealtimePushEngine({
       url: threadUrl,
     });
 
-    // 4. External OS Push Notification gated by central category policy (NEWS_WIRE only in this release)
+    // 4. External OS Push Notification gated by central category policy
     if (!isAppVisible && isPushCategoryEnabled("message")) {
       void sendSmartNativeNotification({
         kind: "message",
