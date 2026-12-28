@@ -21,6 +21,7 @@ import {
   triggerManualBackgroundSync,
   useBackgroundStatus,
 } from "@/lib/background/backgroundManager";
+import { requestPushPermission } from "@/lib/native/onesignal";
 
 const STATE_META = {
   connected: {
@@ -274,14 +275,52 @@ export function BackgroundActivityPanel() {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenNotifSettings}
-            className="shrink-0 rounded-xl bg-secondary hover:bg-secondary/80 border border-border px-3 py-1.5 text-xs font-semibold text-foreground cursor-pointer"
-          >
-            Open
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {status.nativeSupported && !notifGranted && (
+              <button
+                type="button"
+                onClick={() => void requestPushPermission()}
+                className="rounded-xl bg-snap text-snap-foreground px-3 py-1.5 text-xs font-bold cursor-pointer hover:opacity-95"
+              >
+                Enable
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleOpenNotifSettings}
+              className="rounded-xl bg-secondary hover:bg-secondary/80 border border-border px-3 py-1.5 text-xs font-semibold text-foreground cursor-pointer"
+            >
+              Open
+            </button>
+          </div>
         </div>
+
+        {status.nativeSupported && native && typeof native.oneSignalInitialized === "boolean" && (
+          <div className="rounded-2xl border border-border bg-card/40 p-4 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-snap shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-sm font-semibold flex items-center gap-2 flex-wrap">
+                  <span>Push registration</span>
+                  <span
+                    className={`text-[10px] font-mono uppercase tracking-wider ${
+                      native.oneSignalRegistered ? "text-emerald-500" : "text-amber-500"
+                    }`}
+                  >
+                    {native.oneSignalRegistered ? "Registered" : "Pending"}
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {native.oneSignalRegistered
+                    ? native.oneSignalOptedIn
+                      ? "Device is registered with OneSignal and opted in for background push."
+                      : "Device is registered — enable notification permission to receive alerts."
+                    : "Waiting for a server-assigned OneSignal subscription ID (requires internet and FCM setup)."}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="rounded-2xl border border-border bg-card/40 p-4 flex items-center justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">

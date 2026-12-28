@@ -38,6 +38,11 @@ export interface NativeBackgroundStatus {
   lastSyncAttemptMs: number;
   androidSdk: number;
   hasFirebase?: boolean;
+  oneSignalInitialized?: boolean;
+  oneSignalRegistered?: boolean;
+  oneSignalSubscriptionId?: string;
+  oneSignalOptedIn?: boolean;
+  oneSignalPermissionGranted?: boolean;
 }
 
 export interface BackgroundSnapshot {
@@ -105,6 +110,20 @@ export function getNativeBackgroundStatus(): NativeBackgroundStatus | null {
       lastSyncAttemptMs: typeof parsed.lastSyncAttemptMs === "number" ? parsed.lastSyncAttemptMs : 0,
       androidSdk: typeof parsed.androidSdk === "number" ? parsed.androidSdk : 0,
       hasFirebase: typeof parsed.hasFirebase === "boolean" ? parsed.hasFirebase : undefined,
+      oneSignalInitialized:
+        typeof parsed.oneSignalInitialized === "boolean" ? parsed.oneSignalInitialized : undefined,
+      oneSignalRegistered:
+        typeof parsed.oneSignalRegistered === "boolean" ? parsed.oneSignalRegistered : undefined,
+      oneSignalSubscriptionId:
+        typeof parsed.oneSignalSubscriptionId === "string"
+          ? parsed.oneSignalSubscriptionId
+          : undefined,
+      oneSignalOptedIn:
+        typeof parsed.oneSignalOptedIn === "boolean" ? parsed.oneSignalOptedIn : undefined,
+      oneSignalPermissionGranted:
+        typeof parsed.oneSignalPermissionGranted === "boolean"
+          ? parsed.oneSignalPermissionGranted
+          : undefined,
     };
   } catch {
     return null;
@@ -537,6 +556,7 @@ export function useBackgroundStatus(): BackgroundSnapshot {
     window.addEventListener(OUTBOX_EVENT, refresh);
     window.addEventListener("flick:app-prefs-changed", refresh);
     window.addEventListener("flick:system-resume", refresh);
+    window.addEventListener("flick:onesignal-status-changed", refresh);
     document.addEventListener("visibilitychange", refresh);
 
     return () => {
@@ -544,6 +564,7 @@ export function useBackgroundStatus(): BackgroundSnapshot {
       window.removeEventListener(OUTBOX_EVENT, refresh);
       window.removeEventListener("flick:app-prefs-changed", refresh);
       window.removeEventListener("flick:system-resume", refresh);
+      window.removeEventListener("flick:onesignal-status-changed", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);

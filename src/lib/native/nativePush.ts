@@ -17,12 +17,8 @@ export async function setupNativeAndroidPush(_userId?: string) {
     // 1. Ensure high priority Android notification channels
     await ensureNotificationChannels();
 
-    // 2. Request LocalNotifications permission (safe on Android 13+, no Firebase dependency)
-    try {
-      await LocalNotifications.requestPermissions();
-    } catch {
-      /* noop */
-    }
+    // 2. Notification permission (POST_NOTIFICATIONS) is requested solely by OneSignal's
+    //    FlickOneSignalManager verification flow to avoid competing Android 13+ prompts.
 
     // 3. Local notification tap + lock-screen quick reply routing (always safe without Firebase)
     try {

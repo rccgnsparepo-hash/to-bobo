@@ -47,6 +47,11 @@ public class MainActivity extends BridgeActivity {
         // Ensure all notification channels exist immediately on startup
         FlickNotificationChannels.ensureAll(getApplicationContext());
 
+        // Attach OneSignal observer & one-time verification dialog safely on startup
+        FlickOneSignalManager.attachActivity(this, () ->
+            dispatchJsEvent("window.dispatchEvent(new CustomEvent('flick:onesignal-status-changed'));")
+        );
+
         // Ensure content never draws behind the Android status bar or navigation bar icons
         try {
             Window window = getWindow();
@@ -228,11 +233,13 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        FlickOneSignalManager.recheckRegistration(this);
         dispatchJsEvent("window.dispatchEvent(new Event('flick:system-resume'));");
     }
 
     @Override
     public void onDestroy() {
+        FlickOneSignalManager.detachActivity(this);
         if (networkMonitor != null) {
             networkMonitor.unregister();
         }
@@ -331,10 +338,52 @@ public class MainActivity extends BridgeActivity {
                 out.put("lastSyncAttemptMs", prefs.getLong("lastSyncAttemptMs", 0L));
                 out.put("androidSdk", Build.VERSION.SDK_INT);
                 out.put("hasFirebase", hasFirebase());
+                try {
+                    JSONObject os = FlickOneSignalManager.getStatusJson();
+                    out.put("oneSignalInitialized", os.optBoolean("initialized", false));
+                    out.put("oneSignalRegistered", os.optBoolean("isRegistered", false));
+                    out.put("oneSignalSubscriptionId", os.optString("subscriptionId", ""));
+                    out.put("oneSignalOptedIn", os.optBoolean("optedIn", false));
+                    out.put("oneSignalPermissionGranted", os.optBoolean("permissionGranted", false));
+                } catch (Throwable ignored) {}
                 return out.toString();
             } catch (Throwable ignored) {
                 return "{}";
             }
+        }
+
+        @JavascriptInterface
+        public String getOneSignalStatus() {
+            try {
+                return FlickOneSignalManager.getStatusJson().toString();
+            } catch (Throwable ignored) {
+                return "{\"available\":false}";
+            }
+        }
+
+        @JavascriptInterface
+        public void loginOneSignal(String externalId) {
+            FlickOneSignalManager.login(externalId);
+        }
+
+        @JavascriptInterface
+        public void logoutOneSignal() {
+            FlickOneSignalManager.logout();
+        }
+
+        @JavascriptInterface
+        public void optInOneSignal() {
+            FlickOneSignalManager.optIn();
+        }
+
+        @JavascriptInterface
+        public void addOneSignalTag(String key, String value) {
+            FlickOneSignalManager.addTag(key, value);
+        }
+
+        @JavascriptInterface
+        public void requestOneSignalPermission() {
+            runOnUiThread(() -> FlickOneSignalManager.requestPermission(true));
         }
 
         @JavascriptInterface

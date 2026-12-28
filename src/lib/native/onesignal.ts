@@ -1,12 +1,11 @@
 // Single-init OneSignal orchestrator for the Capacitor native shell.
 // Web preview is a no-op — web push continues to run through src/lib/webPush.ts.
 //
-// Lifecycle:
-//   App launch → Capacitor ready → initOneSignal() (once) → requestPermission
-//     → subscription id → optIn() → login(externalUserId) after auth
-//     → tap (cold-start OR warm) → queue/dispatch route into React Router
-//     → resume → re-verify alias + optIn + subscription sync
-//     → sign-out → logout()
+// Native Android initializes OneSignal directly in FlickApplication.onCreate()
+// through FlickOneSignalManager and exposes window.FlickAndroid.* bridge methods.
+// This module prefers the direct native bridge (immune to Cordova JS shim timing),
+// still binds Cordova click/foreground listeners when present, refuses to sync
+// "local-" placeholder IDs, and avoids competing permission prompts at launch.
 import { isNativePlatform } from "./platform";
 import { ensureNotificationChannels } from "./channels";
 import { ONESIGNAL_APP_ID } from "@/config/onesignal";
@@ -36,17 +35,98 @@ type OneSignalStatic = {
   logout: () => void;
 };
 
+interface NativeOneSignalStatus {
+  available?: boolean;
+  initialized?: boolean;
+  subscriptionId?: string;
+  hasToken?: boolean;
+  isRegistered?: boolean;
+  optedIn?: boolean;
+  permissionGranted?: boolean;
+  canRequestPermission?: boolean;
+  externalId?: string;
+  onesignalId?: string;
+}
+
+interface FlickAndroidOneSignalBridge {
+  getOneSignalStatus?: () => string;
+  loginOneSignal?: (externalId: string) => void;
+  logoutOneSignal?: () => void;
+  optInOneSignal?: () => void;
+  addOneSignalTag?: (key: string, value: string) => void;
+  requestOneSignalPermission?: () => void;
+}
+
 let initPromise: Promise<OneSignalStatic | null> | null = null;
 let currentExternalId: string | null = null;
 let clickHandlerBound = false;
 let resumeHandlerBound = false;
+let nativeStatusListenerBound = false;
+
+function getNativeBridge(): FlickAndroidOneSignalBridge | null {
+  try {
+    const win = globalThis as unknown as { FlickAndroid?: FlickAndroidOneSignalBridge };
+    if (win.FlickAndroid && typeof win.FlickAndroid.getOneSignalStatus === "function") {
+      return win.FlickAndroid;
+    }
+  } catch {
+    /* noop */
+  }
+  return null;
+}
+
+function readNativeStatus(): NativeOneSignalStatus | null {
+  const bridge = getNativeBridge();
+  if (!bridge?.getOneSignalStatus) return null;
+  try {
+    const raw = bridge.getOneSignalStatus();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as NativeOneSignalStatus;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isRealSubscriptionId(subId: string | null | undefined): subId is string {
+  return typeof subId === "string" && subId.length > 0 && !subId.startsWith("local-");
+}
+
+function bindNativeEventListeners() {
+  if (!nativeStatusListenerBound) {
+    nativeStatusListenerBound = true;
+    window.addEventListener("flick:onesignal-status-changed", () => {
+      void syncSubscriptionId();
+    });
+  }
+  if (!resumeHandlerBound) {
+    resumeHandlerBound = true;
+    window.addEventListener("flick:system-resume", () => {
+      const bridge = getNativeBridge();
+      if (currentExternalId && bridge?.loginOneSignal) {
+        try {
+          bridge.loginOneSignal(currentExternalId);
+          bridge.optInOneSignal?.();
+        } catch {
+          /* noop */
+        }
+      }
+      void syncSubscriptionId();
+    });
+  }
+}
 
 async function resolveOneSignalPlugin(): Promise<OneSignalStatic | null> {
   try {
     const win = window as unknown as {
       OneSignal?: OneSignalStatic;
       plugins?: { OneSignal?: OneSignalStatic };
+      cordova?: { exec?: unknown };
     };
+    // onesignal-cordova-plugin relies on window.cordova.exec; skip silently if absent.
+    if (typeof win.cordova?.exec !== "function") {
+      return null;
+    }
     if (typeof win.plugins?.OneSignal?.initialize === "function") return win.plugins.OneSignal;
     if (typeof win.OneSignal?.initialize === "function") return win.OneSignal;
 
@@ -61,7 +141,7 @@ async function resolveOneSignalPlugin(): Promise<OneSignalStatic | null> {
   return null;
 }
 
-/** Initialize the OneSignal SDK exactly once. Returns the plugin, or null on web/no-config. */
+/** Initialize OneSignal listeners once. Native Android already initialized in FlickApplication. */
 export function initOneSignal(): Promise<OneSignalStatic | null> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
@@ -70,12 +150,17 @@ export function initOneSignal(): Promise<OneSignalStatic | null> {
       console.warn("[onesignal] ONESIGNAL_APP_ID not configured — see src/config/onesignal.ts");
       return null;
     }
+
     try {
       await ensureNotificationChannels();
+      bindNativeEventListeners();
 
       const OneSignal = await resolveOneSignalPlugin();
       if (!OneSignal) {
-        console.warn("[onesignal] native plugin not available on this build");
+        // Not fatal when FlickAndroid native bridge is present — FlickApplication already initialized SDK.
+        if (!getNativeBridge()) {
+          console.warn("[onesignal] neither native bridge nor Cordova plugin is available on this build");
+        }
         return null;
       }
 
@@ -117,7 +202,11 @@ export function initOneSignal(): Promise<OneSignalStatic | null> {
             };
             const data = ev?.notification?.additionalData ?? {};
             const actionId = ev?.result?.actionId;
-            const senderId = String((data as Record<string, unknown>).senderId || (data as Record<string, unknown>).actorId || "");
+            const senderId = String(
+              (data as Record<string, unknown>).senderId ||
+                (data as Record<string, unknown>).actorId ||
+                "",
+            );
 
             if (actionId === "mark_read" && senderId) {
               window.dispatchEvent(new CustomEvent("flick:mark-read", { detail: { senderId } }));
@@ -166,21 +255,6 @@ export function initOneSignal(): Promise<OneSignalStatic | null> {
         void syncSubscriptionId();
       });
 
-      if (!resumeHandlerBound) {
-        resumeHandlerBound = true;
-        window.addEventListener("flick:system-resume", () => {
-          try {
-            if (currentExternalId) {
-              OneSignal.login(currentExternalId);
-              OneSignal.User.pushSubscription.optIn?.();
-              void syncSubscriptionId();
-            }
-          } catch {
-            /* noop */
-          }
-        });
-      }
-
       return OneSignal;
     } catch (e) {
       console.warn("[onesignal] initialize failed", e);
@@ -190,8 +264,28 @@ export function initOneSignal(): Promise<OneSignalStatic | null> {
   return initPromise;
 }
 
-/** Request the OS notification permission and opt the device into push delivery. */
+/**
+ * User-initiated request for the OS notification permission.
+ * Initial first-run prompt is driven by FlickOneSignalManager's verification dialog.
+ */
 export async function requestPushPermission(): Promise<boolean> {
+  const bridge = getNativeBridge();
+  if (bridge?.requestOneSignalPermission) {
+    try {
+      bridge.requestOneSignalPermission();
+      await new Promise((r) => window.setTimeout(r, 800));
+      const status = readNativeStatus();
+      if (status?.permissionGranted) {
+        bridge.optInOneSignal?.();
+        void syncSubscriptionId();
+        return true;
+      }
+      return false;
+    } catch (e) {
+      console.warn("[onesignal] native requestPermission failed", e);
+    }
+  }
+
   const OneSignal = await initOneSignal();
   if (!OneSignal) return false;
   try {
@@ -213,49 +307,45 @@ export async function requestPushPermission(): Promise<boolean> {
 
 /** Associate the device's push subscription with an authenticated user. Idempotent. */
 export async function loginPushUser(userId: string) {
+  if (!isNativePlatform()) return;
   const OneSignal = await initOneSignal();
-  if (!OneSignal) return;
+  const bridge = getNativeBridge();
+  if (!OneSignal && !bridge) return;
+
   try {
     if (currentExternalId && currentExternalId !== userId) {
-      OneSignal.logout();
-    }
-    OneSignal.login(userId);
-    try {
-      OneSignal.User.pushSubscription.optIn?.();
-    } catch {
-      /* noop */
-    }
-    currentExternalId = userId;
-
-    // Tag platform for clean debugging/targeting in OneSignal dashboard
-    try {
-      OneSignal.User.addTag("platform", "android");
-      OneSignal.User.addTag("app", "flick");
-    } catch {
-      /* noop */
+      if (bridge?.logoutOneSignal) {
+        bridge.logoutOneSignal();
+      } else {
+        OneSignal?.logout();
+      }
     }
 
-    // Defer permission prompt slightly so Home renders smoothly on Android 13+.
-    window.setTimeout(() => {
+    if (bridge?.loginOneSignal) {
+      bridge.loginOneSignal(userId);
+      bridge.optInOneSignal?.();
+      bridge.addOneSignalTag?.("platform", "android");
+      bridge.addOneSignalTag?.("app", "flick");
+    } else if (OneSignal) {
+      OneSignal.login(userId);
       try {
-        void OneSignal.Notifications.requestPermission(false)
-          .then((granted) => {
-            if (granted) {
-              try {
-                OneSignal.User.pushSubscription.optIn?.();
-              } catch {
-                /* noop */
-              }
-              void syncSubscriptionId();
-            }
-          })
-          .catch(() => {});
+        OneSignal.User.pushSubscription.optIn?.();
       } catch {
         /* noop */
       }
-    }, 1500);
+      try {
+        OneSignal.User.addTag("platform", "android");
+        OneSignal.User.addTag("app", "flick");
+      } catch {
+        /* noop */
+      }
+    }
 
-    // Sync subscription ID immediately and retry as OneSignal v5 provisions asynchronously
+    currentExternalId = userId;
+
+    // Sync real server-assigned subscription ID immediately and retry as OneSignal provisions asynchronously.
+    // Do NOT fire a competing requestPermission() timer here — FlickOneSignalManager's verification
+    // dialog handles the clean first-run prompt once a real (non-"local-") subscription ID is assigned.
     await syncSubscriptionId();
     window.setTimeout(() => void syncSubscriptionId(), 4000);
     window.setTimeout(() => void syncSubscriptionId(), 9000);
@@ -266,12 +356,18 @@ export async function loginPushUser(userId: string) {
 
 /** Detach the device from the current user (called on sign-out). */
 export async function logoutPushUser() {
+  if (!isNativePlatform()) return;
   const OneSignal = await initOneSignal();
-  if (!OneSignal) return;
+  const bridge = getNativeBridge();
+  if (!OneSignal && !bridge) return;
+
   try {
     if (currentExternalId) {
-      const subId = await OneSignal.User.pushSubscription.getIdAsync().catch(() => null);
-      if (subId) {
+      const nativeStatus = readNativeStatus();
+      const subId = isRealSubscriptionId(nativeStatus?.subscriptionId)
+        ? nativeStatus!.subscriptionId!
+        : await OneSignal?.User.pushSubscription.getIdAsync().catch(() => null);
+      if (isRealSubscriptionId(subId)) {
         await Promise.allSettled([
           supabase
             .from("push_subscriptions")
@@ -290,7 +386,11 @@ export async function logoutPushUser() {
         ]);
       }
     }
-    OneSignal.logout();
+    if (bridge?.logoutOneSignal) {
+      bridge.logoutOneSignal();
+    } else {
+      OneSignal?.logout();
+    }
   } catch (e) {
     console.warn("[onesignal] logout failed", e);
   } finally {
@@ -298,25 +398,36 @@ export async function logoutPushUser() {
   }
 }
 
-/** Upsert the current OneSignal subscription id into `push_subscriptions` and `notification_device_registrations`. */
+/** Upsert the current real (non-"local-") OneSignal subscription id into Supabase. */
 async function syncSubscriptionId() {
-  const OneSignal = await initOneSignal();
-  if (!OneSignal || !currentExternalId) return;
+  if (!isNativePlatform() || !currentExternalId) return;
+  const bridge = getNativeBridge();
+  const nativeStatus = readNativeStatus();
+  const OneSignal = !isRealSubscriptionId(nativeStatus?.subscriptionId) ? await initOneSignal() : null;
+
   try {
-    const subId = await OneSignal.User.pushSubscription.getIdAsync();
-    if (!subId) return;
+    const rawSubId = isRealSubscriptionId(nativeStatus?.subscriptionId)
+      ? nativeStatus!.subscriptionId!
+      : await OneSignal?.User.pushSubscription.getIdAsync().catch(() => null);
+
+    // Never persist empty or "local-" pre-registration placeholder IDs.
+    if (!isRealSubscriptionId(rawSubId)) return;
+
     const optedIn =
-      typeof OneSignal.User.pushSubscription.getOptedInAsync === "function"
-        ? await OneSignal.User.pushSubscription.getOptedInAsync().catch(() => true)
-        : true;
+      nativeStatus && typeof nativeStatus.optedIn === "boolean"
+        ? nativeStatus.optedIn && nativeStatus.permissionGranted !== false
+        : typeof OneSignal?.User.pushSubscription.getOptedInAsync === "function"
+          ? await OneSignal.User.pushSubscription.getOptedInAsync().catch(() => true)
+          : Boolean(bridge ? nativeStatus?.permissionGranted : true);
+
     const now = new Date().toISOString();
     await Promise.allSettled([
       supabase.from("push_subscriptions").upsert(
         {
           user_id: currentExternalId,
-          endpoint: `onesignal:${subId}`,
+          endpoint: `onesignal:${rawSubId}`,
           p256dh: "onesignal",
-          auth: subId,
+          auth: rawSubId,
           user_agent: navigator.userAgent,
           last_seen_at: now,
         },
@@ -327,7 +438,7 @@ async function syncSubscriptionId() {
         .upsert(
           {
             user_id: currentExternalId,
-            onesignal_subscription_id: subId,
+            onesignal_subscription_id: rawSubId,
             platform: "android",
             permission_status: optedIn ? "granted" : "denied",
             subscription_status: optedIn ? "active" : "unsubscribed",

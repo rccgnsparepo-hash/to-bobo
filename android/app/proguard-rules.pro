@@ -21,6 +21,12 @@
 # Preserve optional Firebase reflection check gracefully
 -dontwarn com.google.firebase.**
 
+# Preserve OneSignal SDK v5 and Flick native OneSignal wrapper
+-keep class com.onesignal.** { *; }
+-dontwarn com.onesignal.**
+-keep class com.faratech.flick.FlickApplication { *; }
+-keep class com.faratech.flick.FlickOneSignalManager { *; }
+
 # Preserve line numbers for readable crash reports
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
