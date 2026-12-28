@@ -15,7 +15,6 @@
 import { isNativePlatform } from "./platform";
 import { ensureNotificationChannels } from "./channels";
 import { ONESIGNAL_APP_ID } from "@/config/onesignal";
-import { supabase } from "@/integrations/supabase/client";
 import { payloadToPath, queuePendingDeepLink, type NotifPayload } from "./deepLink";
 
 type CapacitorOneSignal = (typeof import("@onesignal/capacitor-plugin"))["default"];
@@ -306,30 +305,6 @@ export async function logoutPushUser() {
   if (!OneSignal && !bridge) return;
 
   try {
-    if (currentExternalId) {
-      const nativeStatus = readNativeStatus();
-      const subId = isRealSubscriptionId(nativeStatus?.subscriptionId)
-        ? nativeStatus!.subscriptionId!
-        : await OneSignal?.User.pushSubscription.getIdAsync().catch(() => null);
-      if (isRealSubscriptionId(subId)) {
-        await Promise.allSettled([
-          supabase
-            .from("push_subscriptions")
-            .delete()
-            .eq("user_id", currentExternalId)
-            .eq("endpoint", `onesignal:${subId}`),
-          // Table is defined in supabase/migrations/20261226000000_news_wire_push_outbox.sql
-          (supabase as unknown as { from: (table: string) => any })
-            .from("notification_device_registrations")
-            .update({
-              subscription_status: "logged_out",
-              last_active_at: new Date().toISOString(),
-            })
-            .eq("user_id", currentExternalId)
-            .eq("onesignal_subscription_id", subId),
-        ]);
-      }
-    }
     if (bridge?.logoutOneSignal) {
       bridge.logoutOneSignal();
     } else if (OneSignal) {
@@ -342,10 +317,11 @@ export async function logoutPushUser() {
   }
 }
 
-/** Upsert the current real (non-"local-") OneSignal subscription id into Supabase. */
+let lastReportedSubscriptionId: string | null = null;
+
+/** Verify the device has a real (non-"local-") OneSignal subscription ID (managed directly by OneSignal, no Supabase writes). */
 async function syncSubscriptionId() {
   if (!isNativePlatform() || !currentExternalId) return;
-  const bridge = getNativeBridge();
   const nativeStatus = readNativeStatus();
   const OneSignal = !isRealSubscriptionId(nativeStatus?.subscriptionId)
     ? await initOneSignal()
@@ -356,45 +332,20 @@ async function syncSubscriptionId() {
       ? nativeStatus!.subscriptionId!
       : await OneSignal?.User.pushSubscription.getIdAsync().catch(() => null);
 
-    // Never persist empty or "local-" pre-registration placeholder IDs.
+    // Never emit or rely on empty or "local-" pre-registration placeholder IDs.
     if (!isRealSubscriptionId(rawSubId)) return;
+    const reportKey = `${currentExternalId}:${rawSubId}`;
+    if (lastReportedSubscriptionId === reportKey) return;
+    lastReportedSubscriptionId = reportKey;
 
-    const optedIn =
-      nativeStatus && typeof nativeStatus.optedIn === "boolean"
-        ? nativeStatus.optedIn && nativeStatus.permissionGranted !== false
-        : OneSignal
-          ? await OneSignal.User.pushSubscription.getOptedInAsync().catch(() => true)
-          : Boolean(bridge ? nativeStatus?.permissionGranted : true);
-
-    const now = new Date().toISOString();
-    await Promise.allSettled([
-      supabase.from("push_subscriptions").upsert(
-        {
-          user_id: currentExternalId,
-          endpoint: `onesignal:${rawSubId}`,
-          p256dh: "onesignal",
-          auth: rawSubId,
-          user_agent: navigator.userAgent,
-          last_seen_at: now,
+    window.dispatchEvent(
+      new CustomEvent("flick:onesignal-subscription-ready", {
+        detail: {
+          subscriptionId: rawSubId,
+          externalId: currentExternalId,
         },
-        { onConflict: "endpoint" },
-      ),
-      (supabase as unknown as { from: (table: string) => any })
-        .from("notification_device_registrations")
-        .upsert(
-          {
-            user_id: currentExternalId,
-            onesignal_subscription_id: rawSubId,
-            platform: "android",
-            permission_status: optedIn ? "granted" : "denied",
-            subscription_status: optedIn ? "active" : "unsubscribed",
-            user_agent: navigator.userAgent,
-            last_registered_at: now,
-            last_active_at: now,
-          },
-          { onConflict: "onesignal_subscription_id" },
-        ),
-    ]);
+      }),
+    );
   } catch (e) {
     console.warn("[PUSH] syncSubscriptionId failed", e);
   }

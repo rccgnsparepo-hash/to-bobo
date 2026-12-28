@@ -1,8 +1,7 @@
 // OneSignal Web Push — the single push provider for browser + installed PWA.
-// Backend sends via OneSignal REST using external_id = supabase user id.
+// Backend sends via OneSignal REST using external_id = user id (zero Supabase push tables).
 // This module only initializes the SDK, prompts, and links external_id.
 
-import { supabase } from "@/integrations/supabase/client";
 import { ONESIGNAL_APP_ID } from "@/config/onesignal";
 
 let initPromise: Promise<boolean> | null = null;
@@ -101,7 +100,7 @@ export async function requestWebPushPermission(): Promise<boolean> {
 
 let currentWebUserId: string | null = null;
 
-/** Bind the current signed-in user to their OneSignal record + record touchpoint. */
+/** Bind the current signed-in user to their OneSignal record (managed directly by OneSignal). */
 export async function linkWebPushUser(userId: string) {
   const ok = await initWebPush();
   if (!ok || !userId) return;
@@ -112,37 +111,6 @@ export async function linkWebPushUser(userId: string) {
     }
     await OneSignal.login(userId);
     currentWebUserId = userId;
-
-    const recordSubscription = async (id: string | null | undefined) => {
-      if (!id) return;
-      try {
-        await supabase.from("push_subscriptions").upsert(
-          {
-            user_id: userId,
-            endpoint: `onesignal-web:${id}`,
-            p256dh: "onesignal",
-            auth: id,
-            user_agent: navigator.userAgent,
-            last_seen_at: new Date().toISOString(),
-          },
-          { onConflict: "endpoint" },
-        );
-      } catch (err) {
-        console.warn("[onesignal-web] failed to sync subscription record:", err);
-      }
-    };
-
-    const initialId = OneSignal.User?.PushSubscription?.id;
-    if (initialId) {
-      await recordSubscription(initialId);
-    }
-
-    OneSignal.User?.PushSubscription?.addEventListener("change", (e: any) => {
-      const nextId = e?.current?.id || OneSignal.User?.PushSubscription?.id;
-      if (nextId) {
-        void recordSubscription(nextId);
-      }
-    });
   } catch (e) {
     console.warn("[onesignal-web] login failed", e);
   }
@@ -151,18 +119,6 @@ export async function linkWebPushUser(userId: string) {
 export async function unlinkWebPushUser() {
   try {
     const OneSignal = (await import("react-onesignal")).default;
-    const subId = OneSignal.User?.PushSubscription?.id;
-    if (currentWebUserId && subId) {
-      try {
-        await supabase
-          .from("push_subscriptions")
-          .delete()
-          .eq("user_id", currentWebUserId)
-          .eq("endpoint", `onesignal-web:${subId}`);
-      } catch {
-        /* best effort cleanup */
-      }
-    }
     await OneSignal.logout();
   } catch {
     /* noop */

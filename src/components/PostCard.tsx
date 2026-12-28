@@ -323,7 +323,12 @@ export function PostCard({
       try {
         playSound("flick_reaction");
       } catch {}
-      await supabase.from("likes").insert({ user_id: user.id, post_id: post.id });
+      const { error } = await supabase.from("likes").insert({ user_id: user.id, post_id: post.id });
+      if (error) {
+        setLiked(false);
+        setLikeCount((c) => Math.max(0, c - 1));
+        return;
+      }
       if (post.author?.id && post.author.id !== user.id) {
         const actorName = profile?.display_name || user.user_metadata?.display_name || user.user_metadata?.full_name || "Someone";
         const actorHandle = profile?.handle || user.user_metadata?.handle || "user";

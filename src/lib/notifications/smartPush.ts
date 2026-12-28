@@ -439,22 +439,32 @@ export async function sendSmartNativeNotification(
       const { LocalNotifications } = await import("@capacitor/local-notifications");
       const channelId =
         kind === "message" || kind === "dm"
-          ? "messages"
+          ? "messages_v2"
           : kind === "call"
-            ? "calls"
+            ? "calls_v2"
             : kind === "typing"
               ? "typing"
               : kind === "news" || kind === "breaking"
-                ? "news"
+                ? "news_v2"
                 : kind === "story"
-                  ? "stories"
+                  ? "stories_v2"
                   : kind === "like" || kind === "reaction"
-                    ? "likes"
+                    ? "likes_v2"
                     : kind === "follow" || kind === "friend_request"
-                      ? "social"
+                      ? "social_v2"
                       : kind === "system" || kind === "account" || kind === "safety" || kind === "verification"
-                        ? "account"
-                        : "posts";
+                        ? "account_v2"
+                        : "posts_v2";
+      const channelSound =
+        channelId === "messages_v2"
+          ? "flick_message.wav"
+          : channelId === "calls_v2"
+            ? "flick_call.mp3"
+            : channelId === "news_v2" || channelId === "account_v2"
+              ? "flick_notify.wav"
+              : channelId === "typing"
+                ? undefined
+                : "flick_social.wav";
       const isDm = (kind === "message" || kind === "dm") && !isTypingAlert;
       const senderIdFromUrl = targetUrl.startsWith("/messages/")
         ? targetUrl.split("/")[2]?.split("?")[0] || ""
@@ -466,6 +476,7 @@ export async function sendSmartNativeNotification(
             body,
             id: Math.floor(Math.random() * 1000000),
             channelId,
+            sound: channelSound,
             smallIcon: "ic_launcher",
             actionTypeId: isDm ? "FLICK_DM_REPLY" : undefined,
             extra: { url: targetUrl, senderId: senderIdFromUrl, kind },

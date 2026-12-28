@@ -1,16 +1,16 @@
 // Android notification channels. Created once at startup. No-op on web/iOS.
-// MUST stay strictly synchronized with FlickNotificationChannels.java and supabase/functions/notify/index.ts.
+// MUST stay strictly synchronized with FlickNotificationChannels.java and src/server/notifyHandler.ts.
 import { isNativePlatform } from "./platform";
 
 export type ChannelId =
-  | "messages"
-  | "calls"
-  | "social"
-  | "likes"
-  | "posts"
-  | "stories"
-  | "news"
-  | "account"
+  | "messages_v2"
+  | "calls_v2"
+  | "social_v2"
+  | "likes_v2"
+  | "posts_v2"
+  | "stories_v2"
+  | "news_v2"
+  | "account_v2"
   | "uploads"
   | "typing";
 
@@ -25,16 +25,16 @@ const CHANNELS: Array<{
   lights: boolean;
   lightColor?: string;
 }> = [
-  { id: "messages", name: "Messages", description: "Direct messages, replies, and reactions", importance: 5, vibration: true, visibility: 1, lights: true, lightColor: "#C5E863" },
-  { id: "calls",    name: "Calls",    description: "Incoming and missed voice or video calls", importance: 5, vibration: true, visibility: 1, lights: true, lightColor: "#C5E863" },
-  { id: "social",   name: "Social Activity", description: "Follows and friend requests", importance: 4, vibration: true, visibility: 1, lights: true, lightColor: "#C5E863" },
-  { id: "likes",    name: "Likes",    description: "Likes and reactions on your posts, comments and stories", importance: 3, vibration: false, visibility: 1, lights: false },
-  { id: "posts",    name: "Posts & Comments", description: "Comments, replies, mentions and tags", importance: 4, vibration: true, visibility: 1, lights: true, lightColor: "#C5E863" },
-  { id: "stories",  name: "Stories",  description: "Story updates, mentions and replies", importance: 4, vibration: true, visibility: 1, lights: false },
-  { id: "news",     name: "News Wire", description: "Breaking news and featured announcements", importance: 4, vibration: false, visibility: 1, lights: false },
-  { id: "account",  name: "Account & Security", description: "Important account updates and security alerts", importance: 4, vibration: false, visibility: 1, lights: false },
-  { id: "uploads",  name: "Background Uploads", description: "Progress and completion alerts for uploads", importance: 2, vibration: false, visibility: 0, lights: false },
-  { id: "typing",   name: "Typing",   description: "In-app typing indicators", importance: 3, vibration: false, visibility: 1, lights: false },
+  { id: "messages_v2", name: "Messages", description: "Direct messages, replies, and reactions", importance: 5, vibration: true, sound: "flick_message.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "calls_v2",    name: "Calls",    description: "Incoming and missed voice or video calls", importance: 5, vibration: true, sound: "flick_call.mp3", visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "social_v2",   name: "Social Activity", description: "Follows and friend requests", importance: 4, vibration: true, sound: "flick_social.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "likes_v2",    name: "Likes & Reactions", description: "Likes and reactions on your posts, comments and stories", importance: 3, vibration: false, sound: "flick_social.wav", visibility: 1, lights: false },
+  { id: "posts_v2",    name: "New Flicks & Replies", description: "Comments, replies, mentions and tags", importance: 4, vibration: true, sound: "flick_social.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "stories_v2",  name: "Stories",  description: "Story updates, mentions and replies", importance: 4, vibration: true, sound: "flick_social.wav", visibility: 1, lights: false },
+  { id: "news_v2",     name: "News Wire", description: "Breaking news and featured announcements", importance: 5, vibration: true, sound: "flick_notify.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "account_v2",  name: "Account & Security", description: "Important account updates and security alerts", importance: 4, vibration: false, sound: "flick_notify.wav", visibility: 1, lights: false },
+  { id: "uploads",     name: "Background Uploads", description: "Progress and completion alerts for uploads", importance: 2, vibration: false, visibility: 0, lights: false },
+  { id: "typing",      name: "Typing",   description: "In-app typing indicators", importance: 2, vibration: false, visibility: 1, lights: false },
 ];
 
 let created = false;

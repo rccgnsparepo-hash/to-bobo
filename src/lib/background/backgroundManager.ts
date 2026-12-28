@@ -24,6 +24,7 @@ import {
 import { clearDevicePrefsUser } from "@/lib/devicePrefsSync";
 import { logoutPushUser } from "@/lib/native/onesignal";
 import { isNativePlatform } from "@/lib/native/platform";
+import { notify } from "@/lib/notify";
 
 export type ConnectionState = "connected" | "reconnecting" | "offline" | "background";
 
@@ -248,14 +249,18 @@ export async function flushPendingOutbox(currentUserId: string): Promise<{
           continue;
         }
 
-        const { error } = await supabase.from("messages").insert({
-          sender_id: currentUserId,
-          recipient_id: item.recipientId,
-          content: item.content,
-          reply_to_id: item.replyToId ?? null,
-          reply_snippet: item.replySnippet ?? null,
-          expires_at: item.expiresAt ?? null,
-        });
+        const { data: inserted, error } = await supabase
+          .from("messages")
+          .insert({
+            sender_id: currentUserId,
+            recipient_id: item.recipientId,
+            content: item.content,
+            reply_to_id: item.replyToId ?? null,
+            reply_snippet: item.replySnippet ?? null,
+            expires_at: item.expiresAt ?? null,
+          })
+          .select("id")
+          .single();
 
         if (error) {
           markOutboxMessageAttempt(item.localId, error.message);
@@ -265,6 +270,23 @@ export async function flushPendingOutbox(currentUserId: string): Promise<{
 
         removeOutboxMessage(item.localId);
         sent += 1;
+
+        if (item.recipientId && item.recipientId !== currentUserId) {
+          void notify({
+            kind: "message",
+            message: item.content.slice(0, 120),
+            actor: { id: currentUserId },
+            data: {
+              recipient_id: item.recipientId,
+              senderId: currentUserId,
+              conversation_id: item.recipientId,
+              is_camera_flick: false,
+            },
+            recipients: [item.recipientId],
+            url: `/messages/${currentUserId}`,
+            dedupe_id: `message:${currentUserId}:${inserted?.id || item.localId}`,
+          });
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Network error";
         markOutboxMessageAttempt(item.localId, msg);

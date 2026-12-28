@@ -2,26 +2,53 @@ package com.faratech.flick;
 
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.net.Uri;
 import android.os.Build;
+import android.util.Log;
 
 /**
- * Single source of truth for Flick's Android notification channels.
+ * Single source of truth for Flick's Android notification channels and custom native sounds.
  * Safe to call repeatedly on app start, boot recovery, and before showing any notification.
+ *
+ * NOTE: Android permanently locks a NotificationChannel's sound once created on a device.
+ * Channels use the "_v2" suffix so existing installs immediately switch from the default
+ * system sound to Flick's custom sound resources in res/raw/, while legacy v1 channels
+ * are deleted to keep Android Notification Settings clean.
  */
 public final class FlickNotificationChannels {
-    public static final String CHANNEL_MESSAGES = "messages";
-    public static final String CHANNEL_CALLS = "calls";
-    public static final String CHANNEL_SOCIAL = "social";
-    public static final String CHANNEL_ACCOUNT = "account";
+    private static final String TAG = "FlickChannels";
+
+    public static final String CHANNEL_MESSAGES = "messages_v2";
+    public static final String CHANNEL_CALLS = "calls_v2";
+    public static final String CHANNEL_SOCIAL = "social_v2";
+    public static final String CHANNEL_ACCOUNT = "account_v2";
+    public static final String CHANNEL_LIKES = "likes_v2";
+    public static final String CHANNEL_POSTS = "posts_v2";
+    public static final String CHANNEL_STORIES = "stories_v2";
+    public static final String CHANNEL_NEWS = "news_v2";
     public static final String CHANNEL_UPLOADS = "uploads";
-    public static final String CHANNEL_LIKES = "likes";
-    public static final String CHANNEL_POSTS = "posts";
-    public static final String CHANNEL_STORIES = "stories";
-    public static final String CHANNEL_NEWS = "news";
     public static final String CHANNEL_TYPING = "typing";
     public static final String CHANNEL_BACKGROUND_STATUS = "background_activity";
+
+    private static final String[] LEGACY_CHANNELS = {
+        "messages",
+        "calls",
+        "social",
+        "likes",
+        "posts",
+        "stories",
+        "news",
+        "account"
+    };
+
+    private static final String SOUND_MESSAGE = "flick_message";
+    private static final String SOUND_SOCIAL = "flick_social";
+    private static final String SOUND_NOTIFY = "flick_notify";
+    private static final String SOUND_CALL = "flick_call";
 
     private FlickNotificationChannels() {}
 
@@ -31,9 +58,19 @@ public final class FlickNotificationChannels {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
 
+            // Remove legacy v1 channels that were locked to the generic Android default sound.
+            for (String legacyId : LEGACY_CHANNELS) {
+                try {
+                    if (nm.getNotificationChannel(legacyId) != null) {
+                        nm.deleteNotificationChannel(legacyId);
+                    }
+                } catch (Throwable ignored) {}
+            }
+
             int accent = Color.parseColor("#C5E863");
 
             createIfMissing(
+                context,
                 nm,
                 CHANNEL_MESSAGES,
                 context.getString(R.string.channel_messages_name),
@@ -41,10 +78,13 @@ public final class FlickNotificationChannels {
                 NotificationManager.IMPORTANCE_HIGH,
                 true,
                 true,
-                accent
+                accent,
+                SOUND_MESSAGE,
+                false
             );
 
             createIfMissing(
+                context,
                 nm,
                 CHANNEL_CALLS,
                 context.getString(R.string.channel_calls_name),
@@ -52,10 +92,13 @@ public final class FlickNotificationChannels {
                 NotificationManager.IMPORTANCE_HIGH,
                 true,
                 true,
-                accent
+                accent,
+                SOUND_CALL,
+                true
             );
 
             createIfMissing(
+                context,
                 nm,
                 CHANNEL_SOCIAL,
                 context.getString(R.string.channel_social_name),
@@ -63,10 +106,13 @@ public final class FlickNotificationChannels {
                 NotificationManager.IMPORTANCE_DEFAULT,
                 true,
                 true,
-                accent
+                accent,
+                SOUND_SOCIAL,
+                false
             );
 
             createIfMissing(
+                context,
                 nm,
                 CHANNEL_LIKES,
                 context.getString(R.string.channel_likes_name),
@@ -74,10 +120,13 @@ public final class FlickNotificationChannels {
                 NotificationManager.IMPORTANCE_DEFAULT,
                 true,
                 false,
-                accent
+                accent,
+                SOUND_SOCIAL,
+                false
             );
 
             createIfMissing(
+                context,
                 nm,
                 CHANNEL_POSTS,
                 context.getString(R.string.channel_posts_name),
@@ -85,10 +134,13 @@ public final class FlickNotificationChannels {
                 NotificationManager.IMPORTANCE_DEFAULT,
                 true,
                 true,
-                accent
+                accent,
+                SOUND_SOCIAL,
+                false
             );
 
             createIfMissing(
+                context,
                 nm,
                 CHANNEL_STORIES,
                 context.getString(R.string.channel_stories_name),
@@ -96,10 +148,13 @@ public final class FlickNotificationChannels {
                 NotificationManager.IMPORTANCE_DEFAULT,
                 true,
                 true,
-                accent
+                accent,
+                SOUND_SOCIAL,
+                false
             );
 
             createIfMissing(
+                context,
                 nm,
                 CHANNEL_NEWS,
                 context.getString(R.string.channel_news_name),
@@ -107,10 +162,13 @@ public final class FlickNotificationChannels {
                 NotificationManager.IMPORTANCE_HIGH,
                 true,
                 true,
-                accent
+                accent,
+                SOUND_NOTIFY,
+                false
             );
 
             createIfMissing(
+                context,
                 nm,
                 CHANNEL_ACCOUNT,
                 context.getString(R.string.channel_account_name),
@@ -118,10 +176,13 @@ public final class FlickNotificationChannels {
                 NotificationManager.IMPORTANCE_DEFAULT,
                 true,
                 false,
-                accent
+                accent,
+                SOUND_NOTIFY,
+                false
             );
 
             createIfMissing(
+                context,
                 nm,
                 CHANNEL_UPLOADS,
                 context.getString(R.string.channel_uploads_name),
@@ -129,7 +190,9 @@ public final class FlickNotificationChannels {
                 NotificationManager.IMPORTANCE_LOW,
                 false,
                 false,
-                accent
+                accent,
+                null,
+                false
             );
 
             NotificationChannel typing = nm.getNotificationChannel(CHANNEL_TYPING);
@@ -164,7 +227,24 @@ public final class FlickNotificationChannels {
         } catch (Throwable ignored) {}
     }
 
+    private static Uri resolveRawSoundUri(Context context, String soundName) {
+        if (context == null || soundName == null || soundName.isEmpty()) return null;
+        try {
+            String pkg = context.getPackageName();
+            int resId = context.getResources().getIdentifier(soundName, "raw", pkg);
+            if (resId == 0) {
+                Log.w(TAG, "Raw sound resource not found: " + soundName);
+                return null;
+            }
+            return Uri.parse(ContentResolver.SCHEME_ANDROID_RESOURCE + "://" + pkg + "/raw/" + soundName);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to resolve sound URI for " + soundName + ": " + t.getMessage());
+            return null;
+        }
+    }
+
     private static void createIfMissing(
+        Context context,
         NotificationManager nm,
         String id,
         String name,
@@ -172,16 +252,37 @@ public final class FlickNotificationChannels {
         int importance,
         boolean showBadge,
         boolean vibrate,
-        int lightColor
+        int lightColor,
+        String soundName,
+        boolean isRingtone
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         if (nm.getNotificationChannel(id) != null) return;
+
         NotificationChannel ch = new NotificationChannel(id, name, importance);
         ch.setDescription(desc);
         ch.setShowBadge(showBadge);
         ch.enableVibration(vibrate);
         ch.enableLights(true);
         ch.setLightColor(lightColor);
+
+        if (soundName != null) {
+            Uri soundUri = resolveRawSoundUri(context, soundName);
+            if (soundUri != null) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setUsage(
+                        isRingtone
+                            ? AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+                            : AudioAttributes.USAGE_NOTIFICATION
+                    )
+                    .build();
+                ch.setSound(soundUri, attrs);
+            }
+        } else if (importance <= NotificationManager.IMPORTANCE_LOW) {
+            ch.setSound(null, null);
+        }
+
         nm.createNotificationChannel(ch);
     }
 }

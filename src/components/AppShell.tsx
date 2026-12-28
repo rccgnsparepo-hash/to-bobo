@@ -51,6 +51,7 @@ import { RightRail } from "./layout/RightRail";
 import { StudioSidebarProfile } from "./layout/StudioSidebarProfile";
 import { PeepingFlickerMascot } from "./mascot/PeepingFlickerMascot";
 import { setNotchActiveUserId } from "@/lib/notchNotification";
+import { setNotifyActiveUserId } from "@/lib/notify";
 import { PWAInstallButton } from "./pwa/PWAInstallButton";
 import { clearThemeModeCloudUser, syncThemeModeFromCloud, useUiTheme } from "@/lib/themeMode";
 import { syncDevicePrefsFromCloud } from "@/lib/devicePrefsSync";
@@ -166,6 +167,7 @@ export function AppShell() {
 
   useEffect(() => {
     if (!user) return;
+    setNotifyActiveUserId(user.id);
     void syncAppPrefsFromCloud(user.id);
     void syncThemeModeFromCloud(user.id);
     void syncDevicePrefsFromCloud(user.id);
@@ -331,6 +333,7 @@ export function AppShell() {
   useEffect(() => {
     if (user) return;
     setNotchActiveUserId(null);
+    setNotifyActiveUserId(null);
     clearAppPrefsCloudUser();
     clearThemeModeCloudUser();
     setGlobalBadge(0);

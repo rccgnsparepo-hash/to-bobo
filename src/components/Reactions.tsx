@@ -103,7 +103,14 @@ export function Reactions({
         playSound("flick_reaction");
       } catch {}
 
-      await supabase.from("reactions").upsert({ post_id: postId, user_id: user.id, emoji: e });
+      const { error } = await supabase
+        .from("reactions")
+        .upsert({ post_id: postId, user_id: user.id, emoji: e });
+      if (error) {
+        setMine(prevReaction);
+        await refresh();
+        return;
+      }
 
       // Notify post author if reacting to someone else's post
       if (authorId && authorId !== user.id) {
@@ -127,6 +134,8 @@ export function Reactions({
           },
           data: { post_id: postId, emoji: e },
           recipients: [authorId],
+          url: `/post/${postId}`,
+          dedupe_id: `reaction:${user.id}:${postId}:${e}`,
         });
       }
     }

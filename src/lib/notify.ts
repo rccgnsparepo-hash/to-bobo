@@ -5,6 +5,7 @@ import { sendSmartNativeNotification } from "@/lib/notifications/smartPush";
 import { isPeerMuted } from "@/lib/notifications/muteStore";
 import { isPushCategoryEnabled } from "@/lib/notifications/pushPolicy";
 import { getAppOrigin } from "@/lib/appLinks";
+import { isNativePlatform } from "@/lib/native/platform";
 
 export type NotifyKind =
   | "post"
@@ -12,6 +13,7 @@ export type NotifyKind =
   | "message"
   | "story"
   | "comment"
+  | "reply"
   | "like"
   | "mention"
   | "typing"
@@ -28,11 +30,32 @@ export type NotifyInput = {
   url?: string;
   actor?: { id?: string; handle?: string | null; display_name?: string | null; avatar_url?: string | null } | null;
   data?: Record<string, unknown>;
-  /** Specific recipients to drop into the in-app inbox. Empty/undefined = broadcast (only for system/public posts). */
+  /** Specific recipients to target. Empty/undefined = broadcast (news/system only, requires server secret). */
   recipients?: string[];
-  /** Optional stable dedupe id so the same logical event won't show twice. */
+  /** Optional stable dedupe id so the same logical event won't fire twice. */
   dedupe_id?: string | null;
 };
+
+/* ---------- Active user cache (synced from AppShell — zero Supabase auth round-trip in notify()) ---------- */
+
+let activeNotifyUserId: string | null = null;
+
+/** Keep the currently signed-in user id cached locally so notify() never stalls on auth.getUser(). */
+export function setNotifyActiveUserId(userId: string | null) {
+  activeNotifyUserId = userId && userId.trim() ? userId.trim() : null;
+}
+
+function getNotifyEndpoint(): string {
+  const override = (
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_NOTIFY_API_URL || ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  if (override) {
+    return override.endsWith("/api/notify") ? override : `${override}/api/notify`;
+  }
+  return `${getAppOrigin()}/api/notify`;
+}
 
 /* ---------- Offline queue: notifications never get silently dropped ---------- */
 
@@ -56,7 +79,7 @@ const enqueue = (input: NotifyInput) => writeQueue([...readQueue(), input]);
 let flushing = false;
 /** Drain queued notifications (called on reconnect and after each successful send). */
 export async function flushNotifyQueue() {
-  if (flushing || !navigator.onLine) return;
+  if (flushing || (typeof navigator !== "undefined" && !navigator.onLine)) return;
   flushing = true;
   try {
     const queue = readQueue();
@@ -79,24 +102,61 @@ if (typeof window !== "undefined") {
   });
 }
 
-/** Invoke the push gateway with bounded exponential-backoff retries. */
+/** Dispatch directly to Flick's standalone /api/notify backend -> OneSignal REST API -> FCM. */
 async function send(input: NotifyInput, attempts = 3): Promise<boolean> {
+  const endpoint = getNotifyEndpoint();
+  const origin = getAppOrigin();
+  const payload = {
+    ...input,
+    recipients: input.recipients ?? [],
+    data: {
+      ...(input.data ?? {}),
+      app_origin: origin,
+    },
+  };
+
   for (let i = 0; i < attempts; i++) {
     try {
-      const origin = getAppOrigin();
-      const { error } = await supabase.functions.invoke("notify", {
-        body: {
-          ...input,
-          recipients: input.recipients ?? [],
-          data: {
-            ...(input.data ?? {}),
-            app_origin: origin,
-          },
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
         },
+        body: JSON.stringify(payload),
       });
-      if (!error) return true;
-    } catch {
-      /* retry */
+
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = (await res.json()) as Record<string, unknown>;
+      } catch {
+        parsed = null;
+      }
+
+      if (res.ok && parsed?.ok !== false) {
+        return true;
+      }
+
+      console.warn("[notify] dispatch failed", {
+        endpoint,
+        kind: input.kind,
+        status: res.status,
+        error: parsed?.error ?? null,
+        provider_status: parsed?.provider_status ?? null,
+        provider_errors: parsed?.provider_errors ?? null,
+        attempt: i + 1,
+      });
+
+      // Do not retry non-transient client/config errors (4xx except 429, or 503 missing key)
+      if (res.status === 503 || (res.status >= 400 && res.status < 500 && res.status !== 429)) {
+        return false;
+      }
+    } catch (err) {
+      console.warn("[notify] dispatch network error", {
+        endpoint,
+        kind: input.kind,
+        attempt: i + 1,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
     if (i < attempts - 1) await new Promise((r) => setTimeout(r, 400 * 2 ** i));
   }
@@ -193,77 +253,83 @@ export async function notify(input: NotifyInput) {
     const who = sanitizedInput.actor?.display_name ?? sanitizedInput.actor?.handle ?? "Someone";
     const fallbackTitle =
       sanitizedInput.kind === "like"
-        ? `${who} liked your flick`
+        ? `${who} liked your post.`
         : sanitizedInput.kind === "comment"
-          ? `${who} commented on your flick`
-          : sanitizedInput.kind === "reaction"
-            ? `${who} reacted to your flick`
-            : sanitizedInput.kind === "message"
-              ? `${who} · New Chat`
-              : sanitizedInput.kind === "story"
-                ? `${who} posted a story`
-                : sanitizedInput.kind === "post"
-                  ? `${who} just flicked`
-                  : sanitizedInput.kind === "mention"
-                    ? `${who} mentioned you`
-                    : sanitizedInput.kind === "follow"
-                      ? `${who} started following you`
-                      : sanitizedInput.kind === "verification"
-                        ? `${who} updated verification`
-                        : `${who} sent an update`;
+          ? `${who} commented on your post.`
+          : sanitizedInput.kind === "reply"
+            ? `${who} replied to your comment.`
+            : sanitizedInput.kind === "reaction"
+              ? `${who} reacted to your post.`
+              : sanitizedInput.kind === "message"
+                ? `${who} sent you a message.`
+                : sanitizedInput.kind === "story"
+                  ? `${who} posted a story.`
+                  : sanitizedInput.kind === "post"
+                    ? `${who} just posted.`
+                    : sanitizedInput.kind === "mention"
+                      ? `${who} mentioned you.`
+                      : sanitizedInput.kind === "follow"
+                        ? `${who} started following you.`
+                        : sanitizedInput.kind === "verification"
+                          ? `${who} updated verification.`
+                          : `${who} sent an update.`;
 
-    // 1. Insert in-app inbox rows strictly for OTHER users (non-blocking so callers never stall)
-    if (cleanRecipients.length > 0) {
-      const rows = cleanRecipients.map((user_id) => ({
-        user_id,
-        actor_id: actorId,
-        kind: sanitizedInput.kind,
-        title: sanitizedInput.title ?? fallbackTitle,
-        body: sanitizedInput.message ?? null,
-        url: sanitizedInput.url ?? null,
-        data: { ...(sanitizedInput.data ?? {}), dedupe_id: sanitizedInput.dedupe_id ?? null } as never,
-      }));
-      void insertInboxRowsIfNeeded(rows);
+    const normalizedTitle = sanitizedInput.title ?? fallbackTitle;
+
+    // 1. Dispatch FIRST to Flick's standalone /api/notify backend -> OneSignal REST API -> FCM.
+    //    Push delivery has ZERO dependency on Supabase availability or auth latency.
+    if (isPushCategoryEnabled(sanitizedInput.kind)) {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        enqueue({ ...sanitizedInput, title: normalizedTitle });
+      } else {
+        void send({ ...sanitizedInput, title: normalizedTitle }).then((ok) => {
+          if (!ok) enqueue({ ...sanitizedInput, title: normalizedTitle });
+          else void flushNotifyQueue();
+        });
+      }
     }
 
-    // 2. Only show a local banner / OS notification if the current signed-in user is NOT the actor,
-    //    is actually an intended recipient, AND has not muted this sender.
+    // 2. Local in-app Notch banner / desktop web notification (uses cached activeNotifyUserId, zero await).
     let shouldShowNotchLocally =
       isNotificationCategoryEnabled(sanitizedInput.kind) && !(actorId && isPeerMuted(actorId));
-    try {
-      const { data: authData } = await supabase.auth.getUser();
-      const currentUserId = authData?.user?.id ?? null;
+    const currentUserId = activeNotifyUserId;
 
-      if (!currentUserId) {
-        shouldShowNotchLocally = false;
-      } else if (actorId && actorId === currentUserId) {
-        // NEVER notify yourself for your own post, like, reaction, comment, follow, or message
-        shouldShowNotchLocally = false;
-      } else if (hadExplicitRecipients && !cleanRecipients.includes(currentUserId)) {
-        // Current user is not a recipient of this event (e.g. sender triggering DM/like to someone else)
-        shouldShowNotchLocally = false;
-      } else if (actorId && !["system", "message", "follow", "like", "comment", "reaction", "mention"].includes(sanitizedInput.kind)) {
-        // For passive feed posts/stories, respect following list
-        try {
-          const raw = localStorage.getItem(`flick:flicking:${currentUserId}`);
-          const following = raw ? (JSON.parse(raw) as string[]) : [];
-          if (!following.includes(actorId)) {
-            shouldShowNotchLocally = false;
-          }
-        } catch {}
-      }
-
-      if (shouldShowNotchLocally && sanitizedInput.kind === "message" && currentUserId) {
-        try {
-          const loc = typeof window !== "undefined" ? window.location.pathname : "";
-          const sender = (sanitizedInput.data as any)?.senderId ?? actorId ?? null;
-          if (sender && loc && loc.startsWith(`/messages/${sender}`)) {
-            shouldShowNotchLocally = false;
-          }
-        } catch {}
-      }
-    } catch {
+    if (!currentUserId) {
       shouldShowNotchLocally = false;
+    } else if (actorId && actorId === currentUserId) {
+      // NEVER notify yourself for your own post, like, reaction, comment, reply, follow, or message
+      shouldShowNotchLocally = false;
+    } else if (hadExplicitRecipients && !cleanRecipients.includes(currentUserId)) {
+      // Current user is not a recipient of this event (e.g. sender triggering DM/like to someone else)
+      shouldShowNotchLocally = false;
+    } else if (
+      actorId &&
+      !["system", "message", "follow", "like", "comment", "reply", "reaction", "mention"].includes(
+        sanitizedInput.kind,
+      )
+    ) {
+      // For passive feed posts/stories, respect following list
+      try {
+        const raw = localStorage.getItem(`flick:flicking:${currentUserId}`);
+        const following = raw ? (JSON.parse(raw) as string[]) : [];
+        if (!following.includes(actorId)) {
+          shouldShowNotchLocally = false;
+        }
+      } catch {
+        /* noop */
+      }
+    }
+
+    if (shouldShowNotchLocally && sanitizedInput.kind === "message" && currentUserId) {
+      try {
+        const loc = typeof window !== "undefined" ? window.location.pathname : "";
+        const sender = (sanitizedInput.data as { senderId?: string } | undefined)?.senderId ?? actorId ?? null;
+        if (sender && loc && loc.startsWith(`/messages/${sender}`)) {
+          shouldShowNotchLocally = false;
+        }
+      } catch {
+        /* noop */
+      }
     }
 
     if (shouldShowNotchLocally) {
@@ -283,27 +349,29 @@ export async function notify(input: NotifyInput) {
               category: newsData?.news_category,
               institutionName: newsData?.institution || sanitizedInput.actor?.display_name,
               urgency: newsData?.urgency === "breaking" ? "breaking" : "standard",
-              headline: sanitizedInput.message || sanitizedInput.title || "Official Bulletin",
+              headline: sanitizedInput.message || normalizedTitle || "Official Bulletin",
               body: "",
               url: sanitizedInput.url,
               author: sanitizedInput.actor ?? null,
             },
-          })
+          }),
         );
       } else if (sanitizedInput.kind !== "typing") {
         const notchKind: NotchNotificationItem["kind"] =
           sanitizedInput.kind === "reaction"
             ? "like"
-            : sanitizedInput.kind === "follow" ||
-                sanitizedInput.kind === "verification" ||
-                sanitizedInput.kind === "news" ||
-                sanitizedInput.kind === "other"
-              ? "system"
-              : sanitizedInput.kind;
+            : sanitizedInput.kind === "reply"
+              ? "comment"
+              : sanitizedInput.kind === "follow" ||
+                  sanitizedInput.kind === "verification" ||
+                  sanitizedInput.kind === "news" ||
+                  sanitizedInput.kind === "other"
+                ? "system"
+                : sanitizedInput.kind;
 
         triggerNotchNotification({
           kind: notchKind,
-          title: sanitizedInput.title ?? fallbackTitle,
+          title: normalizedTitle,
           message: sanitizedInput.message,
           url: sanitizedInput.url,
           actor: sanitizedInput.actor ?? undefined,
@@ -312,14 +380,16 @@ export async function notify(input: NotifyInput) {
         window.dispatchEvent(new Event("flick:notifications-updated"));
       }
 
+      // On native Android APK, remote OS push is delivered exclusively by OneSignal + FCM.
+      // Only trigger local OS notification fallback on web/desktop when the tab is hidden.
       const isAppVisible =
         typeof document !== "undefined" &&
         document.visibilityState === "visible" &&
         document.hasFocus();
-      if (!isAppVisible && isPushCategoryEnabled(sanitizedInput.kind)) {
+      if (!isNativePlatform() && !isAppVisible && isPushCategoryEnabled(sanitizedInput.kind)) {
         void sendSmartNativeNotification({
           kind: sanitizedInput.kind,
-          title: sanitizedInput.title ?? fallbackTitle,
+          title: normalizedTitle,
           body: sanitizedInput.message ?? "",
           url: sanitizedInput.url,
           icon: sanitizedInput.actor?.avatar_url,
@@ -340,19 +410,19 @@ export async function notify(input: NotifyInput) {
       }
     }
 
-    // 3. Dispatch to central backend push gateway (Supabase Edge Function -> OneSignal -> FCM / APNs / Web Push)
-    //    for every enabled notification category (DMs, likes, comments, replies, follows, mentions, stories, calls, news).
-    if (!isPushCategoryEnabled(sanitizedInput.kind)) {
-      return;
+    // 3. Optional non-blocking in-app bell inbox history insert (strictly decoupled from push delivery).
+    if (cleanRecipients.length > 0) {
+      const rows = cleanRecipients.map((user_id) => ({
+        user_id,
+        actor_id: actorId,
+        kind: sanitizedInput.kind === "reply" ? "comment" : sanitizedInput.kind,
+        title: normalizedTitle,
+        body: sanitizedInput.message ?? null,
+        url: sanitizedInput.url ?? null,
+        data: { ...(sanitizedInput.data ?? {}), dedupe_id: sanitizedInput.dedupe_id ?? null } as never,
+      }));
+      void insertInboxRowsIfNeeded(rows);
     }
-    if (!navigator.onLine) {
-      enqueue(sanitizedInput);
-      return;
-    }
-    void send(sanitizedInput).then((ok) => {
-      if (!ok) enqueue(sanitizedInput);
-      else void flushNotifyQueue();
-    });
   } catch (e) {
     console.warn("notify failed", e);
     if (isPushCategoryEnabled(sanitizedInput.kind)) {

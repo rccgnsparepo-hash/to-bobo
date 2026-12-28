@@ -155,7 +155,7 @@ export async function getFlickSocialStats(userId: string): Promise<{
 export async function followUser(
   currentUserId: string,
   targetUserId: string,
-  actorProfile?: { id?: string; handle?: string | null; display_name?: string | null }
+  actorProfile?: { id?: string; handle?: string | null; display_name?: string | null; avatar_url?: string | null }
 ): Promise<string[]> {
   if (!currentUserId || !targetUserId || currentUserId === targetUserId) return [];
   const existing = await getFlickingUserIds(currentUserId);
@@ -172,24 +172,31 @@ export async function followUser(
       .maybeSingle();
 
     const curTheme = (data?.theme as Record<string, unknown>) || {};
-    await supabase.from("user_settings").upsert({
+    const { error } = await supabase.from("user_settings").upsert({
       user_id: currentUserId,
       theme: { ...curTheme, following: updated } as never,
       updated_at: new Date().toISOString(),
     });
 
-    // Notify target user only if following someone else
+    if (error) {
+      console.warn("[followUser] Database sync failed:", error.message);
+      saveLocalFollowing(currentUserId, existing);
+      return existing;
+    }
+
+    // Notify target user only after follow is persisted
     if (targetUserId && targetUserId !== currentUserId) {
       const who = actorProfile?.display_name || actorProfile?.handle || "A Flicker";
       void notify({
         kind: "follow",
-        title: `${who} is now following you`,
+        title: `${who} started following you`,
         message: "View their profile",
         actor: actorProfile
           ? {
               id: currentUserId,
               handle: actorProfile.handle ?? null,
               display_name: actorProfile.display_name ?? null,
+              avatar_url: actorProfile.avatar_url ?? null,
             }
           : { id: currentUserId },
         recipients: [targetUserId],

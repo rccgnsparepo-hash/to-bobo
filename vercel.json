@@ -12,6 +12,9 @@
     },
     "api/osint/*.ts": {
       "maxDuration": 25
+    },
+    "api/notify/*.ts": {
+      "maxDuration": 15
     }
   },
   "headers": [
@@ -27,7 +30,7 @@
       "headers": [
         { "key": "Access-Control-Allow-Origin", "value": "*" },
         { "key": "Access-Control-Allow-Methods", "value": "GET, POST, OPTIONS" },
-        { "key": "Access-Control-Allow-Headers", "value": "Content-Type, Authorization" }
+        { "key": "Access-Control-Allow-Headers", "value": "Content-Type, Authorization, X-Notify-Secret" }
       ]
     }
   ],

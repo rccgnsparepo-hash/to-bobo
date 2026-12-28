@@ -332,7 +332,12 @@ export default function PostDetailPage() {
     playSound(nextLiked ? "like" : "pop");
 
     if (nextLiked) {
-      await supabase.from("likes").insert({ post_id: post.id, user_id: user.id });
+      const { error } = await supabase.from("likes").insert({ post_id: post.id, user_id: user.id });
+      if (error) {
+        setLiked(false);
+        setLikeCount((c) => Math.max(0, c - 1));
+        return;
+      }
       if (post.author?.id && post.author.id !== user.id) {
         notify({
           kind: "like",

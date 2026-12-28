@@ -9,6 +9,7 @@ import { handleSecurityMiddleware } from "./src/server/securityApiHandler";
 import { handleGeminiGroundingMiddleware } from "./src/server/geminiGroundingHandler";
 import { handlePresenceMiddleware } from "./src/server/presenceHandler";
 import { handleFyopOsintMiddleware } from "./src/server/fyopOsintHandler";
+import { handleNotifyMiddleware } from "./src/server/notifyHandler";
 
 function wallpaperApiProxyPlugin() {
   return {
@@ -230,6 +231,29 @@ function fyopOsintApiPlugin() {
   };
 }
 
+function notifyApiPlugin() {
+  const handler = async (req: any, res: any, next: any) => {
+    try {
+      const handled = await handleNotifyMiddleware(req, res);
+      if (!handled) {
+        next();
+      }
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  return {
+    name: "flick-notify-api",
+    configureServer(server: any) {
+      server.middlewares.use(handler);
+    },
+    configurePreviewServer(server: any) {
+      server.middlewares.use(handler);
+    },
+  };
+}
+
 function readBaseVersionManifest(): {
   version: string;
   build: number;
@@ -309,6 +333,7 @@ export default defineConfig({
     emitVersionManifestPlugin(),
     registrationSecurityPlugin(),
     presenceApiPlugin(),
+    notifyApiPlugin(),
     fyopOsintApiPlugin(),
     wallpaperApiProxyPlugin(),
     react(),
