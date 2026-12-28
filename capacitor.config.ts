@@ -18,7 +18,6 @@ const config: CapacitorConfig = {
     webContentsDebuggingEnabled: false,
   },
   plugins: {
-    PushNotifications: { presentationOptions: ["badge", "sound", "alert"] },
     LocalNotifications: { smallIcon: "ic_launcher", iconColor: "#C5E863" },
   },
 };

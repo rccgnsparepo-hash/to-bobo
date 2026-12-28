@@ -1,3 +1,4 @@
+import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 
 /**
@@ -56,9 +57,19 @@ type Body = {
   dedupe_id?: string | null;
 };
 
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
+const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 const ONESIGNAL_APP_ID = Deno.env.get('ONESIGNAL_APP_ID') || '050ecfbd-c43d-453d-a578-2f3ece4649ea';
 const ONESIGNAL_REST_API_KEY = Deno.env.get('ONESIGNAL_REST_API_KEY') ?? '';
 const APP_ORIGIN = (Deno.env.get('PUBLIC_APP_URL') ?? 'https://itzflick.vercel.app').replace(/\/$/, '');
+
+function constantTimeEquals(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
 
 const DISABLED_REMOTE_CATEGORIES = new Set<string>(['typing']);
 
@@ -162,7 +173,7 @@ async function postToOneSignal(payload: Record<string, unknown>, maxAttempts = 3
   let lastText = '';
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const res = await fetch('https://onesignal.com/api/v1/notifications', {
+      const res = await fetch('https://api.onesignal.com/notifications', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -200,6 +211,34 @@ Deno.serve(async (req) => {
   }
 
   try {
+    // Require either a trusted service_role bearer token or a valid user JWT.
+    const authHeader = req.headers.get('Authorization') ?? '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const isTrustedServiceCall =
+      Boolean(SUPABASE_SERVICE_ROLE_KEY) &&
+      constantTimeEquals(bearerToken, SUPABASE_SERVICE_ROLE_KEY);
+
+    let verifiedUserId: string | null = null;
+    if (!isTrustedServiceCall) {
+      if (!bearerToken || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
+        return new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          status: 401,
+        });
+      }
+      const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data: userData, error: userErr } = await authClient.auth.getUser(bearerToken);
+      if (userErr || !userData?.user?.id) {
+        return new Response(JSON.stringify({ ok: false, error: 'Invalid session' }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          status: 401,
+        });
+      }
+      verifiedUserId = userData.user.id;
+    }
+
     const body = (await req.json()) as Body;
     const normalizedKind = String(body.kind ?? 'system').trim().toLowerCase();
 
@@ -227,7 +266,10 @@ Deno.serve(async (req) => {
       );
     }
 
-    const actorId = typeof body.actor?.id === 'string' && body.actor.id.trim() ? body.actor.id.trim() : null;
+    // For user JWT callers, always pin actorId to the authenticated user to prevent spoofing.
+    const actorId = isTrustedServiceCall
+      ? (typeof body.actor?.id === 'string' && body.actor.id.trim() ? body.actor.id.trim() : null)
+      : verifiedUserId;
     const actorName =
       body.actor?.display_name?.trim() ||
       (body.actor?.handle ? `@${body.actor.handle.trim()}` : '') ||
@@ -245,13 +287,14 @@ Deno.serve(async (req) => {
 
     const isBroadcastNews = normalizedKind === 'news' || normalizedKind === 'news_wire';
 
-    // Safety guard: never broadcast non-news events (DMs, likes, comments, etc.) to all users.
-    if (!isBroadcastNews && targetIds.length === 0) {
+    // Safety guard: never allow client JWT callers to trigger global broadcasts,
+    // and never broadcast non-news events (DMs, likes, comments, etc.) to all users.
+    if ((!isBroadcastNews || !isTrustedServiceCall) && targetIds.length === 0) {
       return new Response(
         JSON.stringify({
           ok: true,
           dispatched: false,
-          skipped: 'no_target_recipients',
+          skipped: isBroadcastNews ? 'broadcast_requires_server_auth' : 'no_target_recipients',
           category: normalizedKind,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 },

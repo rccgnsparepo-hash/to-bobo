@@ -1,0 +1,23 @@
+{
+	"appId": "com.faratech.flick",
+	"appName": "Flick",
+	"webDir": "dist",
+	"backgroundColor": "#0a0a0a",
+	"server": {
+		"androidScheme": "https",
+		"cleartext": false
+	},
+	"android": {
+		"path": "android",
+		"backgroundColor": "#0a0a0a",
+		"allowMixedContent": false,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false
+	},
+	"plugins": {
+		"LocalNotifications": {
+			"smallIcon": "ic_launcher",
+			"iconColor": "#C5E863"
+		}
+	}
+}
