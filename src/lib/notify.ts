@@ -133,6 +133,20 @@ async function send(input: NotifyInput, attempts = 3): Promise<boolean> {
       }
 
       if (res.ok && parsed?.ok !== false) {
+        if (
+          parsed?.status === "NO_SUBSCRIBERS" ||
+          parsed?.provider_errors ||
+          parsed?.provider_recipients === 0
+        ) {
+          console.warn("[notify] OneSignal delivery warning", {
+            endpoint,
+            kind: input.kind,
+            status: parsed?.status ?? null,
+            provider_recipients: parsed?.provider_recipients ?? null,
+            provider_errors: parsed?.provider_errors ?? null,
+            targeted_count: parsed?.targeted_count ?? null,
+          });
+        }
         return true;
       }
 

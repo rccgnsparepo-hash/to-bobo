@@ -41,8 +41,9 @@ export function initWebPush(): Promise<boolean> {
       await OneSignal.init({
         appId: ONESIGNAL_APP_ID,
         allowLocalhostAsSecureOrigin: true,
-        serviceWorkerPath: "OneSignalSDKWorker.js",
-        serviceWorkerParam: { scope: "/" },
+        // Isolated scope so Workbox /sw.js at "/" never overwrites OneSignal's worker.
+        serviceWorkerPath: "push/onesignal/OneSignalSDKWorker.js",
+        serviceWorkerParam: { scope: "/push/onesignal/" },
       });
       // Foreground: let notification show even when tab is focused.
       OneSignal.Notifications.addEventListener("foregroundWillDisplay", (ev: unknown) => {
@@ -110,6 +111,13 @@ export async function linkWebPushUser(userId: string) {
       await unlinkWebPushUser();
     }
     await OneSignal.login(userId);
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try {
+        await OneSignal.User?.PushSubscription?.optIn();
+      } catch {
+        /* best effort */
+      }
+    }
     currentWebUserId = userId;
   } catch (e) {
     console.warn("[onesignal-web] login failed", e);

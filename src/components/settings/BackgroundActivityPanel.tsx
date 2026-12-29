@@ -6,6 +6,7 @@ import {
   CloudUpload,
   Loader2,
   RefreshCw,
+  Send,
   ShieldCheck,
   Smartphone,
   Wifi,
@@ -15,13 +16,15 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useAppPrefs } from "@/lib/appPrefs";
+import { getAppOrigin } from "@/lib/appLinks";
 import {
   openNativeBatterySettings,
   openNativeNotificationSettings,
   triggerManualBackgroundSync,
   useBackgroundStatus,
 } from "@/lib/background/backgroundManager";
-import { requestPushPermission } from "@/lib/native/onesignal";
+import { requestPushPermission, loginPushUser } from "@/lib/native/onesignal";
+import { linkWebPushUser, requestWebPushPermission } from "@/lib/webPush";
 
 const STATE_META = {
   connected: {
@@ -65,6 +68,8 @@ export function BackgroundActivityPanel() {
   const { prefs, update } = useAppPrefs();
   const status = useBackgroundStatus();
   const [manualBusy, setManualBusy] = useState(false);
+  const [testBusy, setTestBusy] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const meta = STATE_META[status.connectionState];
   const native = status.nativeStatus;
@@ -101,6 +106,75 @@ export function BackgroundActivityPanel() {
   const handleOpenBatterySettings = () => {
     if (!openNativeBatterySettings()) {
       toast.info("Battery optimization controls are available in the Android app.");
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    if (!user?.id) {
+      toast.error("Sign in first to test push notifications.");
+      return;
+    }
+    setTestBusy(true);
+    setTestResult(null);
+    try {
+      // Ensure this device is actively linked & opted in before testing
+      if (status.nativeSupported) {
+        await loginPushUser(user.id);
+      } else {
+        if (typeof Notification !== "undefined" && Notification.permission !== "granted") {
+          await requestWebPushPermission();
+        }
+        await linkWebPushUser(user.id);
+      }
+
+      const res = await fetch(`${getAppOrigin()}/api/notify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "message",
+          title: "Flick · Test Push",
+          message: "If you see this, native push is working!",
+          actor: { id: "flick-self-test", display_name: "Flick Test" },
+          recipients: [user.id],
+          url: "/messages",
+          dedupe_id: `self-test:${user.id}:${Date.now()}`,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        status?: string;
+        provider_recipients?: number | null;
+        provider_errors?: unknown;
+        android_channel?: string;
+        error?: string;
+      } | null;
+
+      if (!res.ok) {
+        setTestResult({ ok: false, text: json?.error || `HTTP ${res.status}` });
+        toast.error(json?.error || `Push test failed (HTTP ${res.status})`);
+      } else if (json?.status === "NO_SUBSCRIBERS") {
+        setTestResult({
+          ok: false,
+          text: `No subscribed device linked to ID ${user.id.slice(0, 8)}… yet.`,
+        });
+        toast.error("No subscribed device is linked to your account yet.");
+      } else {
+        const count =
+          typeof json?.provider_recipients === "number"
+            ? ` (${json.provider_recipients} device${json.provider_recipients === 1 ? "" : "s"})`
+            : "";
+        setTestResult({
+          ok: true,
+          text: `Sent to OneSignal${count} · ${json?.android_channel || "push"}`,
+        });
+        toast.success(`Test push sent${count}!`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Network error";
+      setTestResult({ ok: false, text: msg });
+      toast.error(msg);
+    } finally {
+      setTestBusy(false);
     }
   };
 
@@ -353,6 +427,45 @@ export function BackgroundActivityPanel() {
             </button>
           )}
         </div>
+
+        {/* Live End-to-End Test Push */}
+        {user?.id && (
+          <div className="rounded-2xl border border-border bg-card/40 p-4 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <Send className="w-4 h-4 text-snap shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-sm font-semibold flex items-center gap-2 flex-wrap">
+                  <span>Test push delivery</span>
+                  <span className="text-[10px] font-mono text-muted-foreground">
+                    ID: {user.id.slice(0, 8)}…
+                  </span>
+                </div>
+                <p
+                  className={`text-xs mt-0.5 ${
+                    testResult
+                      ? testResult.ok
+                        ? "text-emerald-500"
+                        : "text-amber-500"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  {testResult
+                    ? testResult.text
+                    : "Sends a real alert through /api/notify and OneSignal to your account."}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleSendTestPush()}
+              disabled={testBusy}
+              className="shrink-0 rounded-xl bg-snap text-snap-foreground px-3 py-1.5 text-xs font-bold cursor-pointer hover:opacity-95 disabled:opacity-60 flex items-center gap-1.5"
+            >
+              {testBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Test
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Honest Architecture & Privacy Note */}

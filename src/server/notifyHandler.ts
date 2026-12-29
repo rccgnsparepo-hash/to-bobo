@@ -401,7 +401,6 @@ export async function handleNotifyMiddleware(
       app_id: appId,
       headings: { en: title },
       contents: { en: message },
-      url: launchUrl,
       web_url: launchUrl,
       app_url: deepLinkUrl,
       existing_android_channel_id: policy.channel,
@@ -467,10 +466,26 @@ export async function handleNotifyMiddleware(
       /* non-JSON body */
     }
 
+    const errorsText = Array.isArray(providerErrors)
+      ? providerErrors.join(" ")
+      : providerErrors
+        ? JSON.stringify(providerErrors)
+        : "";
+    const noSubscribers =
+      osRes.ok &&
+      !providerMessageId &&
+      (/not subscribed|no subscribed/i.test(errorsText) || recipientsCount === 0 || recipientsCount === null);
+
+    const logEvent = !osRes.ok
+      ? "onesignal_failed"
+      : noSubscribers
+        ? "onesignal_no_subscribers"
+        : "onesignal_accepted";
+
     console.info(
       JSON.stringify({
         service: "flick-notify",
-        event: osRes.ok ? "onesignal_accepted" : "onesignal_failed",
+        event: logEvent,
         kind: normalizedKind,
         channel: policy.channel,
         targeted: isBroadcastNews && targetIds.length === 0 ? "subscribed_segment" : targetIds.length,
@@ -478,13 +493,14 @@ export async function handleNotifyMiddleware(
         provider_message_id: providerMessageId,
         provider_recipients: recipientsCount,
         has_errors: Boolean(providerErrors),
+        provider_errors: providerErrors,
       }),
     );
 
     sendJson(res, osRes.ok ? 200 : 502, {
       ok: osRes.ok,
-      dispatched: osRes.ok,
-      status: osRes.ok ? "ACCEPTED" : "FAILED",
+      dispatched: osRes.ok && !noSubscribers,
+      status: !osRes.ok ? "FAILED" : noSubscribers ? "NO_SUBSCRIBERS" : "ACCEPTED",
       provider: "onesignal",
       supabaseDependency: false,
       category: normalizedKind,

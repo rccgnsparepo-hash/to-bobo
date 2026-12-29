@@ -353,6 +353,7 @@ export default defineConfig({
         "offline.html",
         "sw-push.js",
         "OneSignalSDKWorker.js",
+        "push/onesignal/OneSignalSDKWorker.js",
         "robots.txt",
         "sitemap.xml",
       ],
@@ -364,10 +365,18 @@ export default defineConfig({
         skipWaiting: true,
         importScripts: ["/sw-push.js"],
         navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/~oauth/, /^\/api\//, /^\/functions\//, /^\/version\.json$/, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
+        navigateFallbackDenylist: [
+          /^\/~oauth/,
+          /^\/api\//,
+          /^\/functions\//,
+          /^\/push\/onesignal\//,
+          /^\/version\.json$/,
+          /^\/sitemap\.xml$/,
+          /^\/robots\.txt$/,
+        ],
         globPatterns: ["**/*.{js,css,html,svg,png,ico,webp,woff2}"],
         // Never let Workbox intercept push or OneSignal SW files — they must be served fresh.
-        navigateFallbackAllowlist: [/^(?!\/(OneSignalSDKWorker|sw-push)\.js).*/],
+        navigateFallbackAllowlist: [/^(?!\/(OneSignalSDKWorker|sw-push)\.js|\/push\/onesignal\/).*/],
         runtimeCaching: [
           {
             // Google Fonts / CDN assets
