@@ -19,12 +19,14 @@ import {
   getOutboxMessages,
   markOutboxMessageAttempt,
   OUTBOX_EVENT,
+  recordLocalIdMapping,
   removeOutboxMessage,
+  toServerUuidOrNull,
 } from "@/lib/offlineManager";
 import { clearDevicePrefsUser } from "@/lib/devicePrefsSync";
 import { logoutPushUser } from "@/lib/native/onesignal";
 import { isNativePlatform } from "@/lib/native/platform";
-import { notify } from "@/lib/notify";
+import { flushNotifyQueue, notify } from "@/lib/notify";
 
 export type ConnectionState = "connected" | "reconnecting" | "offline" | "background";
 
@@ -37,13 +39,19 @@ export interface NativeBackgroundStatus {
   ongoingStatusEnabled: boolean;
   dataSavingMode: boolean;
   lastSyncAttemptMs: number;
+  lastSyncReason?: string;
+  networkValidated?: boolean;
   androidSdk: number;
   hasFirebase?: boolean;
+  canPostPromotedNotifications?: boolean;
+  canUseFullScreenIntent?: boolean;
   oneSignalInitialized?: boolean;
   oneSignalRegistered?: boolean;
   oneSignalSubscriptionId?: string;
   oneSignalOptedIn?: boolean;
   oneSignalPermissionGranted?: boolean;
+  oneSignalExternalId?: string;
+  oneSignalLinked?: boolean;
 }
 
 export interface BackgroundSnapshot {
@@ -62,6 +70,7 @@ interface FlickAndroidBackgroundBridge {
   onUserLoggedOut?: () => void;
   openBatteryOptimizationSettings?: () => void;
   openNotificationSettings?: () => void;
+  openFullScreenIntentSettings?: () => void;
   startFaratechServices?: () => void;
   isFaratechServiceRunning?: () => boolean;
 }
@@ -109,8 +118,19 @@ export function getNativeBackgroundStatus(): NativeBackgroundStatus | null {
       ongoingStatusEnabled: Boolean(parsed.ongoingStatusEnabled),
       dataSavingMode: Boolean(parsed.dataSavingMode),
       lastSyncAttemptMs: typeof parsed.lastSyncAttemptMs === "number" ? parsed.lastSyncAttemptMs : 0,
+      lastSyncReason: typeof parsed.lastSyncReason === "string" ? parsed.lastSyncReason : undefined,
+      networkValidated:
+        typeof parsed.networkValidated === "boolean" ? parsed.networkValidated : undefined,
       androidSdk: typeof parsed.androidSdk === "number" ? parsed.androidSdk : 0,
       hasFirebase: typeof parsed.hasFirebase === "boolean" ? parsed.hasFirebase : undefined,
+      canPostPromotedNotifications:
+        typeof parsed.canPostPromotedNotifications === "boolean"
+          ? parsed.canPostPromotedNotifications
+          : undefined,
+      canUseFullScreenIntent:
+        typeof parsed.canUseFullScreenIntent === "boolean"
+          ? parsed.canUseFullScreenIntent
+          : undefined,
       oneSignalInitialized:
         typeof parsed.oneSignalInitialized === "boolean" ? parsed.oneSignalInitialized : undefined,
       oneSignalRegistered:
@@ -125,6 +145,10 @@ export function getNativeBackgroundStatus(): NativeBackgroundStatus | null {
         typeof parsed.oneSignalPermissionGranted === "boolean"
           ? parsed.oneSignalPermissionGranted
           : undefined,
+      oneSignalExternalId:
+        typeof parsed.oneSignalExternalId === "string" ? parsed.oneSignalExternalId : undefined,
+      oneSignalLinked:
+        typeof parsed.oneSignalLinked === "boolean" ? parsed.oneSignalLinked : undefined,
     };
   } catch {
     return null;
@@ -244,19 +268,23 @@ export async function flushPendingOutbox(currentUserId: string): Promise<{
           .limit(1);
 
         if (existing && existing.length > 0) {
+          recordLocalIdMapping(item.localId, existing[0].id);
           removeOutboxMessage(item.localId);
           sent += 1;
           continue;
         }
 
+        const safeReplyToId = toServerUuidOrNull(item.replyToId);
         const { data: inserted, error } = await supabase
           .from("messages")
           .insert({
             sender_id: currentUserId,
             recipient_id: item.recipientId,
             content: item.content,
-            reply_to_id: item.replyToId ?? null,
-            reply_snippet: item.replySnippet ?? null,
+            reply_to_id: safeReplyToId,
+            reply_snippet: safeReplyToId ? (item.replySnippet ?? null) : null,
+            media_url: item.mediaUrl ?? null,
+            media_type: item.mediaType ?? null,
             expires_at: item.expiresAt ?? null,
           })
           .select("id")
@@ -268,13 +296,17 @@ export async function flushPendingOutbox(currentUserId: string): Promise<{
           continue;
         }
 
+        if (inserted?.id) {
+          recordLocalIdMapping(item.localId, inserted.id);
+        }
         removeOutboxMessage(item.localId);
         sent += 1;
 
         if (item.recipientId && item.recipientId !== currentUserId) {
           void notify({
             kind: "message",
-            message: item.content.slice(0, 120),
+            title: "New message",
+            message: "You have a new message on Flick.",
             actor: { id: currentUserId },
             data: {
               recipient_id: item.recipientId,
@@ -344,6 +376,7 @@ async function runSyncCycle(userId: string, reason: string): Promise<void> {
 
   setConnectionState("reconnecting");
   const result = await flushPendingOutbox(userId);
+  void flushNotifyQueue();
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("flick:notifications-updated"));
@@ -384,6 +417,7 @@ export async function triggerManualBackgroundSync(userId: string | null): Promis
 
   setConnectionState("reconnecting");
   const result = await flushPendingOutbox(userId);
+  void flushNotifyQueue();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("flick:notifications-updated"));
     window.dispatchEvent(new CustomEvent("flick:dm-sync-request", { detail: { reason: "manual" } }));
@@ -414,6 +448,17 @@ export function openNativeNotificationSettings(): boolean {
   if (!bridge?.openNotificationSettings) return false;
   try {
     bridge.openNotificationSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function openNativeFullScreenIntentSettings(): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.openFullScreenIntentSettings) return openNativeNotificationSettings();
+  try {
+    bridge.openFullScreenIntentSettings();
     return true;
   } catch {
     return false;

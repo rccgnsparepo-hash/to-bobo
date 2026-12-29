@@ -1154,6 +1154,7 @@ export function SettingsDetail({
 
                 {[
                   { key: "notificationsDMs" as const, label: "Direct Messages & Chats", sub: "Notifications when flickers send you a message" },
+                  { key: "showMessagePreviewInPush" as const, label: "Show sender name in push alerts", sub: "Off by default for privacy — message text is never sent to OneSignal" },
                   { key: "notificationsLikes" as const, label: "Likes & Reactions", sub: "Alerts when someone likes or reacts to your flick" },
                   { key: "notificationsFlickers" as const, label: "New Flickers", sub: "When new creators follow and join your audience" },
                   { key: "notificationsComments" as const, label: "Comments & Replies", sub: "Discussions and replies on your content" },

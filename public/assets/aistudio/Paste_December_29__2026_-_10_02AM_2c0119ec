@@ -1,0 +1,853 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://documentation.onesignal.com/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
+> ## Documentation Index
+> Fetch the complete documentation index at: https://documentation.onesignal.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+> ## Agent Instructions
+> Read https://documentation.onesignal.com/docs/en/what-is-onesignal.md for product capabilities. For REST requests use https://documentation.onesignal.com/reference/rest-api-overview.md and endpoint pages. For SDK setup follow https://documentation.onesignal.com/ai-guides/sdk/<sdk>.md (ios, android, unity, react-native, react-native-expo, flutter, cordova, capacitor, net-maui, web), then amazon or huawei if applicable. For app builders use https://documentation.onesignal.com/ai-guides/tools/<tool>.md (lovable, bolt, replit, v0, rork, base44). Under https://documentation.onesignal.com/docs/en/ append .md to: users, subscriptions, database-dmp-crm-integration, journeys-overview, event-driven-journeys, integrations, build-with-ai (docs MCP), model-context-protocol (account MCP), user-model-migration-guide, mobile-troubleshooting, troubleshooting-web-push.
+
+# Android SDK setup
+
+> Install the OneSignal Android SDK in Android Studio to add push and in-app messages, with FCM credentials, initialization, and test sends.
+
+SDK Releases
+
+This guide walks you through adding OneSignal to your Android app using Android Studio. You'll install our SDK, set up push and in-app messages, and send test messages to confirm everything is working.
+
+> [!NOTE]
+>
+> **Using an AI coding assistant?** Copy this prompt into Claude Code, Codex, Cursor, or another coding agent. See [Set up the OneSignal Android SDK with AI](https://documentation.onesignal.com/ai-guides/sdk/android.md) for details.
+>
+> ```text theme={null}
+> Add OneSignal to this Android app.
+> Download the setup guide and follow every step:
+> curl -sL https://documentation.onesignal.com/ai-guides/sdk/android.md -o "${TMPDIR:-/tmp}/onesignal-android-guide.md"
+> Read the whole file before you change anything.
+> My OneSignal App ID is: YOUR_APP_ID
+> ```
+
+## Step 0. Configure FCM in OneSignal (required to deliver push)
+
+You can install and initialize the OneSignal Android SDK without completing this step. However, **push notifications will not deliver** until Firebase Cloud Messaging (FCM) credentials are configured in your OneSignal app.
+
+> [!NOTE]
+>
+> If your company already has a OneSignal account, [ask to be invited as an admin role](https://documentation.onesignal.com/docs/en/manage-team-members.md) to configure the app. Otherwise, [sign up for a free account](https://onesignal.com) to get started.
+
+> [accordion] Steps to configure your OneSignal app.
+>
+> These steps connect your OneSignal app to Firebase Cloud Messaging (FCM). You only need to do this once per app.
+>
+> 1. Log in to [https://onesignal.com](https://onesignal.com) and create or select your App.
+>
+> 2. Navigate to **Settings > Push & in-app setup**.
+>
+> 3. Select **Google Android (FCM)** and **Continue** through the setup wizard.
+>
+> 4. Upload your [FCM Service Account JSON](https://documentation.onesignal.com/docs/en/android-firebase-credentials.md).
+>
+> 5. Continue through the setup wizard to get your App ID. This will be used to initialize the SDK.
+>
+> > [!NOTE]
+> >
+> > For full setup instructions, see our [Mobile push setup](https://documentation.onesignal.com/docs/en/mobile-push-setup) guide.
+
+***
+
+## Setup contract & requirements
+
+This section summarizes the tools, versions, and assumptions used throughout the guide.
+
+* **SDK version:** Latest release (check [releases](https://github.com/OneSignal/OneSignal-Android-SDK/releases)). Versions `5.0.0` to `5.1.6` are [deprecated](https://github.com/OneSignal/OneSignal-Android-SDK/issues/2048).
+* **AI setup instructions:** `https://documentation.onesignal.com/ai-guides/sdk/android.md`
+* **SDK repo:** `https://github.com/OneSignal/OneSignal-Android-SDK`
+* **Android Studio:** Meerkat | 2024.3.1+
+* **Android API:** 21+ minimum (Android 5.0+), 31+ recommended (Android 12+). [Firebase Installation ID registration](https://documentation.onesignal.com/docs/en/android-firebase-installation-id.md) needs API 23+.
+* **Device/emulator:** Android 7.0+ with Google Play Services installed
+* **SDK dependency:** `com.onesignal:OneSignal:[5.6.1, 5.99.99]` includes every module. Omit a module you do not use. See [Gradle modules](#gradle-modules).
+* **Application class:** Required for proper SDK initialization
+* **App ID format:** 36-character UUID (example: `12345678-1234-1234-1234-123456789012`). Find it at **Dashboard > Settings > API keys and IDs**.
+* **Initialize:** `OneSignal.initWithContext(this, "YOUR_APP_ID")`
+* **Battery optimization:** May affect background notifications
+* **Firebase configuration:** `google-services.json` plus the `com.google.gms.google-services` Gradle plugin. Recommended for all new integrations. See [Android Firebase credentials](https://documentation.onesignal.com/docs/en/android-firebase-credentials.md#add-your-firebase-configuration-file).
+* **Recommended:** Assign External ID via `OneSignal.login("user_id")` to unify users across devices
+
+> [!NOTE]
+>
+> **Firebase Installation ID (FID) registration.** `firebase_messaging_installation_id_enabled` is a **Firebase** setting, not a OneSignal one. When the merged `android:value` is `true`, Firebase disables `getToken()` for every SDK in your app. A dependency can set that value through manifest merging.
+>
+> If the merged value is `true`, you need OneSignal Android SDK **5.11.0+**, `firebase-messaging` **25.1.2+**, and your own `google-services.json` matching the Firebase project configured in OneSignal. See [Firebase Installation ID registration](https://documentation.onesignal.com/docs/en/android-firebase-installation-id.md) for the full requirements, how to check your merged manifest, and how to turn it off.
+
+***
+
+## Android setup steps
+
+By the end of the steps below, you will have:
+
+* The OneSignal SDK installed and initialized in your Android app
+* Push notification permissions prompting correctly on a real device
+* A test push and in-app message successfully delivered
+
+> [!NOTE]
+>
+> If you skipped **Step 0 (Configuring FCM in OneSignal)**, you can still complete the Android Studio setup below. Complete Step 0 before you test or send push notifications.
+
+### Step 1. Add the OneSignal SDK
+
+1. In Android Studio, open your `build.gradle.kts (Module: app)` or `build.gradle (Module: app)` file
+2. Add OneSignal to your `dependencies` section:
+
+```kotlin app/build.gradle.kts theme={null}
+implementation("com.onesignal:OneSignal:[5.6.1, 5.99.99]")
+```
+
+```groovy app/build.gradle theme={null}
+implementation 'com.onesignal:OneSignal:[5.6.1, 5.99.99]'
+```
+
+> [!NOTE]
+>
+> `com.onesignal:OneSignal` includes push, in-app messages, and location. To leave a feature out, see [Gradle modules](#gradle-modules).
+
+![Android Studio app build.gradle.kts with the OneSignal implementation dependency added](https://mintcdn.com/onesignal/dlRpLVMLP5Sd65F4/images/sdk/android-add-onesignal-to-build-gradle.png?fit=max\&auto=format\&n=dlRpLVMLP5Sd65F4\&q=85\&s=a1e031945c35197d41335c7c2956739e)
+
+Example shows adding OneSignal to your App's build.gradle.kts file.
+
+3. **Skip prerelease builds:** OneSignal publishes alpha and beta builds to Maven Central (for example `5.7.0-beta`), and a Gradle version range can pick one. Add this to the same file so Gradle skips them:
+
+```kotlin app/build.gradle.kts theme={null}
+configurations.configureEach {
+    resolutionStrategy.componentSelection.all {
+        if (candidate.group == "com.onesignal" && candidate.version.contains("-")) {
+            reject("OneSignal prerelease")
+        }
+    }
+}
+```
+
+```groovy app/build.gradle theme={null}
+configurations.configureEach {
+    resolutionStrategy.componentSelection.all { ComponentSelection selection ->
+        if (selection.candidate.group == 'com.onesignal' && selection.candidate.version.contains('-')) {
+            selection.reject('OneSignal prerelease')
+        }
+    }
+}
+```
+
+4. **Sync Gradle:** Click **Sync Now** in the banner that appears or go to **File > Sync Project with Gradle Files**
+
+> [!TIP]
+>
+> Verify that the gradle sync completes successfully without dependency conflicts.
+
+### Step 2. Add your Firebase configuration
+
+Recommended for all new integrations. Requires `com.onesignal:OneSignal` **5.11.0** or later.
+
+1. Place `google-services.json` in your app module directory (`app/`).
+2. Apply the `com.google.gms.google-services` Gradle plugin in your project-level and app-level Gradle files.
+3. Sync Gradle and rebuild.
+
+> [!WARNING]
+>
+> Step 2 is required. Without the plugin the file has no effect and the build does not warn you.
+
+> [!NOTE]
+>
+> **Is `firebase_messaging_installation_id_enabled` set to `true` in your merged manifest?** Another SDK may have enabled Firebase Installation ID registration. A grep hit is not enough — the merged `android:value` has to be boolean `true`. See [Firebase Installation ID registration](https://documentation.onesignal.com/docs/en/android-firebase-installation-id.md#is-it-enabled-in-your-app).
+
+Use the same Firebase project as the FCM Service Account you uploaded in **Step 0**. For the full Gradle snippets, and why the plugin step matters, see [Android Firebase credentials](https://documentation.onesignal.com/docs/en/android-firebase-credentials.md#add-your-firebase-configuration-file).
+
+> [!TIP]
+>
+> Confirm it worked: [verify the file took effect](https://documentation.onesignal.com/docs/en/android-firebase-credentials.md#verify-the-file-took-effect).
+
+### Step 3. Create and configure Application class
+
+It's best practice to initialize OneSignal in the `onCreate` method of your `Application` class to ensure proper SDK setup across all entry points.
+
+**Create an Application class if you don't already have one:**
+
+1. **File > New > Kotlin Class/File** (or Java Class)
+2. Name: `ApplicationClass` (or your preferred name)
+
+![Android Studio New Kotlin Class dialog with ApplicationClass as the name](https://mintcdn.com/onesignal/dlRpLVMLP5Sd65F4/images/sdk/android-create-application-class-kotlin.png?fit=max\&auto=format\&n=dlRpLVMLP5Sd65F4\&q=85\&s=7ce9f314acb72ff74311c2695368f5cf)
+
+Example shows creating a new Kotlin class named ApplicationClass.
+
+**Add the following OneSignal code to the Application class.**
+
+> [!NOTE]
+>
+> The example requests notification permission at launch for testing. Before release, keep initialization here and [choose when to ask for push permission](https://documentation.onesignal.com/docs/en/prompt-for-push-permissions.md). If you use a OneSignal in-app prompt, remove the startup permission request.
+
+Replace `YOUR_APP_ID` with your actual OneSignal App ID from the Dashboard > Settings > [API keys and IDs](https://documentation.onesignal.com/docs/en/keys-and-ids.md).
+
+```kotlin ApplicationClass.kt theme={null}
+// FILE: ApplicationClass.kt
+// PURPOSE: Initialize OneSignal when your app launches
+// REQUIREMENT: Must be registered in AndroidManifest.xml
+
+package com.your.package.name // Replace with your actual package name
+
+import android.app.Application
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+import com.onesignal.OneSignal
+import com.onesignal.debug.LogLevel
+
+class ApplicationClass : Application() {
+    override fun onCreate() {
+        super.onCreate()
+
+        // Enable verbose logging to debug issues (remove in production)
+        OneSignal.Debug.logLevel = LogLevel.VERBOSE
+
+        // Replace with your 36-character App ID from Dashboard > Settings > API keys and IDs
+        OneSignal.initWithContext(this, "YOUR_APP_ID")
+
+        // Prompt for push permission. fallbackToSettings = false does not send the user
+        // to system settings if they previously denied. See the Mobile SDK reference.
+        // In production, consider using an in-app message instead for better opt-in rates.
+        CoroutineScope(Dispatchers.IO).launch {
+            OneSignal.Notifications.requestPermission(false)
+        }
+    }
+}
+```
+
+```java ApplicationClass.java theme={null}
+// FILE: ApplicationClass.java
+// PURPOSE: Initialize OneSignal when your app launches
+// REQUIREMENT: Must be registered in AndroidManifest.xml
+
+package com.your.package.name; // Replace with your actual package name
+
+import android.app.Application;
+
+import com.onesignal.Continue;
+import com.onesignal.OneSignal;
+import com.onesignal.debug.LogLevel;
+
+public class ApplicationClass extends Application {
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        
+        // Enable verbose logging to debug issues (remove in production)
+        OneSignal.getDebug().setLogLevel(LogLevel.VERBOSE);
+        
+        // Replace with your 36-character App ID from Dashboard > Settings > API keys and IDs
+        OneSignal.initWithContext(this, "YOUR_APP_ID");
+        
+        // Prompt for push permission. fallbackToSettings = false does not send the user
+        // to system settings if they previously denied. See the Mobile SDK reference.
+        // In production, consider using an in-app message instead for better opt-in rates.
+        OneSignal.getNotifications().requestPermission(false, Continue.none());
+    }
+}
+```
+
+![ApplicationClass.kt in Android Studio showing OneSignal initWithContext and requestPermission](https://mintcdn.com/onesignal/dlRpLVMLP5Sd65F4/images/sdk/android-application-class-kotlin.png?fit=max\&auto=format\&n=dlRpLVMLP5Sd65F4\&q=85\&s=e035c8995472b308f10e42ed82478a0a)
+
+Example ApplicationClass.kt file.
+
+> [!WARNING]
+>
+> Initializing in an `Activity` (like `MainActivity`) is not recommended because it may not be called on app cold-starts from deep links or notifications. Always initialize OneSignal in your `Application` class for reliability.
+
+**Register the Application class:**
+
+1. Open your app's `AndroidManifest.xml`
+2. In your `<application>` tag add `android:name=".ApplicationClass"` (replace `.ApplicationClass` with your actual class name if set it to something different).
+
+```xml AndroidManifest.xml theme={null}
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application
+        android:name=".ApplicationClass"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        ...
+      </application>
+
+  </manifest>
+```
+
+> [!WARNING]
+>
+> Check your `<application>` tag for `tools:node="replace"`. That marker drops library-merged components, including OneSignal's `PermissionsActivity`. The notification permission flow then crashes with `ActivityNotFoundException`. Remove `tools:node="replace"`. If you only need to override one attribute, use `tools:replace="android:theme"` (or the attribute you are changing).
+
+![AndroidManifest.xml application tag with android:name set to .ApplicationClass](https://mintcdn.com/onesignal/dlRpLVMLP5Sd65F4/images/sdk/android-androidmanifest-application-class.png?fit=max\&auto=format\&n=dlRpLVMLP5Sd65F4\&q=85\&s=289b016975723e22e23d1871457ae21f)
+
+AndroidManifest.xml with the .ApplicationClass name.
+
+> [!TIP]
+>
+> Verify that the app builds and runs without errors.
+
+### Step 4. Configure default notification icons (recommended)
+
+Replace the default bell icon with a small icon named `ic_stat_onesignal_default`. Use a monochrome silhouette on a transparent background, or Android will render a white square.
+
+1. Generate densities with [Android Asset Studio](https://romannurik.github.io/AndroidAssetStudio/icons-notification.html#source.space.trim=1\&source.space.pad=0\&name=ic_stat_onesignal_default).
+2. Place `ic_stat_onesignal_default` in each density folder: `res/drawable-mdpi/` (24×24) through `res/drawable-xxxhdpi/` (96×96).
+
+See [Notification icons](https://documentation.onesignal.com/docs/en/notification-icons.md) for large icons, accent color, and Android 17 launcher-icon behavior.
+
+### Step 5. Test the integration
+
+Verify the [push Subscription](https://documentation.onesignal.com/docs/en/subscriptions.md#subscription-statuses) on your test device.
+
+1. Launch the app on a device or emulator with Google Play services.
+2. Open **Audience > Users & subscriptions > Subscriptions** and find the device. A new device awaiting permission can show **Never Subscribed**.
+3. If you delayed the request, perform the action that [triggers your invitation](https://documentation.onesignal.com/docs/en/prompt-for-push-permissions.md#test-before-rollout). On Android 13 or later, the system can ask for notification permission. On Android 12 or earlier, there is no runtime notification permission dialog.
+4. Allow notifications if prompted, then refresh the Subscriptions list. If the status isn't **Subscribed**, [check device permission, the push token, and the SDK opt-in state](https://documentation.onesignal.com/docs/en/prompt-for-push-permissions.md#programmatically-show-the-permission-prompt).
+
+#### Create test user and segment
+
+1. Next to the Subscription, select **Options > Add as test user** and enter a name.
+2. Go to **Audience > Segments > New Segment**.
+3. Name: `Test Users`, add filter **Test Users** > **Create Segment**.
+
+![Options menu on a subscription record with Add as test user highlighted](https://mintcdn.com/onesignal/ZcUnlVp78Ic-q_xR/images/dashboard/add-as-test-subscription.png?fit=max\&auto=format\&n=ZcUnlVp78Ic-q_xR\&q=85\&s=7c51e0962a7a0d8c688c0114054b031d)
+
+Add a test user
+
+![Create a 'Test Users' segment with the Test Users filter.](https://mintcdn.com/onesignal/NCUI56Tiw7V-s0dT/images/dashboard/create-test-users-segment.png?fit=max\&auto=format\&n=NCUI56Tiw7V-s0dT\&q=85\&s=91b8a021be6e83662854e68ec3e1da04)
+
+Create a 'Test Users' segment with the Test Users filter
+
+You can now send test messages to this device and to the Test Users segment.
+
+#### Send test push from the dashboard
+
+The Android SDK setup flow in the dashboard ends with a step that sends a test push for you.
+
+1. Go to **Settings > Push & In-App** and select the Android settings.
+2. Follow the setup flow to the final step. OneSignal confirms the SDK and push credentials are installed.
+3. From the list of Android Subscriptions, set your device as a [test user](https://documentation.onesignal.com/docs/en/test-users.md).
+4. Send the test push with one click, then open the linked message report to see delivery results.
+
+> [!NOTE]
+>
+> The test push goes to all current test users. Anyone already marked as a test user also receives it.
+
+#### Test your Android SDK setup with a push notification
+
+1. Navigate to **Settings > [API keys and IDs](https://documentation.onesignal.com/docs/en/keys-and-ids.md)**.
+2. In the provided code, replace `YOUR_APP_API_KEY` and `YOUR_APP_ID` in the code below with your actual keys. This code uses the `Test Users` segment we created earlier.
+
+```bash theme={null}
+curl -X POST 'https://api.onesignal.com/notifications' \
+  -H 'Content-Type: application/json; charset=utf-8' \
+  -H 'Authorization: Key YOUR_APP_API_KEY' \
+  -d '{
+    "app_id": "YOUR_APP_ID",
+    "target_channel": "push",
+    "name": "Testing basic setup",
+    "headings": { "en": "👋" },
+    "contents": {"en": "Hello world!"},
+    "included_segments": ["Test Users"],
+    "big_picture": "https://avatars.githubusercontent.com/u/11823027?s=200&v=4"
+  }'
+```
+
+![Images in push notifications appear small in the collapsed notification view. Expand the notification to see the full image.](https://mintcdn.com/onesignal/Z6xkXGfmy814If53/images/docs/e4e3e812eb6841ff11795a6ee0ea36eff483920ea9266733d6948ed34df3def3-Untitled_design_9.png?fit=max\&auto=format\&n=Z6xkXGfmy814If53\&q=85\&s=9bf6f4a73e38ec424b8cfec75a474a26)
+
+Images will appear small in the collapsed notification view. Expand the notification to see the full image.
+
+![Delivery stats showing confirmed receipt (unavailable on free plans).](https://mintcdn.com/onesignal/r7d-mmGxYBGknd0e/images/dashboard/delivery-stats-confirmed-delivery.png?fit=max\&auto=format\&n=r7d-mmGxYBGknd0e\&q=85\&s=9949b389aec0cc2e08fc338eaad941de)
+
+Delivery stats showing confirmed receipt (unavailable on free plans)
+
+Confirm the test device received a notification with your custom icon (if configured) and the large image when expanded. On paid plans, **Messages > All messages** can show Confirmed receipt.
+
+> [!WARNING]
+>
+> * No notification received? See [Mobile push not shown](https://documentation.onesignal.com/docs/en/notifications-show-successful-but-are-not-being-shown.md).
+> * No custom icon? Verify the icon name is `ic_stat_onesignal_default` and in the correct drawable folders.
+> * Having issues? Copy-paste the api request and a log from start to finish of app launch into a `.txt` file. Then share both with `support@onesignal.com`.
+
+#### Test in-app messages
+
+1. Close app for 30+ seconds
+2. **Messages > In-App > New In-App** > select **Welcome** template
+3. Audience: **Test Users** segment
+4. Trigger: **On app open**
+5. Schedule: **Every time trigger conditions are satisfied**
+6. Click **Make Message Live**
+7. Open app
+
+![Targeting the 'Test Users' segment with an in-app message.](https://mintcdn.com/onesignal/mJXnj6xKtiaVBd7y/images/dashboard/targeting-test-users-segment-with-in-app-message.png?fit=max\&auto=format\&n=mJXnj6xKtiaVBd7y\&q=85\&s=4f2e70263b932745cf929bad9030c819)
+
+Targeting the 'Test Users' segment with an in-app message
+
+![Example customization of in-app Welcome message.](https://mintcdn.com/onesignal/r7d-mmGxYBGknd0e/images/dashboard/example-customization-of-in-app-welcome-message.png?fit=max\&auto=format\&n=r7d-mmGxYBGknd0e\&q=85\&s=3decc127e575020980828a95eb7f96ce)
+
+Example customization of in-app Welcome message
+
+![In-app message scheduling options.](https://mintcdn.com/onesignal/r7d-mmGxYBGknd0e/images/dashboard/in-app-message-scheduling-options.png?fit=max\&auto=format\&n=r7d-mmGxYBGknd0e\&q=85\&s=d7a46112e5ac3e12bc83b4f8e408159e)
+
+In-app message scheduling options
+
+![Welcome in-app message shown on devices.](https://mintcdn.com/onesignal/RWtLFPeffHrC81wI/images/docs/a7ed4bb02be56900a65d2519e3d69f9c9b2c2a1c65fe740f07789e4ffe79cd67-Untitled_design_10.png?fit=max\&auto=format\&n=RWtLFPeffHrC81wI\&q=85\&s=6f692b569706ca39df0b4cc2b70f3de2)
+
+Welcome in-app message shown on devices
+
+The test device should show the Welcome in-app message. See [In-app messages setup](https://documentation.onesignal.com/docs/en/in-app-messages-setup) for more details.
+
+> [!WARNING]
+>
+> Not seeing the message?
+>
+> * Start a new session
+>   * Force-quit and reopen the app, or close/background it for at least 30 seconds before reopening. Either ensures a new session is started. See [Sessions](https://documentation.onesignal.com/docs/en/sessions.md).
+>   * For more, see [how in-app messages are displayed](https://documentation.onesignal.com/docs/en/in-app-messages-setup#how-in-app-messages-are-shown).
+> * Still in the `Test Users` segment?
+>   * If you reinstalled or switched devices, re-add the device to [Test Users](https://documentation.onesignal.com/docs/en/test-users.md) and confirm it's part of the Test Users segment.
+> * Having issues?
+>   * Follow [Getting a Debug Log](https://documentation.onesignal.com/docs/en/capturing-a-debug-log.md) while reproducing the steps above. This will generate additional logging that you can share with `support@onesignal.com` and we will help investigate what's going on.
+
+You now have [Subscriptions](https://documentation.onesignal.com/docs/en/subscriptions.md), [Test Users](https://documentation.onesignal.com/docs/en/test-users.md), and a [Segment](https://documentation.onesignal.com/docs/en/segmentation.md). You sent [push](https://documentation.onesignal.com/docs/en/push) with an image via the [Create message](https://documentation.onesignal.com/reference/create-message.md) API and an [in-app message](https://documentation.onesignal.com/docs/en/in-app-messages-setup). Continue below to identify users and add more features.
+
+> [!TIP]
+>
+> You have successfully set up the OneSignal SDK and learned important concepts like:
+>
+> * Gathering [Subscriptions](https://documentation.onesignal.com/docs/en/subscriptions.md), setting [Test Users](https://documentation.onesignal.com/docs/en/test-users.md), and creating [Segments](https://documentation.onesignal.com/docs/en/segmentation.md).
+> * Sending [Push](https://documentation.onesignal.com/docs/en/push) with images using Segments and our [Create message](https://documentation.onesignal.com/reference/create-message.md) API.
+> * Sending [In-app messages](https://documentation.onesignal.com/docs/en/in-app-messages-setup).
+>
+> Continue with this guide to identify users in your app and setup additional features.
+
+### Common Errors & Fixes
+
+| Error / Symptom | Cause | Fix |
+| - | - | - |
+| `Cannot resolve symbol 'OneSignal'` | SDK dependency not added or Gradle not synced | [Add the dependency and sync](#why-can%E2%80%99t-android-studio-resolve-onesignal) |
+| `Application class not found` | Application class not registered in manifest | [Register it in the manifest](#why-is-my-application-class-not-found) |
+| `Google Play Services not available` | Emulator or device missing Play Services | [Use an image with Google APIs](#why-does-the-emulator-say-google-play-services-is-not-available) |
+| Push received but default Android icon | Small icon missing or misnamed | [Add `ic_stat_onesignal_default`](#why-does-the-notification-show-the-default-android-icon) |
+| No push notifications received | FCM not configured, or the device is not subscribed | [Check credentials and subscription status](#why-did-my-test-device-not-receive-a-push) |
+| Push stops for a user after logout | The app calls `FirebaseMessaging.getInstance().deleteToken()`, or `unregister()` with FID registration enabled. On SDK `5.11.0`+ with your own `google-services.json`, OneSignal registers through the same default `FirebaseApp`, so this drops the OneSignal registration until the SDK re-registers | [Let OneSignal own the token lifecycle](https://documentation.onesignal.com/docs/en/notifications-show-successful-but-are-not-being-shown.md#firebase-messaging-sdk-conflict) |
+| In-app messages not showing | A new session has not started | [Force-quit and reopen](#why-aren%E2%80%99t-in-app-messages-showing) |
+| `Manifest merger failed` | Conflicting `<application>` attributes or duplicate permissions | [Resolve the conflict](#what-causes-manifest-merger-failed) |
+| `ActivityNotFoundException` for `PermissionsActivity` | `tools:node="replace"` on `<application>` removed the SDK activity from the merged manifest | Remove `tools:node="replace"` from `<application>`. Override a specific attribute with `tools:replace` instead. Confirm `com.onesignal.core.activities.PermissionsActivity` is in `app/build/intermediates/merged_manifests`. |
+| Battery optimization blocking notifications | OEM power management | [Ask users to exempt your app](#why-do-battery-optimizations-block-notifications) |
+| Subscription status `-32` | Firebase Installation ID registration is enabled, but the app has no default `FirebaseApp` — `google-services.json` missing, or the `com.google.gms.google-services` plugin not applied | [Add your Firebase configuration](https://documentation.onesignal.com/docs/en/android-firebase-credentials.md#add-your-firebase-configuration-file), or [disable FID registration](https://documentation.onesignal.com/docs/en/android-firebase-installation-id.md#disable-fid-registration) |
+| Subscription status `-33` | FID registration is enabled, but `FirebaseMessaging.register()` is unavailable — `firebase-messaging` older than `25.1.2`, or removed by R8 | [Upgrade firebase-messaging](https://documentation.onesignal.com/docs/en/android-firebase-installation-id.md#33-register-api-unavailable) |
+| Subscription status `-34` | FID registration failed, or Google Play services is older than `261200000` | Retried automatically. [Update Google Play services](https://documentation.onesignal.com/docs/en/android-firebase-installation-id.md#34-fid-registration-failed) on the device |
+| Subscription status `-6` | Firebase Installation ID registration is on, and the Firebase project in `google-services.json` is not the project whose Service Account is uploaded to OneSignal | [Match your Firebase projects](https://documentation.onesignal.com/docs/en/android-firebase-credentials.md#match-your-firebase-projects) |
+| Can't diagnose issue | Not enough log output | [Enable verbose logging](#how-do-i-get-more-log-output) |
+| App crashes with `Must include gradle module...` | Code calls an API whose module is not a dependency | [Add the missing artifact](#why-did-the-app-crash-with-must-include-gradle-module) |
+
+## User management
+
+Previously, we demonstrated how to create mobile [Subscriptions](https://documentation.onesignal.com/docs/en/subscriptions.md). Now we'll expand to identifying [Users](https://documentation.onesignal.com/docs/en/users.md) across all their Subscriptions (including push, email, and SMS) using the OneSignal SDK.
+
+### Assign External ID (recommended)
+
+Use an External ID to identify users consistently across devices, email addresses, and phone numbers using your backend's user identifier. This keeps messaging unified across channels and third-party systems.
+
+```kotlin Kotlin theme={null}
+// Call when user logs in or is identified. Safe to call multiple times.
+fun onUserAuthenticated(userId: String) {
+    OneSignal.login(userId)
+}
+
+fun onUserLoggedOut() {
+    OneSignal.logout()
+}
+```
+
+```java Java theme={null}
+// Call when user logs in or is identified. Safe to call multiple times.
+public void onUserAuthenticated(String userId) {
+    OneSignal.login(userId);
+}
+
+public void onUserLoggedOut() {
+    OneSignal.logout();
+}
+```
+
+> [!NOTE]
+>
+> OneSignal generates unique read-only IDs for Subscriptions (Subscription ID) and Users (OneSignal ID).
+>
+> Setting the External ID via our SDK is highly recommended to identify users across all their subscriptions, regardless of how they are created.
+>
+> Learn more about the [`login` method](https://documentation.onesignal.com/docs/en/mobile-sdk-reference#login-external_id) in the SDK reference.
+
+### Add Tags & Custom Events
+
+Tags and Custom Events both add data to users. Tags are `key-value` strings for user properties (like `username`, `role`, or `status`). Custom Events use JSON and usually represent actions (like `new_purchase` or `abandoned_cart`). Both can power [Message Personalization](https://documentation.onesignal.com/docs/en/message-personalization) and Journeys.
+
+```kotlin Kotlin theme={null}
+OneSignal.User.addTag("username", "john_doe")
+
+val properties = mapOf(
+    "product_id" to "123456",
+    "product_name" to "Product Name",
+    "product_price" to 100,
+    "product_quantity" to 1
+)
+OneSignal.User.trackEvent("abandoned_cart", properties)
+```
+
+```java Java theme={null}
+import java.util.HashMap;
+import java.util.Map;
+
+OneSignal.getUser().addTag("username", "john_doe");
+
+Map<String, Object> properties = new HashMap<>();
+properties.put("product_id", "123456");
+properties.put("product_name", "Product Name");
+properties.put("product_price", 100);
+properties.put("product_quantity", 1);
+OneSignal.getUser().trackEvent("abandoned_cart", properties);
+```
+
+> [!NOTE]
+>
+> See [Tags](https://documentation.onesignal.com/docs/en/add-user-data-tags) and [Custom Events](https://documentation.onesignal.com/docs/en/custom-events) for more detail.
+
+### Add email and/or SMS subscriptions
+
+You can reach users through email and SMS in addition to push. If the email address or phone number already exists in the OneSignal app, the SDK adds it to the existing user and does not create duplicates. Call `login()` first so the address attaches to the identified user.
+
+```kotlin Kotlin theme={null}
+OneSignal.User.addEmail("user@example.com")
+OneSignal.User.addSms("+15551234567")
+```
+
+```java Java theme={null}
+OneSignal.getUser().addEmail("user@example.com");
+OneSignal.getUser().addSms("+15551234567");
+```
+
+![A user profile with push, email, and SMS subscriptions unified by External ID.](https://mintcdn.com/onesignal/mJXnj6xKtiaVBd7y/images/dashboard/user-profile-with-push-email-and-sms-subscriptions-unified-by-external-id.png?fit=max\&auto=format\&n=mJXnj6xKtiaVBd7y\&q=85\&s=3e7d5ed8763acb24e0afa5c4ff8f0d81)
+
+A user profile with push, email, and SMS subscriptions unified by External ID
+
+> [!NOTE]
+>
+> Best practices for multi-channel communication
+>
+> * Obtain explicit consent before adding email or SMS subscriptions.
+> * Explain the benefits of each communication channel to users.
+> * Provide channel preferences so users can select which channels they prefer.
+
+***
+
+## Privacy and user consent
+
+To control when OneSignal collects user data, use the SDK's consent gating methods. Call `consentRequired` **before** `initWithContext`.
+
+```kotlin Kotlin theme={null}
+// In ApplicationClass onCreate(), BEFORE OneSignal.initWithContext()
+OneSignal.consentRequired = true
+
+// Later, after the user grants consent
+OneSignal.consentGiven = true
+```
+
+```java Java theme={null}
+// In ApplicationClass onCreate(), BEFORE OneSignal.initWithContext()
+OneSignal.setConsentRequired(true);
+
+// Later, after the user grants consent
+OneSignal.setConsentGiven(true);
+```
+
+> [!NOTE]
+>
+> See [Data collected by the SDK](https://documentation.onesignal.com/docs/en/data-collected-by-the-onesignal-sdk.md) and [Handling personal data](https://documentation.onesignal.com/docs/en/handling-personal-data.md).
+
+***
+
+## Prompt for push permissions
+
+Instead of calling `requestPermission()` immediately on app open, take a more strategic approach. Use an in-app message to explain the value of push notifications before requesting permission.
+
+For best practices and implementation details, see our [Prompt for push permissions](https://documentation.onesignal.com/docs/en/prompt-for-push-permissions.md) guide.
+
+***
+
+## Listen to push, user, and in-app events
+
+Use SDK listeners to react to user actions and state changes. Add these in your Application class after `OneSignal.initWithContext()`.
+
+### Push notification events
+
+```kotlin Kotlin theme={null}
+import android.util.Log
+import com.onesignal.OneSignal
+import com.onesignal.notifications.INotificationClickEvent
+import com.onesignal.notifications.INotificationClickListener
+
+val clickListener = object : INotificationClickListener {
+    override fun onClick(event: INotificationClickEvent) {
+        Log.d("OneSignal", "Notification clicked: ${event.notification.title}")
+    }
+}
+OneSignal.Notifications.addClickListener(clickListener)
+```
+
+```java Java theme={null}
+import android.util.Log;
+import com.onesignal.OneSignal;
+import com.onesignal.notifications.INotificationClickEvent;
+import com.onesignal.notifications.INotificationClickListener;
+
+OneSignal.getNotifications().addClickListener(new INotificationClickListener() {
+    @Override
+    public void onClick(INotificationClickEvent event) {
+        Log.d("OneSignal", "Notification clicked: " + event.getNotification().getTitle());
+    }
+});
+```
+
+### User state changes
+
+This example uses the push subscription observer. The user state observer and notification permission observer are in the [Mobile SDK reference](https://documentation.onesignal.com/docs/en/mobile-sdk-reference).
+
+```kotlin Kotlin theme={null}
+import com.onesignal.OneSignal
+import com.onesignal.user.subscriptions.IPushSubscriptionObserver
+import com.onesignal.user.subscriptions.PushSubscriptionChangedState
+
+class MyObserver : IPushSubscriptionObserver {
+    init {
+        OneSignal.User.pushSubscription.addObserver(this)
+    }
+
+    override fun onPushSubscriptionChange(state: PushSubscriptionChangedState) {
+        if (state.current.optedIn) {
+            println("User is now opted-in with push token: ${state.current.token}")
+        }
+    }
+}
+```
+
+```java Java theme={null}
+import com.onesignal.OneSignal;
+import com.onesignal.user.subscriptions.IPushSubscriptionObserver;
+import com.onesignal.user.subscriptions.PushSubscriptionChangedState;
+
+public class MyObserver implements IPushSubscriptionObserver {
+    public MyObserver() {
+        OneSignal.getUser().getPushSubscription().addObserver(this);
+    }
+
+    @Override
+    public void onPushSubscriptionChange(PushSubscriptionChangedState state) {
+        if (state.getCurrent().getOptedIn()) {
+            android.util.Log.d("OneSignal", "User is now opted-in with push token: " + state.getCurrent().getToken());
+        }
+    }
+}
+```
+
+### In-app message events
+
+Additional in-app message methods are in the [Mobile SDK reference](https://documentation.onesignal.com/docs/en/mobile-sdk-reference).
+
+```kotlin Kotlin theme={null}
+import com.onesignal.OneSignal
+import com.onesignal.inAppMessages.IInAppMessageClickEvent
+import com.onesignal.inAppMessages.IInAppMessageClickListener
+
+val clickListener = object : IInAppMessageClickListener {
+    override fun onClick(event: IInAppMessageClickEvent) {
+        println(event.result.actionId)
+    }
+}
+OneSignal.InAppMessages.addClickListener(clickListener)
+```
+
+```java Java theme={null}
+import com.onesignal.OneSignal;
+import com.onesignal.inAppMessages.IInAppMessageClickEvent;
+import com.onesignal.inAppMessages.IInAppMessageClickListener;
+
+OneSignal.getInAppMessages().addClickListener(new IInAppMessageClickListener() {
+    @Override
+    public void onClick(IInAppMessageClickEvent event) {
+        android.util.Log.d("OneSignal", String.valueOf(event.getResult().getActionId()));
+    }
+});
+```
+
+***
+
+## Advanced setup and capabilities
+
+### Android-specific features
+
+* **[Notification categories](https://documentation.onesignal.com/docs/en/android-notification-categories.md):** Organize notifications into channels with their own sound and importance (Android 8.0+)
+* **[Service extensions](https://documentation.onesignal.com/docs/en/service-extensions.md):** Advanced notification customization
+* **[Huawei/HMS](https://documentation.onesignal.com/docs/en/huawei-sdk-setup.md):** Alternative to Google Play Services
+
+### Universal features
+
+* [Deep linking](https://documentation.onesignal.com/docs/en/deep-linking.md): Navigate users to specific screens from notifications
+* [Action buttons](https://documentation.onesignal.com/docs/en/action-buttons.md): Add interactive buttons to notifications
+* [Identity verification](https://documentation.onesignal.com/docs/en/identity-verification.md): Secure user identification
+* [Location tracking](https://documentation.onesignal.com/docs/en/mobile-sdk-reference#location): Location-based targeting
+* [Integrations](https://documentation.onesignal.com/docs/en/integrations.md): Connect with analytics and data platforms
+* [Multi-language messaging](https://documentation.onesignal.com/docs/en/multi-language-messaging.md): Localized notifications
+
+For full SDK method documentation, see the [Mobile SDK reference](https://documentation.onesignal.com/docs/en/mobile-sdk-reference).
+
+***
+
+## Gradle modules
+
+`com.onesignal:OneSignal` is an umbrella artifact. It pulls in every module in the table below, which is what most apps should depend on. If you do not use a feature, leave its module out of `build.gradle`. On iOS, in-app messages and location are separate packages you can leave off the app target ([iOS SDK setup](https://documentation.onesignal.com/docs/en/ios-sdk-setup.md)). Android uses the same split, as Gradle artifacts.
+
+| Artifact | Include when | APIs |
+| - | - | - |
+| `com.onesignal:core` | Always. Every other module brings it in, so you don't declare it yourself (on 5.11.1 and earlier, declare it next to `in-app-messages`). | `initWithContext`, `login`, `OneSignal.User`, `OneSignal.Session`, `OneSignal.Debug` |
+| `com.onesignal:notifications` | You send push. | `OneSignal.Notifications` |
+| `com.onesignal:in-app-messages` | You send in-app messages. This artifact also brings in `notifications`. | `OneSignal.InAppMessages` |
+| `com.onesignal:location` | You share location. Also add Play Services location in the app. See [Location](https://documentation.onesignal.com/docs/en/mobile-sdk-reference#location). | `OneSignal.Location` |
+| `com.onesignal:OneSignal` | You want every module in one dependency. | All of the above |
+
+Leaving a module out turns that feature off. Without `notifications`, push is not delivered. Without `in-app-messages`, in-app messages do not display. Without `location`, location is not collected. The rest of the SDK still initializes.
+
+### Declaring individual modules
+
+Each artifact brings in the modules it depends on: `notifications` and `location` bring in `core`, and `in-app-messages` brings in `notifications` and `core`. From 5.11.2 on, each one exposes `core` at compile time, so declaring one module is enough. On 5.11.1 and earlier, also declare `com.onesignal:core` next to `in-app-messages`, at the same version. Pick the line for the combination you want — these are alternatives, not a list to add all at once. For every module, use the umbrella dependency from [Step 1](#step-1-add-the-onesignal-sdk).
+
+```kotlin app/build.gradle.kts theme={null}
+// Push only
+implementation("com.onesignal:notifications:[5.11.2, 5.99.99]")
+
+// Push and in-app messages
+implementation("com.onesignal:in-app-messages:[5.11.2, 5.99.99]")
+
+// Push and location
+implementation("com.onesignal:notifications:[5.11.2, 5.99.99]")
+implementation("com.onesignal:location:[5.11.2, 5.99.99]")
+
+// Every module (the dependency from Step 1)
+implementation("com.onesignal:OneSignal:[5.6.1, 5.99.99]")
+```
+
+```groovy app/build.gradle theme={null}
+// Push only
+implementation 'com.onesignal:notifications:[5.11.2, 5.99.99]'
+
+// Push and in-app messages
+implementation 'com.onesignal:in-app-messages:[5.11.2, 5.99.99]'
+
+// Push and location
+implementation 'com.onesignal:notifications:[5.11.2, 5.99.99]'
+implementation 'com.onesignal:location:[5.11.2, 5.99.99]'
+
+// Every module (the dependency from Step 1)
+implementation 'com.onesignal:OneSignal:[5.6.1, 5.99.99]'
+```
+
+### Calling an API whose module is missing
+
+Initialization still succeeds. Logcat may print a `ClassNotFoundException` for `NotificationsModule`, `InAppMessagesModule`, or `LocationModule` while the SDK starts. That line is expected for a module you left out.
+
+Calling the missing API throws `Exception`. If the call is uncaught, the app crashes. The message names a module, and that name is not the Maven artifact to add:
+
+| Call | Exception message | Artifact to add |
+| - | - | - |
+| `OneSignal.Notifications` or `OneSignal.getNotifications()` | `Must include gradle module com.onesignal:Notification in order to use this functionality!` | `com.onesignal:notifications` |
+| `OneSignal.InAppMessages` or `OneSignal.getInAppMessages()` | `Must include gradle module com.onesignal:InAppMessages in order to use this functionality!` | `com.onesignal:in-app-messages` |
+| `OneSignal.Location` or `OneSignal.getLocation()` | `Must include gradle module com.onesignal:Location in order to use this functionality!` | `com.onesignal:location` |
+
+> [!WARNING]
+>
+> Add the artifact from the table. `com.onesignal:Notification`, `com.onesignal:InAppMessages`, and `com.onesignal:Location` are not published on Maven Central.
+
+***
+
+## FAQ
+
+### Why can't Android Studio resolve `OneSignal`?
+
+The SDK dependency is missing or Gradle has not synced. Add `com.onesignal:OneSignal:[5.6.1, 5.99.99]` to your app module `build.gradle` and use **File > Sync Project with Gradle Files**.
+
+### Why is my Application class not found?
+
+The class is not registered in the manifest. Add `android:name=".ApplicationClass"` (or your class name) to the `<application>` tag in `AndroidManifest.xml`.
+
+### Why does the emulator say Google Play Services is not available?
+
+The emulator image does not include Play Services. Use a device with the Play Store, or an emulator system image that includes Google APIs.
+
+### Why does the notification show the default Android icon?
+
+The small icon is missing or misnamed. Add `ic_stat_onesignal_default` to each `res/drawable-*` density folder. See [Notification icons](https://documentation.onesignal.com/docs/en/notification-icons.md).
+
+### Why did my test device not receive a push?
+
+FCM credentials are not configured, or the device is not subscribed. Complete [Step 0](#step-0-configure-fcm-in-onesignal-required-to-deliver-push) and confirm the Subscription status is **Subscribed**. Then see [Mobile push not shown](https://documentation.onesignal.com/docs/en/notifications-show-successful-but-are-not-being-shown.md).
+
+If you depend on individual modules, push also requires `com.onesignal:notifications`. See [Gradle modules](#gradle-modules).
+
+### Why did the app crash with `Must include gradle module`?
+
+The app called `OneSignal.Notifications`, `OneSignal.InAppMessages`, or `OneSignal.Location` without that module on the classpath. The SDK throws, and an uncaught exception crashes the process. See [Gradle modules](#gradle-modules) for the artifact to add, and for which features you can leave out.
+
+### Why aren't in-app messages showing?
+
+In-app messages require a new session. Force-quit the app, or background it for at least 30 seconds, then reopen. Confirm the device is still in the Test Users segment. See [Sessions](https://documentation.onesignal.com/docs/en/sessions.md) and [how in-app messages are displayed](https://documentation.onesignal.com/docs/en/in-app-messages-setup#how-in-app-messages-are-shown).
+
+If the app depends on individual modules and `com.onesignal:in-app-messages` is absent, messages never display. See [Gradle modules](#gradle-modules).
+
+### What causes `Manifest merger failed`?
+
+Conflicting `<application>` `android:name` values or duplicate permissions. Search your merged manifest for a second Application class and keep a single `android:name`.
+
+### Why do battery optimizations block notifications?
+
+Some OEMs restrict background work. Ask users to disable battery optimization for your app if notifications stop after the device sleeps.
+
+### Why is my Subscription status -32, -33, or -34?
+
+Your app is registering with a Firebase Installation ID instead of an FCM registration token. That happens when `firebase_messaging_installation_id_enabled` is `true` in your **merged** manifest — which **another SDK in your app may have set for you** through manifest merging. Each status has a single cause and fix: see [Firebase Installation ID registration](https://documentation.onesignal.com/docs/en/android-firebase-installation-id.md#troubleshooting).
+
+### How do I get more log output?
+
+Set `OneSignal.Debug.logLevel = LogLevel.VERBOSE` (Kotlin) or `OneSignal.getDebug().setLogLevel(LogLevel.VERBOSE)` (Java), reproduce the issue, and capture logcat. See [Getting a debug log](https://documentation.onesignal.com/docs/en/capturing-a-debug-log.md).
+
+***
+
+> [!NOTE]
+>
+> Need help?
+>
+> Chat with our Support team or email `support@onesignal.com`
+>
+> Please include:
+>
+> * Details of the issue you're experiencing and steps to reproduce if available
+> * Your OneSignal App ID
+> * The External ID or Subscription ID if applicable
+> * The URL to the message you tested in the OneSignal Dashboard if applicable
+> * Any relevant [logs or error messages](https://documentation.onesignal.com/docs/en/capturing-a-debug-log.md)
+>
+> We're happy to help!
+
+
+This documentation is built and hosted on [Mintlify](https://mintlify.com), a developer documentation platform.

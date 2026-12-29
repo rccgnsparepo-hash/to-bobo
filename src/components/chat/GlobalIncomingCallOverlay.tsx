@@ -8,6 +8,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { callService, type CallSignal } from "@/lib/callService";
 import { ActiveCallModal } from "@/components/chat/ActiveCallModal";
 import { triggerSuccessHaptic, triggerLightHaptic } from "@/lib/haptics";
+import {
+  consumePendingNativeCallAction,
+  dismissNativeIncomingCall,
+  stopNativeActiveCallService,
+} from "@/lib/native/callBridge";
 
 export function GlobalIncomingCallOverlay() {
   const { user } = useAuth();
@@ -108,9 +113,69 @@ export function GlobalIncomingCallOverlay() {
       setRingMuted(true);
     };
 
+    const processPendingNativeAction = () => {
+      const pending = consumePendingNativeCallAction();
+      if (!pending || !user) return;
+      if (pending.action === "end") {
+        stopNativeActiveCallService();
+        setActiveCallModal((current) => {
+          if (current && (!pending.callId || current.callId === pending.callId)) {
+            void callService.endCall(current.callId, current.peer.id, 0, {
+              callType: current.callType,
+              currentUserId: user.id,
+              isInitiator: current.isInitiator,
+            });
+            return null;
+          }
+          return current;
+        });
+        return;
+      }
+
+      const signal: CallSignal = {
+        callId: pending.callId,
+        callerId: pending.callerId || "",
+        callerName: pending.callerName || "Flick User",
+        callerHandle: pending.callerHandle || "",
+        callerAvatar: pending.callerAvatar || null,
+        recipientId: user.id,
+        callType: pending.callType === "video" ? "video" : "audio",
+        status: pending.action === "answer" ? "accepted" : "declined",
+        createdAt: pending.createdAt || Date.now(),
+      };
+
+      if (pending.action === "decline") {
+        setIncomingCall(null);
+        void callService.declineCall(signal, "declined", user.id);
+        return;
+      }
+
+      if (pending.action === "answer" && signal.callerId) {
+        if (timeoutTimerRef.current) clearTimeout(timeoutTimerRef.current);
+        setIncomingCall(null);
+        void callService.answerCall(signal);
+        setActiveCallModal({
+          open: true,
+          peer: {
+            id: signal.callerId,
+            display_name: signal.callerName,
+            handle: signal.callerHandle,
+            avatar_url: signal.callerAvatar || null,
+          },
+          callType: signal.callType,
+          callId: signal.callId,
+          isInitiator: false,
+        });
+      }
+    };
+
+    processPendingNativeAction();
+
     window.addEventListener("flick:incoming-call-signal", onIncomingCall);
     window.addEventListener("flick:call-signal-ended", onCallEndedOrDeclined);
     window.addEventListener("flick:call-signal-declined", onCallEndedOrDeclined);
+    window.addEventListener("flick:native-call-action", processPendingNativeAction);
+    window.addEventListener("flick:system-resume", processPendingNativeAction);
     window.addEventListener("flick:sound-pref-updated", onMutePrefChanged);
     window.addEventListener("flick:voice-pref-updated", onMutePrefChanged);
 
@@ -118,6 +183,8 @@ export function GlobalIncomingCallOverlay() {
       window.removeEventListener("flick:incoming-call-signal", onIncomingCall);
       window.removeEventListener("flick:call-signal-ended", onCallEndedOrDeclined);
       window.removeEventListener("flick:call-signal-declined", onCallEndedOrDeclined);
+      window.removeEventListener("flick:native-call-action", processPendingNativeAction);
+      window.removeEventListener("flick:system-resume", processPendingNativeAction);
       window.removeEventListener("flick:sound-pref-updated", onMutePrefChanged);
       window.removeEventListener("flick:voice-pref-updated", onMutePrefChanged);
       callService.stopRingtone();
@@ -269,6 +336,8 @@ export function GlobalIncomingCallOverlay() {
           callId={activeCallModal.callId}
           isInitiator={activeCallModal.isInitiator}
           onClose={() => {
+            dismissNativeIncomingCall(activeCallModal.callId);
+            stopNativeActiveCallService();
             setActiveCallModal(null);
           }}
         />

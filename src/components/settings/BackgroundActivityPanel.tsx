@@ -19,6 +19,7 @@ import { useAppPrefs } from "@/lib/appPrefs";
 import { getAppOrigin } from "@/lib/appLinks";
 import {
   openNativeBatterySettings,
+  openNativeFullScreenIntentSettings,
   openNativeNotificationSettings,
   triggerManualBackgroundSync,
   useBackgroundStatus,
@@ -402,11 +403,19 @@ export function BackgroundActivityPanel() {
             <div className="min-w-0">
               <div className="text-sm font-semibold flex items-center gap-2 flex-wrap">
                 <span>Battery optimization</span>
-                <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                <span
+                  className={`text-[10px] font-mono uppercase tracking-wider ${
+                    !status.nativeSupported
+                      ? "text-muted-foreground"
+                      : native?.ignoringBatteryOptimizations
+                        ? "text-emerald-500"
+                        : "text-amber-500"
+                  }`}
+                >
                   {status.nativeSupported
                     ? native?.ignoringBatteryOptimizations
                       ? "Unrestricted"
-                      : "Standard"
+                      : "Standard (may delay)"
                     : "Android only"}
                 </span>
               </div>
@@ -427,6 +436,36 @@ export function BackgroundActivityPanel() {
             </button>
           )}
         </div>
+
+        {status.nativeSupported && native && (
+          <div className="rounded-2xl border border-border bg-card/40 p-4 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <Smartphone className="w-4 h-4 text-snap shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-sm font-semibold flex items-center gap-2 flex-wrap">
+                  <span>Full-screen incoming calls</span>
+                  <span
+                    className={`text-[10px] font-mono uppercase tracking-wider ${
+                      native.canUseFullScreenIntent !== false ? "text-emerald-500" : "text-amber-500"
+                    }`}
+                  >
+                    {native.canUseFullScreenIntent !== false ? "Allowed" : "Enable for lock screen"}
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Allows incoming Flick voice and video calls to wake your lock screen with Answer and Decline buttons.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => openNativeFullScreenIntentSettings()}
+              className="shrink-0 rounded-xl bg-secondary hover:bg-secondary/80 border border-border px-3 py-1.5 text-xs font-semibold text-foreground cursor-pointer"
+            >
+              Settings
+            </button>
+          </div>
+        )}
 
         {/* Live End-to-End Test Push */}
         {user?.id && (

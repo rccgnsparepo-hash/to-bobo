@@ -26,6 +26,8 @@
     <string name="channel_news_desc">Breaking news, campus alerts, and official bulletins</string>
     <string name="channel_typing_name">Typing Activity</string>
     <string name="channel_typing_desc">Silent indicators when someone is typing in chat</string>
+    <string name="channel_live_updates_name">Live Updates</string>
+    <string name="channel_live_updates_desc">Ongoing progress and real-time status cards promoted in your tray and lock screen</string>
 
     <!-- Optional Transparent Background Status Notification -->
     <string name="faratech_services_name">FLICK · Faratech Services</string>

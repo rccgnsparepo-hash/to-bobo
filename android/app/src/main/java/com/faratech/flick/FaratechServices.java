@@ -5,6 +5,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
@@ -17,18 +18,20 @@ import androidx.core.content.ContextCompat;
  *
  * Strictly complies with Android 14+ / 15+ background execution rules:
  * - Only runs when the user explicitly enables the optional background activity status
- *   notification or while a legitimate foreground-eligible task (such as background upload)
- *   is in progress.
+ *   notification while signed in.
+ * - Uses START_STICKY while active so Android restarts it after transient memory pressure,
+ *   and immediately stops when disabled or on logout.
+ * - Holds a battery-friendly FlickNetworkMonitor so validated connectivity restoration
+ *   re-checks OneSignal and enqueues expedited WorkManager sync even when no UI is visible.
  * - Uses NO microphone, camera, or location permissions and NO permanent wake locks.
- * - Stops immediately and removes its ongoing notification when disabled or on logout.
- * - Relies on FCM/OneSignal push + WorkManager (FlickSyncWorker) for battery-efficient
- *   remote wakeups instead of AlarmManager respawn hacks or aggressive socket polling.
  */
 public class FaratechServices extends Service {
     private static final String TAG = "FaratechServices";
+    private static final String BG_PREFS = "flick_background_prefs";
     private static final int NOTIFICATION_ID = 41001;
 
     private static volatile boolean running = false;
+    private FlickNetworkMonitor networkMonitor;
 
     public static boolean isServiceRunning() {
         return running;
@@ -46,7 +49,7 @@ public class FaratechServices extends Service {
                 appCtx.startService(intent);
             }
         } catch (Throwable t) {
-            // Android 12–15+ ForegroundServiceStartNotAllowedException is expected if called from restricted state
+            // Android 12–15+ ForegroundServiceStartNotAllowedException is expected from restricted states
             Log.w(TAG, "Deferred start skipped by OS restriction: " + t.getMessage());
         }
     }
@@ -60,24 +63,67 @@ public class FaratechServices extends Service {
         running = false;
     }
 
+    private boolean shouldStayActive() {
+        try {
+            SharedPreferences prefs = getApplicationContext().getSharedPreferences(BG_PREFS, Context.MODE_PRIVATE);
+            return prefs.getBoolean("userLoggedIn", false)
+                && prefs.getBoolean("backgroundSyncEnabled", true)
+                && prefs.getBoolean("ongoingStatusEnabled", false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        Context appCtx = getApplicationContext();
+        FlickNotificationChannels.ensureAll(appCtx);
+
+        if (!shouldStayActive()) {
+            running = false;
+            stopSelf();
+            return;
+        }
+
         running = true;
-        FlickNotificationChannels.ensureAll(getApplicationContext());
         promoteToForeground();
+
+        // Keep validated connectivity listener alive even when MainActivity is closed
+        if (networkMonitor == null) {
+            networkMonitor = new FlickNetworkMonitor(appCtx, null);
+            networkMonitor.register();
+        }
+
+        try {
+            SharedPreferences prefs = appCtx.getSharedPreferences(BG_PREFS, Context.MODE_PRIVATE);
+            boolean dataSaving = prefs.getBoolean("dataSavingMode", false);
+            FlickSyncWorker.schedulePeriodicSync(appCtx, dataSaving);
+            FlickOneSignalManager.ensureBootOptIn(appCtx);
+        } catch (Throwable t) {
+            Log.w(TAG, "Service init hook failed: " + t.getMessage());
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!shouldStayActive()) {
+            running = false;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         running = true;
         promoteToForeground();
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
         running = false;
+        if (networkMonitor != null) {
+            networkMonitor.unregister();
+            networkMonitor = null;
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE);
@@ -129,6 +175,7 @@ public class FaratechServices extends Service {
             }
         } catch (Throwable t) {
             Log.w(TAG, "Foreground promotion skipped: " + t.getMessage());
+            running = false;
             stopSelf();
         }
     }

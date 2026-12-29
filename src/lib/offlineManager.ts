@@ -167,6 +167,73 @@ export function getOfflineWallpapers(): unknown[] {
   }
 }
 
+/* ===== Strict Local-ID vs. Server-UUID Separation ===== */
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LOCAL_ID_MAP_KEY = "flick:offline:local_id_map_v1";
+const localToServerIdCache = new Map<string, string>();
+
+/** True only when value is a canonical PostgreSQL UUID (never true for "local-..." IDs). */
+export function isValidUuid(id: unknown): id is string {
+  return typeof id === "string" && UUID_REGEX.test(id.trim());
+}
+
+/** True when value is a client-only optimistic message ID. */
+export function isLocalMessageId(id: unknown): boolean {
+  return typeof id === "string" && id.startsWith("local-");
+}
+
+function hydrateLocalIdMap(): void {
+  if (localToServerIdCache.size > 0 || typeof window === "undefined") return;
+  try {
+    const raw = localStorage.getItem(LOCAL_ID_MAP_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    if (parsed && typeof parsed === "object") {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (k.startsWith("local-") && isValidUuid(v)) {
+          localToServerIdCache.set(k, v);
+        }
+      }
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+/** Record an authoritative mapping once the server returns the canonical UUID for an optimistic message. */
+export function recordLocalIdMapping(localId: string, serverId: string): void {
+  if (!isLocalMessageId(localId) || !isValidUuid(serverId)) return;
+  hydrateLocalIdMap();
+  localToServerIdCache.set(localId, serverId);
+  if (localToServerIdCache.size > 200) {
+    const oldest = localToServerIdCache.keys().next().value;
+    if (oldest) localToServerIdCache.delete(oldest);
+  }
+  try {
+    const obj: Record<string, string> = {};
+    for (const [k, v] of localToServerIdCache.entries()) {
+      obj[k] = v;
+    }
+    localStorage.setItem(LOCAL_ID_MAP_KEY, JSON.stringify(obj));
+  } catch {
+    /* storage full */
+  }
+}
+
+/** Resolve any message reference to a valid server UUID, or null if still unsynced/invalid. */
+export function toServerUuidOrNull(id?: string | null): string | null {
+  if (!id || typeof id !== "string") return null;
+  const trimmed = id.trim();
+  if (isValidUuid(trimmed)) return trimmed;
+  if (isLocalMessageId(trimmed)) {
+    hydrateLocalIdMap();
+    const mapped = localToServerIdCache.get(trimmed);
+    return mapped && isValidUuid(mapped) ? mapped : null;
+  }
+  return null;
+}
+
 /* ===== Persistent Offline DM Outbox Queue ===== */
 
 export interface OutboxMessage {
@@ -176,6 +243,8 @@ export interface OutboxMessage {
   content: string;
   replyToId?: string | null;
   replySnippet?: string | null;
+  mediaUrl?: string | null;
+  mediaType?: string | null;
   expiresAt?: string | null;
   createdAt: string;
   attempts: number;
@@ -196,7 +265,11 @@ export function getOutboxMessages(recipientId?: string): OutboxMessage[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    const items = parsed as OutboxMessage[];
+    // Clean any legacy queued items that accidentally stored a "local-..." string as replyToId
+    const items = (parsed as OutboxMessage[]).map((m) => ({
+      ...m,
+      replyToId: toServerUuidOrNull(m.replyToId),
+    }));
     return recipientId ? items.filter((m) => m.recipientId === recipientId) : items;
   } catch {
     return [];
@@ -214,8 +287,9 @@ function saveOutboxMessages(items: OutboxMessage[]) {
 
 export function enqueueOutboxMessage(msg: Omit<OutboxMessage, "attempts">): OutboxMessage[] {
   const existing = getOutboxMessages();
+  const safeReplyToId = toServerUuidOrNull(msg.replyToId);
   if (existing.some((m) => m.localId === msg.localId)) return existing;
-  const next = [...existing, { ...msg, attempts: 1 }];
+  const next = [...existing, { ...msg, replyToId: safeReplyToId, attempts: 1 }];
   saveOutboxMessages(next);
   return next;
 }
@@ -233,4 +307,5 @@ export function markOutboxMessageAttempt(localId: string, lastError?: string): O
   saveOutboxMessages(next);
   return next;
 }
+
 

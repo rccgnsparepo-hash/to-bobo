@@ -57,6 +57,8 @@ export type AppPrefs = {
   socialNotificationsEnabled: boolean;
   /** Prefer unmetered Wi-Fi for background sync */
   dataSavingMode: boolean;
+  /** Show sender display name in remote push alerts (off by default; message text is never sent to OneSignal) */
+  showMessagePreviewInPush: boolean;
 };
 
 export const DEFAULT_APP_PREFS: AppPrefs = {
@@ -87,6 +89,7 @@ export const DEFAULT_APP_PREFS: AppPrefs = {
   backgroundUploads: true,
   socialNotificationsEnabled: true,
   dataSavingMode: false,
+  showMessagePreviewInPush: false,
 };
 
 const KEY = "flick:app-prefs";

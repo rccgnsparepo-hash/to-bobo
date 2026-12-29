@@ -41,7 +41,7 @@ CREATE POLICY "Public can view basic privacy flags"
 
 -- 2. CLOSE FRIENDS
 CREATE TABLE IF NOT EXISTS public.close_friends (
-  id UUID PRIMARY KEY DEFAULT gen_random_column(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   friend_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -58,7 +58,7 @@ CREATE POLICY "Users can manage their own close friends list"
 
 -- 3. USER BLOCKS (Bidirectional enforcement)
 CREATE TABLE IF NOT EXISTS public.user_blocks (
-  id UUID PRIMARY KEY DEFAULT gen_random_column(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   blocker_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   blocked_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -79,7 +79,7 @@ CREATE POLICY "Users can create and delete blocks they initiate"
 
 -- 4. USER MUTES (Muter does not see muted content)
 CREATE TABLE IF NOT EXISTS public.user_mutes (
-  id UUID PRIMARY KEY DEFAULT gen_random_column(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   muted_user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -96,7 +96,7 @@ CREATE POLICY "Users can view and manage their mutes"
 
 -- 5. MUTED KEYWORDS
 CREATE TABLE IF NOT EXISTS public.muted_keywords (
-  id UUID PRIMARY KEY DEFAULT gen_random_column(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   keyword TEXT NOT NULL,
   created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -113,7 +113,7 @@ CREATE POLICY "Users can manage their muted keywords"
 
 -- 6. MODERATION REPORTS & APPEALS
 CREATE TABLE IF NOT EXISTS public.moderation_reports (
-  id UUID PRIMARY KEY DEFAULT gen_random_column(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   reporter_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   target_type TEXT NOT NULL CHECK (target_type IN ('post', 'profile', 'story', 'message')),
   target_id TEXT NOT NULL,
@@ -137,7 +137,7 @@ CREATE POLICY "Authenticated users can submit reports"
   WITH CHECK (auth.uid() = reporter_id);
 
 CREATE TABLE IF NOT EXISTS public.moderation_appeals (
-  id UUID PRIMARY KEY DEFAULT gen_random_column(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   report_id UUID REFERENCES public.moderation_reports(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   explanation TEXT NOT NULL,
@@ -156,7 +156,7 @@ CREATE POLICY "Users can manage their appeals"
 
 -- 7. BOOKMARK FOLDERS & BOOKMARKS (Private to User)
 CREATE TABLE IF NOT EXISTS public.bookmark_folders (
-  id UUID PRIMARY KEY DEFAULT gen_random_column(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   color TEXT DEFAULT '#b8ff00',
@@ -172,7 +172,7 @@ CREATE POLICY "Users can view and manage their own folders"
   WITH CHECK (auth.uid() = user_id);
 
 CREATE TABLE IF NOT EXISTS public.bookmarks (
-  id UUID PRIMARY KEY DEFAULT gen_random_column(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   post_id UUID NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
   folder_id UUID REFERENCES public.bookmark_folders(id) ON DELETE SET NULL,
@@ -190,7 +190,7 @@ CREATE POLICY "Bookmarks are strictly private to the user"
 
 -- 8. ACCOUNT DELETION REQUESTS (14-Day Grace Period)
 CREATE TABLE IF NOT EXISTS public.account_deletion_requests (
-  id UUID PRIMARY KEY DEFAULT gen_random_column(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL UNIQUE REFERENCES auth.users(id) ON DELETE CASCADE,
   requested_at TIMESTAMPTZ DEFAULT NOW(),
   scheduled_deletion_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '14 days'),

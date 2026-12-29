@@ -142,6 +142,11 @@ export function normalizePushCategory(rawKind: string | null | undefined): PushC
     case "typing":
       return "TYPING";
     case "call":
+    case "call_invite":
+    case "call_cancel":
+    case "call_end":
+    case "call_missed":
+    case "call_answered":
       return "CALL";
     default:
       return "SYSTEM";

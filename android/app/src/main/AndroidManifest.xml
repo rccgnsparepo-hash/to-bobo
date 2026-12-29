@@ -39,14 +39,43 @@
         <meta-data android:name="com.onesignal.NotificationAccentColor.DEFAULT" android:value="FFC5E863" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@mipmap/ic_launcher" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/colorAccent" />
-        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="messages" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="messages_v2" />
+        <meta-data
+            android:name="com.onesignal.NotificationServiceExtension"
+            android:value="com.faratech.flick.FlickNotificationServiceExtension" />
+        <receiver
+            android:name="com.faratech.flick.LiveUpdateDismissReceiver"
+            android:exported="false" />
+
+        <!-- Lock-screen capable native incoming call UI -->
+        <activity
+            android:name=".IncomingCallActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity=""
+            android:theme="@style/AppTheme.NoActionBar" />
+
+        <!-- Native notification Answer / Decline / End-call action handler -->
+        <receiver
+            android:name=".FlickCallActionReceiver"
+            android:exported="false" />
+
+        <!-- Android 14+ compliant foreground service for active ongoing calls only -->
+        <service
+            android:name=".FlickCallForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="phoneCall" />
 
         <!-- Optional, user-controlled foreground service (Android 14+ compliant dataSync type) -->
         <service
             android:name=".FaratechServices"
             android:enabled="true"
             android:exported="false"
-            android:stopWithTask="true"
+            android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
 
         <!-- Permitted boot & update receiver: reschedules WorkManager & push readiness only -->
@@ -76,10 +105,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

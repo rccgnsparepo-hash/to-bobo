@@ -34,37 +34,87 @@ type NotifyBody = {
 
 const DISABLED_REMOTE_CATEGORIES = new Set<string>(["typing"]);
 
+const PRIVATE_MESSAGE_KINDS = new Set<string>([
+  "message",
+  "dm",
+  "direct_message",
+  "group_message",
+  "message_reply",
+  "message_reaction",
+  "story_reply",
+]);
+
+const CALL_EVENT_KINDS = new Set<string>([
+  "call_invite",
+  "call_cancel",
+  "call_end",
+  "call_missed",
+  "call_answered",
+]);
+
+const ALLOWED_MEDIA_TYPES = new Set<string>(["image", "video", "audio", "file", "flick"]);
+
+const ALLOWED_DATA_KEYS = new Set<string>([
+  "post_id",
+  "story_id",
+  "comment_id",
+  "newsWireId",
+  "articleId",
+  "resourceId",
+  "news_category",
+  "urgency",
+  "institution",
+  "is_camera_flick",
+  "recipient_id",
+  "senderId",
+  "actorId",
+  "conversation_id",
+  "reaction",
+  "app_origin",
+]);
+
+const DM_TTL_SECONDS = 259200; // 72h pending delivery window when device is offline/powered off
+const SOCIAL_TTL_SECONDS = 172800; // 48h
+const CALL_INVITE_TTL_SECONDS = 45; // Short expiry so stale invites never ring later
+const CALL_SIGNAL_TTL_SECONDS = 30;
+
 const CHANNEL_AND_PRIORITY: Record<
   string,
   { channel: string; sound: string; soundExt: "wav" | "mp3"; priority: number; ttl: number }
 > = {
-  message: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: 86400 },
-  dm: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: 86400 },
-  direct_message: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: 86400 },
-  group_message: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: 86400 },
-  message_reply: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: 86400 },
-  message_reaction: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 8, ttl: 86400 },
-  call: { channel: "calls_v2", sound: "flick_call", soundExt: "mp3", priority: 10, ttl: 90 },
-  mention: { channel: "posts_v2", sound: "flick_social", soundExt: "wav", priority: 10, ttl: 86400 },
-  tag: { channel: "posts_v2", sound: "flick_social", soundExt: "wav", priority: 9, ttl: 86400 },
-  comment: { channel: "posts_v2", sound: "flick_social", soundExt: "wav", priority: 9, ttl: 86400 },
-  reply: { channel: "posts_v2", sound: "flick_social", soundExt: "wav", priority: 9, ttl: 86400 },
-  post: { channel: "posts_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 43200 },
-  like: { channel: "likes_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 43200 },
-  like_comment: { channel: "likes_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 43200 },
-  reaction: { channel: "likes_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 43200 },
-  follow: { channel: "social_v2", sound: "flick_social", soundExt: "wav", priority: 8, ttl: 86400 },
-  friend_request: { channel: "social_v2", sound: "flick_social", soundExt: "wav", priority: 8, ttl: 86400 },
+  message: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: DM_TTL_SECONDS },
+  dm: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: DM_TTL_SECONDS },
+  direct_message: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: DM_TTL_SECONDS },
+  group_message: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: DM_TTL_SECONDS },
+  message_reply: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: DM_TTL_SECONDS },
+  message_reaction: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
+  call: { channel: "calls_v2", sound: "flick_call", soundExt: "mp3", priority: 10, ttl: CALL_INVITE_TTL_SECONDS },
+  call_invite: { channel: "calls_v2", sound: "flick_call", soundExt: "mp3", priority: 10, ttl: CALL_INVITE_TTL_SECONDS },
+  call_cancel: { channel: "calls_v2", sound: "flick_call", soundExt: "mp3", priority: 10, ttl: CALL_SIGNAL_TTL_SECONDS },
+  call_end: { channel: "calls_v2", sound: "flick_call", soundExt: "mp3", priority: 10, ttl: CALL_SIGNAL_TTL_SECONDS },
+  call_answered: { channel: "calls_v2", sound: "flick_call", soundExt: "mp3", priority: 10, ttl: CALL_SIGNAL_TTL_SECONDS },
+  call_missed: { channel: "calls_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
+  mention: { channel: "posts_v2", sound: "flick_social", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
+  tag: { channel: "posts_v2", sound: "flick_social", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
+  comment: { channel: "posts_v2", sound: "flick_social", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
+  reply: { channel: "posts_v2", sound: "flick_social", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
+  post: { channel: "posts_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 86400 },
+  like: { channel: "likes_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 86400 },
+  like_comment: { channel: "likes_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 86400 },
+  reaction: { channel: "likes_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 86400 },
+  follow: { channel: "social_v2", sound: "flick_social", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
+  friend_request: { channel: "social_v2", sound: "flick_social", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
   story: { channel: "stories_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 43200 },
-  story_reply: { channel: "stories_v2", sound: "flick_social", soundExt: "wav", priority: 9, ttl: 86400 },
-  story_reaction: { channel: "stories_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 43200 },
-  story_mention: { channel: "stories_v2", sound: "flick_social", soundExt: "wav", priority: 9, ttl: 86400 },
+  story_reply: { channel: "stories_v2", sound: "flick_social", soundExt: "wav", priority: 10, ttl: DM_TTL_SECONDS },
+  story_reaction: { channel: "stories_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 86400 },
+  story_mention: { channel: "stories_v2", sound: "flick_social", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
   like_story: { channel: "stories_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 43200 },
-  news: { channel: "news_v2", sound: "flick_notify", soundExt: "wav", priority: 9, ttl: 86400 },
-  news_wire: { channel: "news_v2", sound: "flick_notify", soundExt: "wav", priority: 9, ttl: 86400 },
-  verification: { channel: "account_v2", sound: "flick_notify", soundExt: "wav", priority: 8, ttl: 86400 },
-  system: { channel: "account_v2", sound: "flick_notify", soundExt: "wav", priority: 8, ttl: 86400 },
-  other: { channel: "account_v2", sound: "flick_notify", soundExt: "wav", priority: 7, ttl: 43200 },
+  news: { channel: "news_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: 86400 },
+  news_wire: { channel: "news_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: 86400 },
+  live_update: { channel: "live_updates_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: 120 },
+  verification: { channel: "account_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
+  system: { channel: "account_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
+  other: { channel: "account_v2", sound: "flick_notify", soundExt: "wav", priority: 7, ttl: 86400 },
 };
 
 // Bounded in-memory deduplication cache (prevents duplicate pushes on double-tap/retry)
@@ -138,6 +188,36 @@ function safeRelativePath(raw: string | undefined, fallback: string): string {
   return trimmed;
 }
 
+function sanitizeOutboundData(
+  rawData: Record<string, unknown>,
+): Record<string, unknown> {
+  const safe: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rawData)) {
+    if (!ALLOWED_DATA_KEYS.has(k)) continue;
+    if (v === null || v === undefined) continue;
+    if (typeof v === "boolean" || typeof v === "number") {
+      safe[k] = v;
+    } else if (typeof v === "string") {
+      safe[k] = v.slice(0, 140);
+    }
+  }
+  const mediaType = typeof rawData.media_type === "string" ? rawData.media_type.trim().toLowerCase() : "";
+  if (mediaType && ALLOWED_MEDIA_TYPES.has(mediaType)) {
+    safe.media_type = mediaType;
+  }
+  return safe;
+}
+
+function buildGenericMessageBody(
+  kind: string,
+  dataObj: Record<string, unknown>,
+): string {
+  if (kind === "story_reply") return "You have a new story reply on Flick.";
+  if (kind === "message_reaction") return "Someone reacted to your message on Flick.";
+  if (dataObj.is_camera_flick === true) return "You have a new Flick.";
+  return "You have a new message on Flick.";
+}
+
 function buildFallbackTitle(kind: string, actorName: string): string {
   switch (kind) {
     case "message":
@@ -145,9 +225,12 @@ function buildFallbackTitle(kind: string, actorName: string): string {
     case "direct_message":
     case "group_message":
     case "message_reply":
-      return `${actorName} sent you a message`;
+      return "New message";
     case "call":
+    case "call_invite":
       return `Incoming call from ${actorName}`;
+    case "call_missed":
+      return `Missed call from ${actorName}`;
     case "like":
     case "like_comment":
     case "like_story":
@@ -169,7 +252,7 @@ function buildFallbackTitle(kind: string, actorName: string): string {
       return `${actorName} started following you`;
     case "story":
     case "story_reply":
-      return `${actorName} · Story`;
+      return "Flick Story";
     case "news":
     case "news_wire":
       return "FLICK NEWS WIRE";
@@ -290,6 +373,13 @@ export async function handleNotifyMiddleware(
       restKeyConfigured: Boolean(restKey),
       authMode,
       endpoint: "https://api.onesignal.com/notifications",
+      fcmPriorityMode: "high",
+      dmTtlSeconds: DM_TTL_SECONDS,
+      dmPrivacyEnforced: true,
+      nativeCallSignallingSupported: true,
+      liveNotificationsSupported: true,
+      liveChannel: "live_updates_v2",
+      liveSchema: "live_notification",
       timestamp: new Date().toISOString(),
     });
     return true;
@@ -390,55 +480,254 @@ export async function handleNotifyMiddleware(
     const relPath = safeRelativePath(body.url, defaultPath);
     const launchUrl = `${appOrigin}${relPath}`;
     const deepLinkUrl = `flick://${relPath.replace(/^\/+/, "")}`;
-    const title = String(body.title || buildFallbackTitle(normalizedKind, actorName)).slice(0, 90);
-    const message = String(body.message || "Tap to view on Flick").slice(0, 220);
-    const collapseId = dedupeId ? dedupeId.slice(0, 64) : undefined;
-    const isDm = policy.channel === "messages_v2";
-    const isUrgent = policy.priority >= 10 || dataObj.urgency === "breaking";
+
+    const isPrivateMessage = PRIVATE_MESSAGE_KINDS.has(normalizedKind);
+    const isDm = policy.channel === "messages_v2" || isPrivateMessage;
+    const isCallSignal =
+      CALL_EVENT_KINDS.has(normalizedKind) ||
+      (normalizedKind === "call" && typeof dataObj.call_event === "string");
+    const rawCallEvent = isCallSignal
+      ? String(dataObj.call_event || normalizedKind.replace(/^call_/, "") || "invite")
+          .trim()
+          .toLowerCase()
+      : "";
+    const callEvent: "invite" | "cancel" | "end" | "missed" | "answered" =
+      rawCallEvent === "cancel" ||
+      rawCallEvent === "end" ||
+      rawCallEvent === "ended" ||
+      rawCallEvent === "missed" ||
+      rawCallEvent === "answered"
+        ? rawCallEvent === "ended"
+          ? "end"
+          : rawCallEvent
+        : "invite";
+    const callId = isCallSignal
+      ? String(dataObj.call_id || dataObj.callId || dedupeId || "").trim().slice(0, 96)
+      : "";
+    const callType: "audio" | "video" =
+      String(dataObj.call_type || dataObj.callType || "audio").trim().toLowerCase() === "video"
+        ? "video"
+        : "audio";
+    const callExpiresAt = isCallSignal
+      ? typeof dataObj.expires_at === "number" && Number.isFinite(dataObj.expires_at)
+        ? Math.round(dataObj.expires_at)
+        : Date.now() + CALL_INVITE_TTL_SECONDS * 1000
+      : 0;
+    const safeCallerAvatar =
+      typeof body.actor?.avatar_url === "string" && body.actor.avatar_url.startsWith("https://")
+        ? body.actor.avatar_url.slice(0, 500)
+        : "";
+
+    // STRICT PRIVACY: Never forward raw private message bodies, attachments, tokens,
+    // or user-authored titles into OneSignal (which stores headings/contents/name in its dashboard).
+    const allowSenderLabel = dataObj.show_sender_name === true;
+    const title = isPrivateMessage
+      ? allowSenderLabel && actorName !== "Someone"
+        ? `New message from ${actorName}`.slice(0, 80)
+        : normalizedKind === "story_reply"
+          ? "Flick Story"
+          : dataObj.is_camera_flick === true
+            ? "New Flick"
+            : "New message"
+      : isCallSignal
+        ? callEvent === "invite"
+          ? `Incoming ${callType} call`
+          : callEvent === "missed"
+            ? "Missed call"
+            : "Flick Call"
+        : String(body.title || buildFallbackTitle(normalizedKind, actorName)).slice(0, 90);
+
+    const message = isPrivateMessage
+      ? buildGenericMessageBody(normalizedKind, dataObj)
+      : isCallSignal
+        ? callEvent === "invite"
+          ? `${actorName} is calling you on Flick`
+          : callEvent === "missed"
+            ? `Missed ${callType} call from ${actorName}`
+            : `Call ${callEvent}`
+        : String(body.message || "Tap to view on Flick").slice(0, 220);
+
+    // Explicit non-PII notification `name` so OneSignal Dashboard never displays private text.
+    const oneSignalDashboardName = isPrivateMessage
+      ? "flick-message-alert"
+      : isCallSignal
+        ? `flick-call-${callEvent}`
+        : `flick-${normalizedKind}`.slice(0, 48);
+
+    const collapseId = isCallSignal && callId
+      ? `call-${callId}`.slice(0, 64)
+      : dedupeId
+        ? dedupeId.slice(0, 64)
+        : undefined;
+
+    const rawLiveObj =
+      !isCallSignal &&
+      dataObj.live_notification &&
+      typeof dataObj.live_notification === "object"
+        ? (dataObj.live_notification as Record<string, unknown>)
+        : null;
+    const isLiveUpdate =
+      !isCallSignal &&
+      !isPrivateMessage &&
+      (normalizedKind === "live_update" ||
+        Boolean(rawLiveObj) ||
+        dataObj.live_update === true);
+    const liveKey = isLiveUpdate
+      ? String(rawLiveObj?.key || dataObj.live_update_id || "progress").trim() || "progress"
+      : "";
+    const rawLiveEvent = isLiveUpdate
+      ? String(rawLiveObj?.event || dataObj.live_update_event || "update").trim().toLowerCase()
+      : "";
+    const liveEvent: "start" | "update" | "end" =
+      rawLiveEvent === "start" || rawLiveEvent === "end" ? rawLiveEvent : "update";
+    const liveAttributes = isLiveUpdate
+      ? {
+          title,
+          body: message,
+          route: relPath,
+          ...(typeof dataObj.short_critical_text === "string" && dataObj.short_critical_text
+            ? { short_critical_text: dataObj.short_critical_text }
+            : {}),
+          ...(rawLiveObj?.event_attributes && typeof rawLiveObj.event_attributes === "object"
+            ? (rawLiveObj.event_attributes as Record<string, unknown>)
+            : {}),
+        }
+      : null;
+    const liveUpdates = isLiveUpdate
+      ? {
+          ...(typeof dataObj.progress === "number"
+            ? { current_progress: Math.round(dataObj.progress) }
+            : {}),
+          ...(typeof dataObj.max_progress === "number"
+            ? { max_progress: Math.max(1, Math.round(dataObj.max_progress)) }
+            : {}),
+          ...(typeof dataObj.short_critical_text === "string" && dataObj.short_critical_text
+            ? { short_critical_text: dataObj.short_critical_text }
+            : {}),
+          ...(rawLiveObj?.event_updates && typeof rawLiveObj.event_updates === "object"
+            ? (rawLiveObj.event_updates as Record<string, unknown>)
+            : {}),
+        }
+      : null;
+
+    const isUrgent =
+      policy.priority >= 10 || dataObj.urgency === "breaking" || isLiveUpdate || isCallSignal;
     const eventId = dedupeId || `evt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    // Per OneSignal Live Updates docs:
+    // - Short ttl (~120s) on `update` so stale queued updates never resurrect a finished activity.
+    // - Omit ttl override on `end` so it still arrives after an offline gap.
+    const resolvedTtl = isLiveUpdate
+      ? liveEvent === "end"
+        ? undefined
+        : typeof dataObj.ttl === "number"
+          ? Math.max(30, Math.min(86400, Math.round(dataObj.ttl)))
+          : liveEvent === "update"
+            ? 120
+            : 3600
+      : isCallSignal
+        ? callEvent === "invite"
+          ? CALL_INVITE_TTL_SECONDS
+          : callEvent === "missed"
+            ? SOCIAL_TTL_SECONDS
+            : CALL_SIGNAL_TTL_SECONDS
+        : policy.ttl;
+
+    const safeDataExtras = sanitizeOutboundData(dataObj);
 
     const osPayload: Record<string, unknown> = {
       app_id: appId,
+      name: oneSignalDashboardName,
       headings: { en: title },
       contents: { en: message },
-      web_url: launchUrl,
+      web_url: isLiveUpdate || isCallSignal ? undefined : launchUrl,
       app_url: deepLinkUrl,
-      existing_android_channel_id: policy.channel,
-      android_sound: policy.sound,
-      ios_sound: `${policy.sound}.${policy.soundExt}`,
+      ...(isLiveUpdate || (isCallSignal && callEvent !== "missed") ? { isAndroid: true } : {}),
+      existing_android_channel_id: isLiveUpdate ? "live_updates_v2" : policy.channel,
+      // Keep Live Updates silent; incoming calls ring via native FlickCallManager.
+      android_sound:
+        isLiveUpdate || (isCallSignal && callEvent !== "missed") ? undefined : policy.sound,
+      ios_sound: isLiveUpdate ? undefined : `${policy.sound}.${policy.soundExt}`,
       small_icon: "ic_launcher",
       large_icon:
-        typeof body.actor?.avatar_url === "string" &&
-        body.actor.avatar_url.startsWith("https://")
-          ? body.actor.avatar_url
-          : undefined,
+        !isLiveUpdate && !isPrivateMessage && safeCallerAvatar ? safeCallerAvatar : undefined,
       android_accent_color: "FFC5E863",
-      android_visibility: 1,
-      android_group: isDm && actorId ? `dm-${actorId}` : `flick-${policy.channel}`,
-      android_group_message: {
-        en: isDm ? "$[notif_count] new messages" : "$[notif_count] new notifications",
-      },
+      // VISIBILITY_PRIVATE (0) on lock screen for private DMs so OS hides sensitive text
+      android_visibility: isPrivateMessage ? 0 : 1,
+      android_group:
+        isLiveUpdate || isCallSignal
+          ? undefined
+          : isDm && actorId
+            ? `dm-${actorId}`
+            : `flick-${policy.channel}`,
+      android_group_message:
+        isLiveUpdate || isCallSignal
+          ? undefined
+          : {
+              en: isDm ? "$[notif_count] new messages" : "$[notif_count] new notifications",
+            },
       priority: isUrgent ? 10 : policy.priority,
-      ttl: policy.ttl,
-      collapse_id: collapseId,
-      data: {
-        ...dataObj,
-        type: normalizedKind,
-        kind: normalizedKind,
-        event_id: eventId,
-        senderId: actorId ?? (typeof dataObj.senderId === "string" ? dataObj.senderId : null),
-        actorId,
-        conversation_id:
-          typeof dataObj.conversation_id === "string"
-            ? dataObj.conversation_id
-            : isDm
-              ? actorId
-              : null,
-        route: relPath,
-        deepLink: relPath,
-        url: relPath,
-        dedupe_id: dedupeId || null,
-      },
+      ...(typeof resolvedTtl === "number" ? { ttl: resolvedTtl } : {}),
+      content_available: isUrgent || isDm || isLiveUpdate || isCallSignal ? true : undefined,
+      collapse_id: isLiveUpdate
+        ? (typeof dataObj.collapse_id === "string" && dataObj.collapse_id.trim()
+            ? dataObj.collapse_id.trim()
+            : `live-${liveKey}`
+          ).slice(0, 64)
+        : collapseId,
+      data: isLiveUpdate
+        ? {
+            live_notification: {
+              key: liveKey,
+              event: liveEvent,
+              ...(liveEvent !== "end"
+                ? {
+                    event_attributes: liveAttributes,
+                    event_updates: liveUpdates,
+                  }
+                : {}),
+            },
+            deepLink: relPath,
+            route: relPath,
+          }
+        : isCallSignal
+          ? {
+              flick_call: {
+                event: callEvent,
+                call_id: callId,
+                call_type: callType,
+                caller_id: actorId ?? "",
+                caller_name: actorName.slice(0, 80),
+                caller_handle: (body.actor?.handle ?? "").slice(0, 60),
+                caller_avatar_url: safeCallerAvatar,
+                expires_at: callExpiresAt,
+                route: relPath,
+              },
+              type: normalizedKind,
+              kind: "call",
+              event_id: eventId,
+              route: relPath,
+              deepLink: relPath,
+            }
+          : {
+              ...safeDataExtras,
+              type: normalizedKind,
+              kind: normalizedKind,
+              event_id: eventId,
+              senderId:
+                actorId ?? (typeof safeDataExtras.senderId === "string" ? safeDataExtras.senderId : null),
+              actorId,
+              conversation_id:
+                typeof safeDataExtras.conversation_id === "string"
+                  ? safeDataExtras.conversation_id
+                  : isDm
+                    ? actorId
+                    : null,
+              route: relPath,
+              deepLink: relPath,
+              url: relPath,
+              dedupe_id: dedupeId || null,
+            },
     };
 
     if (isBroadcastNews && targetIds.length === 0) {

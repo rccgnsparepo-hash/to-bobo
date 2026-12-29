@@ -37,15 +37,15 @@ public class FlickBootReceiver extends BroadcastReceiver {
             boolean syncEnabled = prefs.getBoolean("backgroundSyncEnabled", true);
             boolean dataSaving = prefs.getBoolean("dataSavingMode", false);
 
+            if (loggedIn) {
+                FlickOneSignalManager.ensureBootOptIn(appCtx);
+            }
+
             if (loggedIn && syncEnabled) {
                 FlickSyncWorker.schedulePeriodicSync(appCtx, dataSaving);
                 FlickSyncWorker.enqueueImmediateSync(appCtx, "boot_recovery", dataSaving);
             } else {
                 FlickSyncWorker.cancelAll(appCtx);
-            }
-
-            if (loggedIn) {
-                FlickOneSignalManager.ensureBootOptIn(appCtx);
             }
         }
     }

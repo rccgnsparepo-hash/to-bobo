@@ -463,8 +463,13 @@ ipcMain.handle("check-for-updates", async () => {
 });
 
 ipcMain.handle("apply-hot-update", async () => {
-  if (mainWindow) {
-    mainWindow.loadURL("https://itzflick.vercel.app");
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const currentUrl = mainWindow.webContents.getURL() || "";
+    if (currentUrl.startsWith("https://itzflick.vercel.app")) {
+      mainWindow.webContents.reload();
+    } else {
+      mainWindow.loadURL("https://itzflick.vercel.app");
+    }
     return { success: true };
   }
   return { success: false };

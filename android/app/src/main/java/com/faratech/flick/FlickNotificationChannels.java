@@ -32,6 +32,7 @@ public final class FlickNotificationChannels {
     public static final String CHANNEL_NEWS = "news_v2";
     public static final String CHANNEL_UPLOADS = "uploads";
     public static final String CHANNEL_TYPING = "typing";
+    public static final String CHANNEL_LIVE_UPDATES = "live_updates_v2";
     public static final String CHANNEL_BACKGROUND_STATUS = "background_activity";
 
     private static final String[] LEGACY_CHANNELS = {
@@ -42,7 +43,8 @@ public final class FlickNotificationChannels {
         "posts",
         "stories",
         "news",
-        "account"
+        "account",
+        "live_updates_v1"
     };
 
     private static final String SOUND_MESSAGE = "flick_message";
@@ -208,6 +210,22 @@ public final class FlickNotificationChannels {
                 typing.enableVibration(false);
                 typing.setSound(null, null);
                 nm.createNotificationChannel(typing);
+            }
+
+            NotificationChannel liveUpdates = nm.getNotificationChannel(CHANNEL_LIVE_UPDATES);
+            if (liveUpdates == null) {
+                // OneSignal & Android 16: IMPORTANCE_LOW keeps frequent updates silent while still eligible for promotion.
+                liveUpdates = new NotificationChannel(
+                    CHANNEL_LIVE_UPDATES,
+                    context.getString(R.string.channel_live_updates_name),
+                    NotificationManager.IMPORTANCE_LOW
+                );
+                liveUpdates.setDescription(context.getString(R.string.channel_live_updates_desc));
+                liveUpdates.setShowBadge(false);
+                liveUpdates.enableLights(false);
+                liveUpdates.enableVibration(false);
+                liveUpdates.setSound(null, null);
+                nm.createNotificationChannel(liveUpdates);
             }
 
             NotificationChannel bgStatus = nm.getNotificationChannel(CHANNEL_BACKGROUND_STATUS);

@@ -28,6 +28,7 @@ public final class FlickOneSignalManager {
 
     private static final String PREFS_NAME = "flick_onesignal_prefs";
     private static final String KEY_INTEGRATION_DIALOG_SHOWN = "integration_dialog_shown_v1";
+    private static final String KEY_LAST_EXTERNAL_ID = "last_external_id_v1";
 
     private static final AtomicBoolean initialized = new AtomicBoolean(false);
     private static final AtomicBoolean dialogShownInMemory = new AtomicBoolean(false);
@@ -242,13 +243,31 @@ public final class FlickOneSignalManager {
 
     public static void login(String externalId) {
         if (externalId == null || externalId.trim().isEmpty()) return;
+        String cleanId = externalId.trim();
         try {
-            OneSignal.login(externalId.trim());
+            OneSignal.login(cleanId);
             OneSignal.getUser().getPushSubscription().optIn();
             notifyStateChanged();
         } catch (Throwable t) {
             Log.w(TAG, "OneSignal login failed: " + t.getMessage());
         }
+    }
+
+    /** Persist externalId natively so boot/WorkManager recovery can re-bind before WebView loads. */
+    public static void login(Context context, String externalId) {
+        if (externalId == null || externalId.trim().isEmpty()) return;
+        String cleanId = externalId.trim();
+        if (context != null) {
+            try {
+                context.getApplicationContext()
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_LAST_EXTERNAL_ID, cleanId)
+                    .apply();
+            } catch (Throwable ignored) {}
+            initialize(context.getApplicationContext());
+        }
+        login(cleanId);
     }
 
     public static void logout() {
@@ -257,6 +276,31 @@ public final class FlickOneSignalManager {
             notifyStateChanged();
         } catch (Throwable t) {
             Log.w(TAG, "OneSignal logout failed: " + t.getMessage());
+        }
+    }
+
+    public static void logout(Context context) {
+        if (context != null) {
+            try {
+                context.getApplicationContext()
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_LAST_EXTERNAL_ID)
+                    .apply();
+            } catch (Throwable ignored) {}
+        }
+        logout();
+    }
+
+    public static String getSavedExternalId(Context context) {
+        if (context == null) return "";
+        try {
+            String val = context.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_LAST_EXTERNAL_ID, "");
+            return val != null ? val.trim() : "";
+        } catch (Throwable ignored) {
+            return "";
         }
     }
 
@@ -277,10 +321,21 @@ public final class FlickOneSignalManager {
         }
     }
 
-    /** Ensure OneSignal is initialized and opted in after reboot/package update when logged in. */
+    /** Ensure OneSignal is initialized, user identity is bound, and push subscription is opted in after reboot/update/reconnect. */
     public static void ensureBootOptIn(Context context) {
         if (context == null) return;
-        initialize(context.getApplicationContext());
+        Context appCtx = context.getApplicationContext();
+        initialize(appCtx);
+        try {
+            String currentExt = OneSignal.getUser().getExternalId();
+            String savedExt = getSavedExternalId(appCtx);
+            if ((currentExt == null || currentExt.trim().isEmpty()) && !savedExt.isEmpty()) {
+                Log.i(TAG, "Re-binding saved OneSignal externalId during background recovery.");
+                OneSignal.login(savedExt);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "ensureBootOptIn externalId check failed: " + t.getMessage());
+        }
         optIn();
     }
 

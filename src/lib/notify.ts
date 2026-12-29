@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { triggerNotchNotification, type NotchNotificationItem } from "@/lib/notchNotification";
-import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
+import { isNotificationCategoryEnabled, readAppPrefs } from "@/lib/appPrefs";
 import { sendSmartNativeNotification } from "@/lib/notifications/smartPush";
 import { isPeerMuted } from "@/lib/notifications/muteStore";
 import { isPushCategoryEnabled } from "@/lib/notifications/pushPolicy";
@@ -19,6 +19,12 @@ export type NotifyKind =
   | "typing"
   | "reaction"
   | "follow"
+  | "call"
+  | "call_invite"
+  | "call_cancel"
+  | "call_end"
+  | "call_missed"
+  | "call_answered"
   | "verification"
   | "system"
   | "other";
@@ -60,57 +66,165 @@ function getNotifyEndpoint(): string {
 /* ---------- Offline queue: notifications never get silently dropped ---------- */
 
 const QUEUE_KEY = "flick:notify-queue";
-const readQueue = (): NotifyInput[] => {
+const MAX_DM_QUEUE_AGE_MS = 72 * 60 * 60 * 1000; // 72h for pending DMs
+const MAX_OTHER_QUEUE_AGE_MS = 48 * 60 * 60 * 1000; // 48h for other alerts
+
+type QueuedNotifyItem = NotifyInput & { queuedAt?: number };
+
+const readQueue = (): QueuedNotifyItem[] => {
   try {
-    return JSON.parse(localStorage.getItem(QUEUE_KEY) ?? "[]") as NotifyInput[];
+    const raw = JSON.parse(localStorage.getItem(QUEUE_KEY) ?? "[]") as QueuedNotifyItem[];
+    if (!Array.isArray(raw)) return [];
+    const now = Date.now();
+    return raw.filter((item) => {
+      if (!item || typeof item !== "object") return false;
+      const age = item.queuedAt ? now - item.queuedAt : 0;
+      const maxAge = item.kind === "message" ? MAX_DM_QUEUE_AGE_MS : MAX_OTHER_QUEUE_AGE_MS;
+      return age <= maxAge;
+    });
   } catch {
     return [];
   }
 };
-const writeQueue = (q: NotifyInput[]) => {
+const writeQueue = (q: QueuedNotifyItem[]) => {
   try {
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-50)));
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-60)));
   } catch {
     /* noop */
   }
 };
-const enqueue = (input: NotifyInput) => writeQueue([...readQueue(), input]);
+
+let queueRetryTimer: number | null = null;
+let queueRetryAttempt = 0;
+
+function scheduleQueueRetry() {
+  if (typeof window === "undefined" || queueRetryTimer !== null) return;
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  const delay = Math.min(3_000 * 2 ** queueRetryAttempt, 60_000);
+  queueRetryAttempt = Math.min(queueRetryAttempt + 1, 5);
+  queueRetryTimer = window.setTimeout(() => {
+    queueRetryTimer = null;
+    void flushNotifyQueue();
+  }, delay);
+}
+
+const enqueue = (input: NotifyInput) => {
+  const existing = readQueue();
+  // Deduplicate queued items by dedupe_id so retries never stack duplicates
+  if (input.dedupe_id && existing.some((q) => q.dedupe_id === input.dedupe_id)) {
+    return;
+  }
+  writeQueue([...existing, { ...input, queuedAt: Date.now() }]);
+  scheduleQueueRetry();
+};
 
 let flushing = false;
-/** Drain queued notifications (called on reconnect and after each successful send). */
+/** Drain queued notifications (called on reconnect, resume, WorkManager hint, and backoff). */
 export async function flushNotifyQueue() {
   if (flushing || (typeof navigator !== "undefined" && !navigator.onLine)) return;
   flushing = true;
   try {
     const queue = readQueue();
-    if (!queue.length) return;
+    if (!queue.length) {
+      queueRetryAttempt = 0;
+      return;
+    }
     writeQueue([]);
-    const failed: NotifyInput[] = [];
+    const failed: QueuedNotifyItem[] = [];
     for (const item of queue) {
       const ok = await send(item, 2);
       if (!ok) failed.push(item);
     }
-    if (failed.length) writeQueue([...failed, ...readQueue()]);
+    if (failed.length) {
+      writeQueue([...failed, ...readQueue()]);
+      scheduleQueueRetry();
+    } else {
+      queueRetryAttempt = 0;
+      if (queueRetryTimer !== null && typeof window !== "undefined") {
+        window.clearTimeout(queueRetryTimer);
+        queueRetryTimer = null;
+      }
+    }
   } finally {
     flushing = false;
   }
 }
 
 if (typeof window !== "undefined") {
-  window.addEventListener("online", () => {
+  const flushOnReady = () => {
+    queueRetryAttempt = 0;
     void flushNotifyQueue();
+  };
+  window.addEventListener("online", flushOnReady);
+  window.addEventListener("flick:connectivity-restored", (e: Event) => {
+    if ((e as CustomEvent<{ connected?: boolean }>).detail?.connected !== false) {
+      flushOnReady();
+    }
   });
+  window.addEventListener("flick:native-sync-request", flushOnReady);
+  window.addEventListener("flick:system-resume", flushOnReady);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") flushOnReady();
+  });
+}
+
+const PRIVATE_MESSAGE_NOTIFY_KINDS = new Set<string>(["message"]);
+
+function scrubRemoteData(data: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!data || typeof data !== "object") return {};
+  const blocked = new Set([
+    "content",
+    "body",
+    "text",
+    "message",
+    "media_url",
+    "file_url",
+    "attachment",
+    "attachments",
+    "reply_snippet",
+    "token",
+    "access_token",
+    "refresh_token",
+    "password",
+    "secret",
+    "sdp",
+    "ice",
+  ]);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (blocked.has(k)) continue;
+    out[k] = v;
+  }
+  return out;
 }
 
 /** Dispatch directly to Flick's standalone /api/notify backend -> OneSignal REST API -> FCM. */
 async function send(input: NotifyInput, attempts = 3): Promise<boolean> {
   const endpoint = getNotifyEndpoint();
   const origin = getAppOrigin();
+  const isPrivateDm = PRIVATE_MESSAGE_NOTIFY_KINDS.has(input.kind);
+  const showSenderName = readAppPrefs().showMessagePreviewInPush === true;
+  const cleanData = scrubRemoteData(input.data);
+  const isCameraFlick = cleanData.is_camera_flick === true;
   const payload = {
     ...input,
+    // STRICT PRIVACY: never transmit private DM bodies or attachments to the push gateway.
+    title: isPrivateDm
+      ? showSenderName && input.actor?.display_name
+        ? `New message from ${input.actor.display_name}`
+        : isCameraFlick
+          ? "New Flick"
+          : "New message"
+      : input.title,
+    message: isPrivateDm
+      ? isCameraFlick
+        ? "You have a new Flick."
+        : "You have a new message on Flick."
+      : input.message,
     recipients: input.recipients ?? [],
     data: {
-      ...(input.data ?? {}),
+      ...cleanData,
+      ...(isPrivateDm ? { show_sender_name: showSenderName } : {}),
       app_origin: origin,
     },
   };
@@ -370,7 +484,15 @@ export async function notify(input: NotifyInput) {
             },
           }),
         );
-      } else if (sanitizedInput.kind !== "typing") {
+      } else if (
+        sanitizedInput.kind !== "typing" &&
+        sanitizedInput.kind !== "call" &&
+        sanitizedInput.kind !== "call_invite" &&
+        sanitizedInput.kind !== "call_cancel" &&
+        sanitizedInput.kind !== "call_end" &&
+        sanitizedInput.kind !== "call_missed" &&
+        sanitizedInput.kind !== "call_answered"
+      ) {
         const notchKind: NotchNotificationItem["kind"] =
           sanitizedInput.kind === "reaction"
             ? "like"
@@ -401,12 +523,21 @@ export async function notify(input: NotifyInput) {
         document.visibilityState === "visible" &&
         document.hasFocus();
       if (!isNativePlatform() && !isAppVisible && isPushCategoryEnabled(sanitizedInput.kind)) {
+        const isPrivateDm = PRIVATE_MESSAGE_NOTIFY_KINDS.has(sanitizedInput.kind);
+        const allowPreview = readAppPrefs().showMessagePreviewInPush === true;
+        const safeLocalTitle =
+          isPrivateDm && !allowPreview ? "New message" : normalizedTitle;
+        const safeLocalBody = isPrivateDm
+          ? (sanitizedInput.data as { is_camera_flick?: boolean } | undefined)?.is_camera_flick
+            ? "You have a new Flick."
+            : "You have a new message on Flick."
+          : sanitizedInput.message ?? "";
         void sendSmartNativeNotification({
           kind: sanitizedInput.kind,
-          title: normalizedTitle,
-          body: sanitizedInput.message ?? "",
+          title: safeLocalTitle,
+          body: safeLocalBody,
           url: sanitizedInput.url,
-          icon: sanitizedInput.actor?.avatar_url,
+          icon: isPrivateDm && !allowPreview ? undefined : sanitizedInput.actor?.avatar_url,
           tag:
             sanitizedInput.dedupe_id ||
             `${sanitizedInput.kind}:${sanitizedInput.data ? JSON.stringify(sanitizedInput.data).slice(0, 60) : ""}`,
@@ -425,15 +556,19 @@ export async function notify(input: NotifyInput) {
     }
 
     // 3. Optional non-blocking in-app bell inbox history insert (strictly decoupled from push delivery).
-    if (cleanRecipients.length > 0) {
+    //    Skip call signalling events and never duplicate private DM text inside the notifications table.
+    const isCallControl = sanitizedInput.kind.startsWith("call_");
+    if (cleanRecipients.length > 0 && !isCallControl) {
+      const isPrivateDm = PRIVATE_MESSAGE_NOTIFY_KINDS.has(sanitizedInput.kind);
+      const cleanInboxData = isPrivateDm ? scrubRemoteData(sanitizedInput.data) : (sanitizedInput.data ?? {});
       const rows = cleanRecipients.map((user_id) => ({
         user_id,
         actor_id: actorId,
         kind: sanitizedInput.kind === "reply" ? "comment" : sanitizedInput.kind,
-        title: normalizedTitle,
-        body: sanitizedInput.message ?? null,
+        title: isPrivateDm ? "New message" : normalizedTitle,
+        body: isPrivateDm ? "You have a new message on Flick." : sanitizedInput.message ?? null,
         url: sanitizedInput.url ?? null,
-        data: { ...(sanitizedInput.data ?? {}), dedupe_id: sanitizedInput.dedupe_id ?? null } as never,
+        data: { ...cleanInboxData, dedupe_id: sanitizedInput.dedupe_id ?? null } as never,
       }));
       void insertInboxRowsIfNeeded(rows);
     }

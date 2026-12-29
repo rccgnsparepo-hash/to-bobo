@@ -292,7 +292,8 @@ export function Composer({
       let media_type = "text";
       let image_url: string | null = null;
       if (file) {
-        const path = `${user.id}/${crypto.randomUUID()}-${file.name}`;
+        const safeName = (file.name || `post-${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, "_");
+        const path = `${user.id}/${crypto.randomUUID()}-${safeName}`;
         const ticker = setInterval(() => {
           setStages((s) =>
             s.map((x, i) => (i === 0 && x.progress < 88 ? { ...x, progress: x.progress + 7 } : x)),

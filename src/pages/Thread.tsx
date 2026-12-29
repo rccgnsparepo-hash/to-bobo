@@ -99,8 +99,11 @@ import { extractImagesFromDataTransfer, formatBytesShort } from "@/lib/chat/clip
 import {
   enqueueOutboxMessage,
   getOutboxMessages,
-  removeOutboxMessage,
+  isValidUuid,
   markOutboxMessageAttempt,
+  recordLocalIdMapping,
+  removeOutboxMessage,
+  toServerUuidOrNull,
 } from "@/lib/offlineManager";
 import { isPeerMuted, setPeerMutedLocal } from "@/lib/notifications/muteStore";
 import {
@@ -1199,8 +1202,8 @@ export default function ThreadPage() {
     }
 
     const content = text.trim();
-    const reply_to_id = replyTo?.id ?? null;
-    const reply_snippet = replyTo
+    const reply_to_id = toServerUuidOrNull(replyTo?.id);
+    const reply_snippet = reply_to_id && replyTo
       ? (replyTo.content ?? (replyTo.media_type ? `📎 ${replyTo.media_type}` : "media")).slice(
           0,
           140,
@@ -1291,15 +1294,15 @@ export default function ThreadPage() {
       toast.error("Message couldn't send — tap Retry when connected");
       return;
     }
+    recordLocalIdMapping(localId, data.id);
     removeOutboxMessage(localId);
     setMsgs((rows) => rows.map((m) => (m.id === localId ? (data as Msg) : m)));
 
-    // Send push notification to recipient with actual user handle / ID
-    const senderTag = profile?.handle ? `@${profile.handle}` : profile?.display_name || user.id.slice(0, 8);
+    // Send privacy-safe push wakeup (NEVER send raw DM body or attachments to OneSignal)
     notify({
       kind: "message",
-      title: `${senderTag} · New Chat`,
-      message: content.slice(0, 120),
+      title: "New message",
+      message: "You have a new message on Flick.",
       actor: {
         id: user.id,
         display_name: profile?.display_name || "User",
@@ -1332,7 +1335,8 @@ export default function ThreadPage() {
   };
 
   const retryOutboxMessage = async (target: Msg) => {
-    if (!user || !userId || !target.content) return;
+    if (!user || !userId) return;
+    if (!target.content && !target.media_url) return;
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       toast.info("Still offline — message stays queued");
       return;
@@ -1340,14 +1344,46 @@ export default function ThreadPage() {
     setMsgs((rows) =>
       rows.map((m) => (m.id === target.id ? { ...m, deliveryState: "sending", deliveryError: undefined } : m)),
     );
+
+    const safeReplyToId = toServerUuidOrNull(target.reply_to_id);
+    const safeReplySnippet = safeReplyToId ? (target.reply_snippet ?? null) : null;
+
+    // Idempotency guard: if this message already landed on a previous attempt, reconcile instead of duplicating
+    if (target.content) {
+      const baseMs = Date.parse(target.created_at) || Date.now();
+      const windowStart = new Date(baseMs - 15_000).toISOString();
+      const windowEnd = new Date(Math.max(baseMs, Date.now()) + 15_000).toISOString();
+      const { data: existing } = await supabase
+        .from("messages")
+        .select("*")
+        .eq("sender_id", user.id)
+        .eq("recipient_id", userId)
+        .eq("content", target.content)
+        .gte("created_at", windowStart)
+        .lte("created_at", windowEnd)
+        .limit(1);
+      if (existing && existing.length > 0) {
+        const canonical = existing[0] as Msg;
+        recordLocalIdMapping(target.id, canonical.id);
+        removeOutboxMessage(target.id);
+        setMsgs((rows) => {
+          const filtered = rows.filter((m) => m.id !== target.id && m.id !== canonical.id);
+          return [...filtered, canonical];
+        });
+        return;
+      }
+    }
+
     const { data, error } = await supabase
       .from("messages")
       .insert({
         sender_id: user.id,
         recipient_id: userId,
         content: target.content,
-        reply_to_id: target.reply_to_id,
-        reply_snippet: target.reply_snippet,
+        media_url: target.media_url ?? null,
+        media_type: target.media_type ?? null,
+        reply_to_id: safeReplyToId,
+        reply_snippet: safeReplySnippet,
         expires_at: target.expires_at || null,
       })
       .select("*")
@@ -1356,19 +1392,25 @@ export default function ThreadPage() {
       markOutboxMessageAttempt(target.id, error.message);
       setMsgs((rows) =>
         rows.map((m) =>
-          m.id === target.id ? { ...m, deliveryState: "failed", deliveryError: error.message } : m,
+          m.id === target.id
+            ? { ...m, reply_to_id: safeReplyToId, reply_snippet: safeReplySnippet, deliveryState: "failed", deliveryError: error.message }
+            : m,
         ),
       );
       toast.error(error.message);
       return;
     }
+    recordLocalIdMapping(target.id, data.id);
     removeOutboxMessage(target.id);
-    setMsgs((rows) => rows.map((m) => (m.id === target.id ? (data as Msg) : m)));
-    const senderTag = profile?.handle ? `@${profile.handle}` : profile?.display_name || user.id.slice(0, 8);
+    setMsgs((rows) => {
+      const hasCanonical = rows.some((m) => m.id === data.id);
+      if (hasCanonical) return rows.filter((m) => m.id !== target.id);
+      return rows.map((m) => (m.id === target.id ? (data as Msg) : m));
+    });
     notify({
       kind: "message",
-      title: `${senderTag} · New Chat`,
-      message: target.content.slice(0, 120),
+      title: "New message",
+      message: "You have a new message on Flick.",
       actor: {
         id: user.id,
         display_name: profile?.display_name || "User",
@@ -1435,14 +1477,17 @@ export default function ThreadPage() {
       if (typeof navigator !== "undefined" && !navigator.onLine) return;
       const pending = getOutboxMessages(userId).filter((q) => q.senderId === user.id);
       for (const q of pending) {
+        const safeReplyToId = toServerUuidOrNull(q.replyToId);
         const { data, error } = await supabase
           .from("messages")
           .insert({
             sender_id: q.senderId,
             recipient_id: q.recipientId,
             content: q.content,
-            reply_to_id: q.replyToId ?? null,
-            reply_snippet: q.replySnippet ?? null,
+            media_url: q.mediaUrl ?? null,
+            media_type: q.mediaType ?? null,
+            reply_to_id: safeReplyToId,
+            reply_snippet: safeReplyToId ? (q.replySnippet ?? null) : null,
             expires_at: q.expiresAt ?? null,
           })
           .select("*")
@@ -1451,6 +1496,7 @@ export default function ThreadPage() {
           markOutboxMessageAttempt(q.localId, error?.message);
           continue;
         }
+        recordLocalIdMapping(q.localId, data.id);
         removeOutboxMessage(q.localId);
         setMsgs((rows) => {
           const hasLocal = rows.some((m) => m.id === q.localId);
@@ -1479,8 +1525,10 @@ export default function ThreadPage() {
     }
     isSendingQuickReplyRef.current = true;
     const content = quickText.trim();
-    const reply_to_id = targetMsg.id;
-    const reply_snippet = (targetMsg.content ?? (targetMsg.media_type ? `📎 ${targetMsg.media_type}` : "media")).slice(0, 140);
+    const reply_to_id = toServerUuidOrNull(targetMsg.id);
+    const reply_snippet = reply_to_id
+      ? (targetMsg.content ?? (targetMsg.media_type ? `📎 ${targetMsg.media_type}` : "media")).slice(0, 140)
+      : null;
     const expires_at = disappearSec ? new Date(Date.now() + disappearSec * 1000).toISOString() : null;
 
     const optimistic: Msg = {
@@ -1521,13 +1569,13 @@ export default function ThreadPage() {
         return;
       }
 
+      recordLocalIdMapping(optimistic.id, data.id);
       setMsgs((rows) => rows.map((m) => (m.id === optimistic.id ? (data as Msg) : m)));
 
-      const senderTag = profile?.handle ? `@${profile.handle}` : profile?.display_name || user.id.slice(0, 8);
       notify({
         kind: "message",
-        title: `${senderTag} sent a flick`,
-        message: content,
+        title: "New message",
+        message: "You have a new message on Flick.",
         actor: {
           id: user.id,
           display_name: profile?.display_name || "User",
@@ -1561,7 +1609,7 @@ export default function ThreadPage() {
       triggerUndoToast({
         message: "Message sent",
         onUndo: async () => {
-          if (data?.id) {
+          if (isValidUuid(data?.id)) {
             await supabase.from("messages").delete().eq("id", data.id);
             setMsgs((prev) => prev.filter((m) => m.id !== data.id));
           }
@@ -1662,8 +1710,8 @@ export default function ThreadPage() {
           ? ""
           : f.name;
     const replyTarget = options?.replyToMsg ?? null;
-    const reply_to_id = replyTarget?.id ?? null;
-    const reply_snippet = replyTarget
+    const reply_to_id = toServerUuidOrNull(replyTarget?.id);
+    const reply_snippet = reply_to_id && replyTarget
       ? (replyTarget.content ?? (replyTarget.media_type ? `📎 ${replyTarget.media_type}` : "media")).slice(
           0,
           140,
@@ -1710,24 +1758,12 @@ export default function ThreadPage() {
       toast.error(error.message);
       return;
     }
+    recordLocalIdMapping(optimistic.id, data.id);
     setMsgs((rows) => rows.map((m) => (m.id === optimistic.id ? (data as Msg) : m)));
-    const senderTag = profile?.handle ? `@${profile.handle}` : profile?.display_name || user.id.slice(0, 8);
-    const mediaTitle = isCameraFlick
-      ? `${senderTag} · New Flick`
-      : `${senderTag} · New Chat`;
-    const mediaDesc = isCameraFlick
-      ? detected === "video"
-        ? "🎥 Sent you a Flick"
-        : "📸 Sent you a Flick"
-      : detected === "audio"
-        ? "🎙️ Voice note"
-        : detected === "image"
-          ? "📷 Photo"
-          : "🎥 Video";
     notify({
       kind: "message",
-      title: mediaTitle,
-      message: mediaDesc,
+      title: isCameraFlick ? "New Flick" : "New message",
+      message: isCameraFlick ? "You have a new Flick." : "You have a new message on Flick.",
       actor: {
         id: user.id,
         display_name: profile?.display_name || "User",
@@ -1740,7 +1776,6 @@ export default function ThreadPage() {
         conversation_id: userId,
         is_camera_flick: isCameraFlick,
         media_type: detected,
-        media_url: url,
       },
       recipients: [userId],
       url: `/messages/${user.id}`,
@@ -1966,10 +2001,11 @@ export default function ThreadPage() {
 
   const setBackground = async (file: File) => {
     if (!user || !userId) return;
-    const path = `${user.id}/bg-${crypto.randomUUID()}-${file.name}`;
+    const safeName = (file.name || `wallpaper-${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, "_");
+    const path = `${user.id}/bg-${crypto.randomUUID()}-${safeName}`;
     const { error: e1 } = await supabase.storage
       .from("media")
-      .upload(path, file, { contentType: file.type });
+      .upload(path, file, { contentType: file.type || "image/jpeg" });
     if (e1) {
       toast.error(e1.message);
       return;

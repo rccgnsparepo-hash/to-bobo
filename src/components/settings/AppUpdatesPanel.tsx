@@ -11,26 +11,40 @@ import {
   Smartphone,
   Globe,
   Monitor,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import { playSound } from "@/lib/soundEngine";
 import {
   applyInAppUpdate,
   checkForAppUpdates,
+  clearAssetCachesSafely,
+  getAutoInlineUpdateEnabled,
   getCurrentPlatformLabel,
+  getInlineUpdateStatus,
   getInstalledAppVersion,
+  setAutoInlineUpdateEnabled,
+  UPDATE_EVENT,
+  UPDATE_STATE_EVENT,
   type AppUpdateInfo,
+  type InlineUpdateState,
 } from "@/lib/appUpdater";
 
 export function AppUpdatesPanel() {
   const [checking, setChecking] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [autoInline, setAutoInline] = useState<boolean>(() => getAutoInlineUpdateEnabled());
+  const [inlineState, setInlineState] = useState<InlineUpdateState>(
+    () => getInlineUpdateStatus().state,
+  );
   const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator !== "undefined" ? navigator.onLine : true
+    typeof navigator !== "undefined" ? navigator.onLine : true,
   );
   const [cacheCount, setCacheCount] = useState(0);
-  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(
+    () => getInlineUpdateStatus().info,
+  );
   const [lastChecked, setLastChecked] = useState<string | null>(null);
 
   const installed = getInstalledAppVersion();
@@ -57,15 +71,39 @@ export function AppUpdatesPanel() {
       const detail = (e as CustomEvent<AppUpdateInfo>).detail;
       if (detail) setUpdateInfo(detail);
     };
+    const onUpdateState = (e: Event) => {
+      const detail = (e as CustomEvent<{ state: InlineUpdateState; info: AppUpdateInfo | null }>)
+        .detail;
+      if (detail?.state) setInlineState(detail.state);
+      if (detail?.info) setUpdateInfo(detail.info);
+    };
+    const onPref = (e: Event) => {
+      const detail = (e as CustomEvent<{ enabled: boolean }>).detail;
+      if (typeof detail?.enabled === "boolean") setAutoInline(detail.enabled);
+    };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
-    window.addEventListener("flick:update-available", onUpdateAvailable);
+    window.addEventListener(UPDATE_EVENT, onUpdateAvailable);
+    window.addEventListener(UPDATE_STATE_EVENT, onUpdateState);
+    window.addEventListener("flick:auto-update-pref", onPref);
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
-      window.removeEventListener("flick:update-available", onUpdateAvailable);
+      window.removeEventListener(UPDATE_EVENT, onUpdateAvailable);
+      window.removeEventListener(UPDATE_STATE_EVENT, onUpdateState);
+      window.removeEventListener("flick:auto-update-pref", onPref);
     };
   }, [inspectCaches]);
+
+  const handleToggleAutoInline = (enabled: boolean) => {
+    setAutoInline(enabled);
+    setAutoInlineUpdateEnabled(enabled);
+    toast.success(
+      enabled
+        ? "Automatic inline updates enabled — you'll stay signed in."
+        : "Automatic inline updates paused. Updates will wait for your tap.",
+    );
+  };
 
   const handleCheckUpdates = async () => {
     setChecking(true);
@@ -73,10 +111,10 @@ export function AppUpdatesPanel() {
       const info = await checkForAppUpdates();
       setUpdateInfo(info);
       setLastChecked(
-        new Date(info.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        new Date(info.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       );
       if (info.hasUpdate) {
-        toast.success(`Update ready: v${info.latestVersion} (${info.latestBuildId}).`);
+        toast.success(`Update staged: v${info.latestVersion} (${info.latestBuildId}).`);
       } else {
         toast.success(`Flick v${info.currentVersion} is up to date.`);
       }
@@ -91,8 +129,12 @@ export function AppUpdatesPanel() {
   const handleApplyUpdate = async () => {
     setApplying(true);
     try {
-      toast.success("Applying latest build and refreshing Flick…");
-      await applyInAppUpdate();
+      toast.success("Switching seamlessly — keeping your session signed in…");
+      await applyInAppUpdate({
+        silent: false,
+        targetBuildId: updateInfo?.latestBuildId,
+        targetVersion: updateInfo?.latestVersion,
+      });
     } catch {
       toast.error("Could not apply update right now.");
       setApplying(false);
@@ -102,23 +144,16 @@ export function AppUpdatesPanel() {
   const handleClearCacheAndReload = async () => {
     setClearing(true);
     try {
-      if ("caches" in window) {
-        const keys = await window.caches.keys();
-        await Promise.all(keys.map((k) => window.caches.delete(k)));
-      }
-      if ("serviceWorker" in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
-      }
+      await clearAssetCachesSafely();
       try {
         playSound("auth_success");
       } catch {}
-      toast.success("Cache cleared. Reloading fresh assets…");
+      toast.success("Asset cache cleared — your login stays intact.");
       window.setTimeout(() => {
         window.location.reload();
       }, 350);
     } catch {
-      toast.error("Could not clear browser cache.");
+      toast.error("Could not clear asset cache.");
       setClearing(false);
     }
   };
@@ -126,6 +161,26 @@ export function AppUpdatesPanel() {
   const hasUpdate = Boolean(updateInfo?.hasUpdate);
   const PlatformIcon =
     platform === "Android APK" ? Smartphone : platform === "Windows EXE" ? Monitor : Globe;
+
+  const statusHeadline =
+    inlineState === "staging"
+      ? "Staging Update"
+      : inlineState === "applying"
+        ? "Updating Inline…"
+        : hasUpdate
+          ? "Update Ready"
+          : inlineState === "updated"
+            ? "Updated Seamlessly"
+            : "App Updates";
+
+  const statusDescription =
+    inlineState === "staging"
+      ? "Downloading updated bundles silently in the background while you use Flick."
+      : hasUpdate
+        ? autoInline
+          ? `Flick v${updateInfo?.latestVersion} is staged and will apply automatically next time you switch away — no sign-out.`
+          : `Flick v${updateInfo?.latestVersion} (${updateInfo?.latestBuildId}) is ready to switch seamlessly.`
+        : "Automatic inline updates keep Flick fresh behind the scenes without signing you out.";
 
   return (
     <div className="p-4 sm:p-5 max-w-xl mx-auto space-y-5">
@@ -135,18 +190,12 @@ export function AppUpdatesPanel() {
           {hasUpdate ? (
             <DownloadCloud className="w-8 h-8" />
           ) : (
-            <RefreshCw className={`w-7 h-7 ${checking ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-7 h-7 ${checking || inlineState === "staging" ? "animate-spin" : ""}`} />
           )}
         </div>
 
-        <h3 className="font-display font-bold text-xl text-foreground">
-          {hasUpdate ? "Update Available" : "App Updates"}
-        </h3>
-        <p className="text-xs text-muted-foreground mt-0.5">
-          {hasUpdate
-            ? `Flick v${updateInfo?.latestVersion} (${updateInfo?.latestBuildId}) is ready to load.`
-            : "Checks GitHub/Vercel deployments automatically without reinstalling."}
-        </p>
+        <h3 className="font-display font-bold text-xl text-foreground">{statusHeadline}</h3>
+        <p className="text-xs text-muted-foreground mt-0.5">{statusDescription}</p>
 
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <span
@@ -185,6 +234,23 @@ export function AppUpdatesPanel() {
         )}
       </div>
 
+      {/* Automatic Inline Update Toggle */}
+      <label className="flex items-center gap-3 rounded-2xl border border-border bg-card/50 p-4 cursor-pointer hover:bg-card/70 transition">
+        <Sparkles className="w-4 h-4 text-snap shrink-0" />
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-semibold text-foreground">Automatic inline updates</div>
+          <div className="text-xs text-muted-foreground mt-0.5">
+            Stage new builds in the background and swap silently when idle — keeps your account signed in.
+          </div>
+        </div>
+        <input
+          type="checkbox"
+          checked={autoInline}
+          onChange={(e) => handleToggleAutoInline(e.target.checked)}
+          className="w-5 h-5 accent-[hsl(var(--snap))] rounded cursor-pointer shrink-0"
+        />
+      </label>
+
       {/* Primary Action Buttons */}
       <div className="space-y-2.5">
         {hasUpdate ? (
@@ -195,7 +261,7 @@ export function AppUpdatesPanel() {
             className="w-full py-3.5 px-4 rounded-2xl bg-snap text-snap-foreground font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 hover:brightness-105 transition shadow-lg shadow-snap/20 disabled:opacity-60 cursor-pointer"
           >
             <DownloadCloud className="w-4 h-4" />
-            <span>{applying ? "Updating Flick…" : "Apply Update & Reload"}</span>
+            <span>{applying ? "Switching seamlessly…" : "Switch to Latest Version"}</span>
           </button>
         ) : (
           <button
@@ -216,7 +282,7 @@ export function AppUpdatesPanel() {
           className="w-full py-3.5 px-4 rounded-2xl bg-secondary hover:bg-secondary/80 border border-border text-foreground font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
         >
           <Trash2 className={`w-4 h-4 text-snap ${clearing ? "animate-pulse" : ""}`} />
-          <span>{clearing ? "Clearing cache & reloading…" : "Clear saved cache & reload"}</span>
+          <span>{clearing ? "Clearing asset cache…" : "Clear asset cache (keeps login)"}</span>
         </button>
       </div>
 
@@ -224,25 +290,29 @@ export function AppUpdatesPanel() {
       <div className="rounded-2xl border border-border bg-card/60 p-4 space-y-2.5 text-xs">
         <h4 className="font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
           <Layers className="w-3.5 h-3.5 text-snap" />
-          <span>How automatic updates work</span>
+          <span>How seamless inline updates work</span>
         </h4>
         <ul className="space-y-2 text-muted-foreground leading-relaxed">
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-snap mt-0.5 shrink-0" />
             <span>
-              <strong className="text-foreground">Web &amp; Windows EXE:</strong> Every push to GitHub/Vercel updates{" "}
-              <code className="font-mono text-[11px]">version.json</code> and delivers UI/app updates automatically with one tap — no reinstall needed.
+              <strong className="text-foreground">Zero sign-out:</strong> Updates never clear your
+              saved login tokens, native Android auth storage, or drafts. You resume right where you left off.
             </span>
           </li>
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-snap mt-0.5 shrink-0" />
             <span>
-              <strong className="text-foreground">Android APK:</strong> Web screens update over the air when hosted, while native Android changes (permissions, channels, Firebase FCM config) still require a fresh APK build from GitHub Releases.
+              <strong className="text-foreground">Web &amp; Windows EXE:</strong> Every push to GitHub/Vercel
+              stages new chunks quietly in the background and switches cleanly next time the app goes idle.
             </span>
           </li>
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-snap mt-0.5 shrink-0" />
-            <span>Refreshing keeps you signed in and preserves your synced preferences.</span>
+            <span>
+              <strong className="text-foreground">Android APK:</strong> Hosted UI screens update seamlessly
+              over the air, while native Android changes (permissions, services, FCM/OneSignal SDK) require installing a fresh APK build.
+            </span>
           </li>
         </ul>
       </div>

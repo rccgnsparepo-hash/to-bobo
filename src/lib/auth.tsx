@@ -144,6 +144,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let recoveringSession = false;
     let rejectedToken = false;
     let unmounted = false;
+    let activeRefreshPromise: Promise<{ session: Session | null; error: unknown }> | null = null;
+
+    const refreshSessionSafely = async (
+      refreshToken: string
+    ): Promise<{ session: Session | null; error: unknown }> => {
+      if (activeRefreshPromise) return activeRefreshPromise;
+      activeRefreshPromise = (async () => {
+        try {
+          // Always re-read storage first in case a reload or concurrent tab just rotated tokens
+          const latestStored = getCachedOfflineSession();
+          const tokenToUse =
+            latestStored?.refresh_token && latestStored.refresh_token !== refreshToken
+              ? latestStored.refresh_token
+              : refreshToken;
+          const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession({
+            refresh_token: tokenToUse,
+          });
+          if (!refreshErr && refreshed?.session?.user) {
+            return { session: refreshed.session, error: null };
+          }
+          // If the token was just rotated by another context, accept the fresh stored session if valid
+          const errMsg =
+            refreshErr && typeof refreshErr === "object"
+              ? String((refreshErr as { message?: string }).message ?? "").toLowerCase()
+              : "";
+          if (errMsg.includes("already used")) {
+            const { data: cur } = await supabase.auth.getSession();
+            if (cur?.session?.user) {
+              return { session: cur.session, error: null };
+            }
+            const reread = getCachedOfflineSession();
+            if (reread?.refresh_token && reread.refresh_token !== tokenToUse) {
+              const retry = await supabase.auth.refreshSession({
+                refresh_token: reread.refresh_token,
+              });
+              if (!retry.error && retry.data?.session?.user) {
+                return { session: retry.data.session, error: null };
+              }
+            }
+          }
+          return { session: null, error: refreshErr ?? null };
+        } catch (err) {
+          return { session: null, error: err };
+        } finally {
+          activeRefreshPromise = null;
+        }
+      })();
+      return activeRefreshPromise;
+    };
 
     const handleExpiredSession = () => {
       if (rejectedToken || unmounted) return;
@@ -163,18 +212,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { error } = await supabase.auth.getUser(candidate.access_token);
         if (!error) return;
         if (!isDefinitiveAuthRejection(error)) return;
-        // Access token rejected — try one refresh before declaring the session dead
+        // Access token rejected — try one serialized refresh before declaring the session dead
         if (candidate.refresh_token) {
-          const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession({
-            refresh_token: candidate.refresh_token,
-          });
-          if (!refreshErr && refreshed?.session?.user && !unmounted) {
+          const { session: refreshedSession, error: refreshErr } = await refreshSessionSafely(
+            candidate.refresh_token
+          );
+          if (refreshedSession?.user && !unmounted) {
             rejectedToken = false;
             setSessionExpired(false);
-            setSession(refreshed.session);
-            saveCachedOfflineSession(refreshed.session);
-            emitAuthReady(refreshed.session);
-            void loadProfile(refreshed.session.user.id);
+            setSession(refreshedSession);
+            saveCachedOfflineSession(refreshedSession);
+            emitAuthReady(refreshedSession);
+            void loadProfile(refreshedSession.user.id);
             return;
           }
           if (refreshErr && !isDefinitiveAuthRejection(refreshErr)) return;
@@ -223,11 +272,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         if (!liveSession) {
-          const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession({
-            refresh_token: cached.refresh_token,
-          });
-          if (!refreshErr && refreshed?.session?.user) {
-            liveSession = refreshed.session;
+          const { session: refreshedSession, error: refreshErr } = await refreshSessionSafely(
+            cached.refresh_token
+          );
+          if (refreshedSession?.user) {
+            liveSession = refreshedSession;
           } else if (isDefinitiveAuthRejection(refreshErr)) {
             sawDefinitiveRejection = true;
           }

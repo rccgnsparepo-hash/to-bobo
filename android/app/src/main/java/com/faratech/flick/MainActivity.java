@@ -39,6 +39,7 @@ public class MainActivity extends BridgeActivity {
 
     private FlickNetworkMonitor networkMonitor;
     private BroadcastReceiver syncSignalReceiver;
+    private BroadcastReceiver callEventReceiver;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -134,6 +135,18 @@ public class MainActivity extends BridgeActivity {
         try {
             IntentFilter filter = new IntentFilter(FlickSyncWorker.ACTION_SYNC_SIGNAL);
             ContextCompat.registerReceiver(this, syncSignalReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        } catch (Throwable ignored) {}
+
+        // Listen for native Answer / Decline / End actions from IncomingCallActivity or notification buttons
+        callEventReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                dispatchJsEvent("window.dispatchEvent(new CustomEvent('flick:native-call-action'));");
+            }
+        };
+        try {
+            IntentFilter callFilter = new IntentFilter(FlickCallManager.ACTION_NATIVE_CALL_EVENT);
+            ContextCompat.registerReceiver(this, callEventReceiver, callFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
         } catch (Throwable ignored) {}
 
         // Keep Flick warm in RAM when pressing Back at the root screen instead of closing & reloading
@@ -234,6 +247,16 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         FlickOneSignalManager.recheckRegistration(this);
+        try {
+            SharedPreferences prefs = getApplicationContext().getSharedPreferences(BG_PREFS, Context.MODE_PRIVATE);
+            if (prefs.getBoolean("userLoggedIn", false) && prefs.getBoolean("backgroundSyncEnabled", true)) {
+                boolean dataSaving = prefs.getBoolean("dataSavingMode", false);
+                FlickSyncWorker.schedulePeriodicSync(getApplicationContext(), dataSaving);
+                if (FlickNetworkMonitor.isValidated(getApplicationContext())) {
+                    FlickOneSignalManager.ensureBootOptIn(getApplicationContext());
+                }
+            }
+        } catch (Throwable ignored) {}
         dispatchJsEvent("window.dispatchEvent(new Event('flick:system-resume'));");
     }
 
@@ -246,6 +269,11 @@ public class MainActivity extends BridgeActivity {
         if (syncSignalReceiver != null) {
             try {
                 unregisterReceiver(syncSignalReceiver);
+            } catch (Throwable ignored) {}
+        }
+        if (callEventReceiver != null) {
+            try {
+                unregisterReceiver(callEventReceiver);
             } catch (Throwable ignored) {}
         }
         super.onDestroy();
@@ -336,8 +364,20 @@ public class MainActivity extends BridgeActivity {
                 out.put("ongoingStatusEnabled", prefs.getBoolean("ongoingStatusEnabled", false));
                 out.put("dataSavingMode", prefs.getBoolean("dataSavingMode", false));
                 out.put("lastSyncAttemptMs", prefs.getLong("lastSyncAttemptMs", 0L));
+                out.put("lastSyncReason", prefs.getString("lastSyncReason", ""));
+                out.put("networkValidated", FlickNetworkMonitor.isValidated(getApplicationContext()));
                 out.put("androidSdk", Build.VERSION.SDK_INT);
                 out.put("hasFirebase", hasFirebase());
+                try {
+                    if (Build.VERSION.SDK_INT >= 36) {
+                        android.app.NotificationManager nm =
+                            (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                        out.put("canPostPromotedNotifications", nm != null && nm.canPostPromotedNotifications());
+                    } else {
+                        out.put("canPostPromotedNotifications", false);
+                    }
+                    out.put("canUseFullScreenIntent", FlickCallManager.canUseFullScreenIntent(getApplicationContext()));
+                } catch (Throwable ignored) {}
                 try {
                     JSONObject os = FlickOneSignalManager.getStatusJson();
                     out.put("oneSignalInitialized", os.optBoolean("initialized", false));
@@ -345,6 +385,8 @@ public class MainActivity extends BridgeActivity {
                     out.put("oneSignalSubscriptionId", os.optString("subscriptionId", ""));
                     out.put("oneSignalOptedIn", os.optBoolean("optedIn", false));
                     out.put("oneSignalPermissionGranted", os.optBoolean("permissionGranted", false));
+                    out.put("oneSignalExternalId", os.optString("externalId", ""));
+                    out.put("oneSignalLinked", !os.optString("externalId", "").isEmpty() || !FlickOneSignalManager.getSavedExternalId(getApplicationContext()).isEmpty());
                 } catch (Throwable ignored) {}
                 return out.toString();
             } catch (Throwable ignored) {
@@ -363,12 +405,12 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void loginOneSignal(String externalId) {
-            FlickOneSignalManager.login(externalId);
+            FlickOneSignalManager.login(getApplicationContext(), externalId);
         }
 
         @JavascriptInterface
         public void logoutOneSignal() {
-            FlickOneSignalManager.logout();
+            FlickOneSignalManager.logout(getApplicationContext());
         }
 
         @JavascriptInterface
@@ -439,6 +481,77 @@ public class MainActivity extends BridgeActivity {
                     startActivity(intent);
                 } catch (Throwable ignored) {}
             });
+        }
+
+        @JavascriptInterface
+        public void openLiveUpdateSettings() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= 36) {
+                        android.app.NotificationManager nm =
+                            (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                        if (nm != null && !nm.canPostPromotedNotifications()) {
+                            Intent promoIntent = new Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            if (promoIntent.resolveActivity(getPackageManager()) != null) {
+                                startActivity(promoIntent);
+                                return;
+                            }
+                        }
+                    }
+                    openNotificationSettings();
+                } catch (Throwable ignored) {
+                    openNotificationSettings();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean canUseFullScreenIntent() {
+            return FlickCallManager.canUseFullScreenIntent(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void openFullScreenIntentSettings() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        Intent intent = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
+                        intent.setData(android.net.Uri.parse("package:" + getPackageName()));
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        if (intent.resolveActivity(getPackageManager()) != null) {
+                            startActivity(intent);
+                            return;
+                        }
+                    }
+                    openNotificationSettings();
+                } catch (Throwable ignored) {
+                    openNotificationSettings();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String consumePendingCallAction() {
+            return FlickCallManager.consumePendingCallAction(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void dismissIncomingCall(String callId) {
+            FlickCallManager.dismissIncomingCall(getApplicationContext(), callId, true);
+        }
+
+        @JavascriptInterface
+        public void startActiveCallService(String callerName, String callType, String callId, String callerId) {
+            runOnUiThread(() ->
+                FlickCallForegroundService.startSafely(getApplicationContext(), callerName, callType, callId, callerId)
+            );
+        }
+
+        @JavascriptInterface
+        public void stopActiveCallService() {
+            runOnUiThread(() -> FlickCallForegroundService.stopSafely(getApplicationContext()));
         }
 
         @JavascriptInterface

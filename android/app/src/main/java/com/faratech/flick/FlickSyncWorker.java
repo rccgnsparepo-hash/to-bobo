@@ -12,11 +12,11 @@ import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
+import androidx.work.OutOfQuotaPolicy;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
-import java.lang.reflect.Method;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -24,15 +24,14 @@ import java.util.concurrent.TimeUnit;
  * Respects Doze mode, network constraints (or unmetered-only in data-saving mode),
  * exponential backoff, login state, and user background sync preferences.
  *
- * Never polls continuously, never logs sensitive message contents, and never uses
- * microphone, camera, or location permissions.
+ * Directly calls FlickOneSignalManager.ensureBootOptIn() to keep user identity
+ * and FCM/OneSignal push opt-in healthy after restarts, updates, and connectivity loss.
  */
 public class FlickSyncWorker extends Worker {
     private static final String TAG = "FlickSyncWorker";
     private static final String PERIODIC_WORK_NAME = "flick_periodic_sync";
     private static final String IMMEDIATE_WORK_NAME = "flick_immediate_sync";
     private static final String BG_PREFS = "flick_background_prefs";
-    private static final String ONESIGNAL_APP_ID = "050ecfbd-c43d-453d-a578-2f3ece4649ea";
 
     public static final String ACTION_SYNC_SIGNAL = "com.faratech.flick.ACTION_SYNC_SIGNAL";
 
@@ -53,54 +52,30 @@ public class FlickSyncWorker extends Worker {
         }
 
         String reason = getInputData().getString("reason");
-        Log.i(TAG, "Running deferred sync (reason=" + (reason != null ? reason : "periodic") + ")");
+        String resolvedReason = reason != null ? reason : "periodic";
+        Log.i(TAG, "Running background sync (reason=" + resolvedReason + ")");
 
         try {
-            // 1. Ensure notification channels exist after OS updates/reboots
+            // 1. Ensure versioned notification channels with custom sounds exist after OS updates/reboots
             FlickNotificationChannels.ensureAll(appCtx);
 
-            // 2. Ensure push registration remains opted-in safely via reflection
-            ensurePushReadiness(appCtx);
+            // 2. Re-initialize OneSignal, re-bind persisted externalId if needed, and keep opted in
+            FlickOneSignalManager.ensureBootOptIn(appCtx);
 
-            // 3. Notify active WebView (if running in memory) to flush offline outbox & reconcile missed events
+            // 3. Notify active WebView (if running in memory) to flush offline outbox & notify queue
             Intent signal = new Intent(ACTION_SYNC_SIGNAL);
             signal.setPackage(appCtx.getPackageName());
-            signal.putExtra("reason", reason != null ? reason : "workmanager");
+            signal.putExtra("reason", resolvedReason);
             appCtx.sendBroadcast(signal);
 
-            prefs.edit().putLong("lastSyncAttemptMs", System.currentTimeMillis()).apply();
+            prefs.edit()
+                .putLong("lastSyncAttemptMs", System.currentTimeMillis())
+                .putString("lastSyncReason", resolvedReason)
+                .apply();
             return Result.success();
         } catch (Throwable t) {
             Log.w(TAG, "Recoverable background sync failure: " + t.getMessage());
             return Result.retry();
-        }
-    }
-
-    private void ensurePushReadiness(Context appCtx) {
-        try {
-            Class<?> osClass = Class.forName("com.onesignal.OneSignal");
-            try {
-                Method initMethod = osClass.getMethod("initWithContext", Context.class, String.class);
-                initMethod.invoke(null, appCtx, ONESIGNAL_APP_ID);
-            } catch (Throwable ignored) {
-                try {
-                    Method initOnlyCtx = osClass.getMethod("initWithContext", Context.class);
-                    initOnlyCtx.invoke(null, appCtx);
-                } catch (Throwable ignoredInner) {}
-            }
-
-            Method getUser = osClass.getMethod("getUser");
-            Object user = getUser.invoke(null);
-            if (user != null) {
-                Method getPushSub = user.getClass().getMethod("getPushSubscription");
-                Object pushSub = getPushSub.invoke(user);
-                if (pushSub != null) {
-                    Method optIn = pushSub.getClass().getMethod("optIn");
-                    optIn.invoke(pushSub);
-                }
-            }
-        } catch (Throwable ignored) {
-            // Safe no-op if OneSignal SDK is not linked in this build
         }
     }
 
@@ -139,16 +114,20 @@ public class FlickSyncWorker extends Worker {
                 .setRequiredNetworkType(dataSavingMode ? NetworkType.UNMETERED : NetworkType.CONNECTED)
                 .build();
 
-            OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(FlickSyncWorker.class)
+            OneTimeWorkRequest.Builder builder = new OneTimeWorkRequest.Builder(FlickSyncWorker.class)
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
-                .setInputData(new Data.Builder().putString("reason", reason != null ? reason : "manual").build())
-                .build();
+                .setInputData(new Data.Builder().putString("reason", reason != null ? reason : "manual").build());
 
+            if (!dataSavingMode) {
+                builder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST);
+            }
+
+            // KEEP avoids canceling an in-flight sync when rapid connectivity signals arrive
             WorkManager.getInstance(context.getApplicationContext()).enqueueUniqueWork(
                 IMMEDIATE_WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
-                request
+                ExistingWorkPolicy.KEEP,
+                builder.build()
             );
         } catch (Throwable t) {
             Log.w(TAG, "Failed to enqueue immediate sync: " + t.getMessage());

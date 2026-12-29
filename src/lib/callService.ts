@@ -11,6 +11,12 @@ import { soundEngine } from "@/lib/soundEngine";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
 import { createLoopingAudio } from "@/lib/audioAssets";
 import { encodeCallMessage, type CallLogPayload } from "@/lib/callMessage";
+import { notify } from "@/lib/notify";
+import {
+  dismissNativeIncomingCall,
+  startNativeActiveCallService,
+  stopNativeActiveCallService,
+} from "@/lib/native/callBridge";
 
 export type CallType = "audio" | "video";
 export type CallStatus = "ringing" | "accepted" | "declined" | "ended" | "busy";
@@ -252,6 +258,28 @@ class CallService {
     // 2. Also send to dedicated call channel (critical ACK delivery)
     void sendCallChannelEvent(callId, "call:signal", { ...signal }, true);
 
+    // 3. Send high-priority OneSignal/FCM native incoming-call wakeup (signalling ONLY, never SDP/ICE/media!)
+    void notify({
+      kind: "call_invite",
+      title: `Incoming ${callType} call`,
+      message: `${caller.name || caller.handle || "Someone"} is calling you on Flick`,
+      actor: {
+        id: caller.id,
+        display_name: caller.name || "Flick User",
+        handle: caller.handle || "",
+        avatar_url: caller.avatarUrl ?? null,
+      },
+      data: {
+        call_event: "invite",
+        call_id: callId,
+        call_type: callType,
+        expires_at: Date.now() + 45_000,
+      },
+      recipients: [recipient.id],
+      url: `/messages/${caller.id}`,
+      dedupe_id: `call_invite:${callId}`,
+    });
+
     // Notify local caller UI
     window.dispatchEvent(new CustomEvent("flick:call-started", { detail: signal }));
 
@@ -264,6 +292,13 @@ class CallService {
   public async answerCall(signal: CallSignal): Promise<void> {
     if (this.isCallTerminated(signal.callId)) return;
     this.stopRingtone();
+    dismissNativeIncomingCall(signal.callId);
+    startNativeActiveCallService({
+      callerName: signal.callerName,
+      callType: signal.callType,
+      callId: signal.callId,
+      callerId: signal.callerId,
+    });
     const accepted: CallSignal = { ...signal, status: "accepted" };
     this.activeCall = accepted;
 
@@ -369,6 +404,8 @@ class CallService {
   ): Promise<void> {
     this.stopRingtone();
     this.markCallTerminated(signal.callId);
+    dismissNativeIncomingCall(signal.callId);
+    stopNativeActiveCallService();
 
     const declined: CallSignal = { ...signal, status: "declined" };
     if (this.activeCall?.callId === declined.callId) {
@@ -378,6 +415,24 @@ class CallService {
     const isCallerCancel = Boolean(actorUserId && actorUserId === declined.callerId);
     const targetPeerId = isCallerCancel ? declined.recipientId : declined.callerId;
     const isMissed = reason === "timeout" || isCallerCancel;
+
+    if (targetPeerId) {
+      void notify({
+        kind: isCallerCancel ? "call_cancel" : "call_end",
+        actor: {
+          id: actorUserId || declined.recipientId,
+          display_name: declined.callerName,
+        },
+        data: {
+          call_event: isCallerCancel ? "cancel" : "end",
+          call_id: declined.callId,
+          call_type: declined.callType,
+        },
+        recipients: [targetPeerId],
+        url: `/messages/${actorUserId || declined.callerId}`,
+        dedupe_id: `call_cancel:${declined.callId}:${isCallerCancel ? "caller" : "peer"}`,
+      });
+    }
 
     await Promise.all([
       targetPeerId
@@ -453,6 +508,8 @@ class CallService {
   ): Promise<void> {
     this.stopRingtone();
     this.markCallTerminated(callId);
+    dismissNativeIncomingCall(callId);
+    stopNativeActiveCallService();
 
     const prev = this.activeCall?.callId === callId ? this.activeCall : null;
     if (prev) {
@@ -465,6 +522,24 @@ class CallService {
     const myId = meta?.currentUserId;
     const callerId = isCallerSide ? myId || prev?.callerId || "" : peerId || prev?.callerId || "";
     const recipientId = isCallerSide ? peerId || prev?.recipientId || "" : myId || prev?.recipientId || "";
+
+    if (peerId) {
+      void notify({
+        kind: wasNeverAnswered && isCallerSide ? "call_cancel" : "call_end",
+        actor: {
+          id: myId || callerId,
+          display_name: meta?.callerName || prev?.callerName || "Flick User",
+        },
+        data: {
+          call_event: wasNeverAnswered && isCallerSide ? "cancel" : "end",
+          call_id: callId,
+          call_type: callType,
+        },
+        recipients: [peerId],
+        url: `/messages/${myId || callerId}`,
+        dedupe_id: `call_end:${callId}:${myId || "peer"}`,
+      });
+    }
 
     await Promise.all([
       peerId
