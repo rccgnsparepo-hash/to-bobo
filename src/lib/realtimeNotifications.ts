@@ -443,6 +443,18 @@ export function initRealtimePushEngine({
         window.dispatchEvent(new CustomEvent("flick:dm-messages-read", { detail: payload }));
       }
     })
+    .on("broadcast", { event: "message-edited" }, (evt) => {
+      if (evt.payload) {
+        window.dispatchEvent(new CustomEvent("flick:message-edited", { detail: evt.payload }));
+      }
+    })
+    .on("broadcast", { event: "message-deleted-everyone" }, (evt) => {
+      if (evt.payload) {
+        window.dispatchEvent(
+          new CustomEvent("flick:message-deleted-everyone", { detail: evt.payload }),
+        );
+      }
+    })
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "muted_chats", filter: `owner_id=eq.${userId}` },

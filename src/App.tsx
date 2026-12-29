@@ -23,6 +23,7 @@ const StoryComposerPage = lazy(() => import("@/pages/StoryComposer"));
 const ChallengesPage = lazy(() => import("@/pages/Challenges"));
 const SpacePage = lazy(() => import("@/pages/Space"));
 const FlickGamesPage = lazy(() => import("@/pages/FlickGames"));
+const NewsWirePage = lazy(() => import("@/pages/NewsWire"));
 const NewsReaderPage = lazy(() => import("@/pages/NewsReader"));
 const UserProfilePage = lazy(() => import("@/pages/UserProfile"));
 const VerificationPage = lazy(() => import("@/pages/Verification"));
@@ -228,7 +229,14 @@ function AnimatedRoutes() {
             }
           />
           <Route path="/me" element={<Navigate to="/profile" replace />} />
-          <Route path="/news" element={<Navigate to="/?tab=following" replace />} />
+          <Route
+            path="/news"
+            element={
+              <PageTransition>
+                <NewsWirePage />
+              </PageTransition>
+            }
+          />
           <Route
             path="/news/read"
             element={

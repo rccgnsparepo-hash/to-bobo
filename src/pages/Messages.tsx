@@ -43,6 +43,11 @@ import { CALL_MSG_PREFIX, formatCallSnippet, parseCallMessage } from "@/lib/call
 import { isCameraFlickMessage } from "@/lib/chat/messageKind";
 import { ChatDeckView } from "@/components/chat/ChatDeckView";
 import { getMutedPeerIds, syncMutedPeersFromCloud } from "@/lib/notifications/muteStore";
+import {
+  DELETED_MESSAGE_PLACEHOLDER,
+  fetchDeletedForMeIds,
+  isMessageDeletedForEveryone,
+} from "@/lib/messageActions";
 
 type Profile = {
   id: string;
@@ -359,30 +364,32 @@ export default function MessagesPage() {
       const nowMs = Date.now();
       const now = new Date(nowMs).toISOString();
       const cutoffIso = new Date(nowMs - INACTIVE_CUTOFF_MS).toISOString();
-      const [profilesRes, messagesRes, recentPostsRes, recentStoriesRes] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("id, handle, display_name, avatar_url, created_at")
-          .neq("id", user.id)
-          .limit(200),
-        supabase
-          .from("messages")
-          .select("id, sender_id, recipient_id, content, media_type, media_url, created_at, read_at, reply_snippet")
-          .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
-          .or(`expires_at.is.null,expires_at.gt.${now}`)
-          .order("created_at", { ascending: false })
-          .limit(300),
-        supabase
-          .from("posts")
-          .select("author_id, created_at")
-          .gte("created_at", cutoffIso)
-          .limit(500),
-        supabase
-          .from("stories")
-          .select("author_id, created_at")
-          .gte("created_at", cutoffIso)
-          .limit(300),
-      ]);
+      const [profilesRes, messagesRes, recentPostsRes, recentStoriesRes, deletedForMeIds] =
+        await Promise.all([
+          supabase
+            .from("profiles")
+            .select("id, handle, display_name, avatar_url, created_at")
+            .neq("id", user.id)
+            .limit(200),
+          supabase
+            .from("messages")
+            .select("id, sender_id, recipient_id, content, media_type, media_url, created_at, read_at, reply_snippet, deleted_for_everyone_at, edited_at")
+            .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
+            .or(`expires_at.is.null,expires_at.gt.${now}`)
+            .order("created_at", { ascending: false })
+            .limit(300),
+          supabase
+            .from("posts")
+            .select("author_id, created_at")
+            .gte("created_at", cutoffIso)
+            .limit(500),
+          supabase
+            .from("stories")
+            .select("author_id, created_at")
+            .gte("created_at", cutoffIso)
+            .limit(300),
+          fetchDeletedForMeIds(user.id),
+        ]);
 
       // Never wipe already-loaded conversations on a transient network error
       if (profilesRes.error || !profilesRes.data) {
@@ -471,23 +478,33 @@ export default function MessagesPage() {
           created_at: string;
           read_at: string | null;
           reply_snippet?: string | null;
+          deleted_for_everyone_at?: string | null;
+          edited_at?: string | null;
         }[]) {
+          // Skip messages the current user deleted for themselves
+          if (deletedForMeIds.has(m.id)) continue;
+
           const partnerId = m.sender_id === user.id ? m.recipient_id : m.sender_id;
           const msgTime = new Date(m.created_at).getTime();
           const isMine = m.sender_id === user.id;
-          const isUnread = !isMine && !m.read_at;
-          const isCamFlick = isCameraFlickMessage(m);
+          const deletedForAll = isMessageDeletedForEveryone(m);
+          const isUnread = !isMine && !m.read_at && !deletedForAll;
+          const isCamFlick = !deletedForAll && isCameraFlickMessage(m);
 
           if (!metas[partnerId]) {
-            const callEvt = parseCallMessage(m.content);
-            let snippet = callEvt ? formatCallSnippet(callEvt, user.id) : m.content || "";
+            const callEvt = deletedForAll ? null : parseCallMessage(m.content);
+            let snippet = deletedForAll
+              ? DELETED_MESSAGE_PLACEHOLDER
+              : callEvt
+                ? formatCallSnippet(callEvt, user.id)
+                : m.content || "";
             const isCallEvent = Boolean(callEvt);
             const isMissedCall = Boolean(
               callEvt &&
                 (callEvt.status === "missed" || callEvt.status === "cancelled") &&
                 callEvt.callerId !== user.id
             );
-            if (!isCallEvent) {
+            if (!isCallEvent && !deletedForAll) {
               if (isCamFlick) {
                 snippet = m.media_type === "video" ? "New Flick video" : "New Flick";
               } else if (m.media_type === "fashion_look") {
@@ -502,7 +519,7 @@ export default function MessagesPage() {
             metas[partnerId] = {
               lastTime: msgTime,
               snippet,
-              replySnippet: isCallEvent ? null : m.reply_snippet || null,
+              replySnippet: isCallEvent || deletedForAll ? null : m.reply_snippet || null,
               isMine,
               unreadCount: isUnread ? 1 : 0,
               mediaType: m.media_type || null,
@@ -611,6 +628,9 @@ export default function MessagesPage() {
 
     window.addEventListener("flick:dm-unread-updated", onDmUpdate);
     window.addEventListener("flick:new-message-received", onDmUpdate);
+    window.addEventListener("flick:message-edited", onDmUpdate);
+    window.addEventListener("flick:message-deleted-everyone", onDmUpdate);
+    window.addEventListener("flick:message-deleted-me", onDmUpdate);
     window.addEventListener("flick:dm-typing-update", onTypingUpdate);
     window.addEventListener("flick:chat-draft-updated", refreshDrafts);
     window.addEventListener("storage", refreshDrafts);
@@ -642,6 +662,9 @@ export default function MessagesPage() {
       typingTimeouts.current = {};
       window.removeEventListener("flick:dm-unread-updated", onDmUpdate);
       window.removeEventListener("flick:new-message-received", onDmUpdate);
+      window.removeEventListener("flick:message-edited", onDmUpdate);
+      window.removeEventListener("flick:message-deleted-everyone", onDmUpdate);
+      window.removeEventListener("flick:message-deleted-me", onDmUpdate);
       window.removeEventListener("flick:dm-typing-update", onTypingUpdate);
       window.removeEventListener("flick:chat-draft-updated", refreshDrafts);
       window.removeEventListener("flick:space-live-updated", onSpaceLiveUpdate);

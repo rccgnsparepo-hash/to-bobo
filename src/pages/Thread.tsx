@@ -41,6 +41,9 @@ import {
   MoreVertical,
   RotateCcw,
   Clock,
+  Ban,
+  Pencil,
+  MoreHorizontal,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -50,8 +53,8 @@ import { Avatar } from "@/components/Avatar";
 import { VoiceMessage } from "@/components/VoiceMessage";
 import { notify } from "@/lib/notify";
 import { ChatProfileSheet } from "@/components/ChatProfileSheet";
-import { ActiveCallModal, type CallType } from "@/components/chat/ActiveCallModal";
-import { callService } from "@/lib/callService";
+import { type CallType } from "@/lib/callService";
+import { callSessionManager } from "@/lib/callSessionManager";
 import { parseCallMessage, formatCallDuration } from "@/lib/callMessage";
 import { getPrivacySettings, type PrivacySettings } from "@/lib/privacy/privacyService";
 import { getFollowedUserIds } from "@/lib/follow";
@@ -59,6 +62,7 @@ import { MicPermissionModal } from "@/components/chat/MicPermissionModal";
 import { QuickRepliesBar } from "@/components/chat/QuickRepliesBar";
 import { MediaViewerModal } from "@/components/chat/MediaViewerModal";
 import { SwipeToReplyBubble } from "@/components/chat/SwipeToReplyBubble";
+import { MessageActionMenu } from "@/components/chat/MessageActionMenu";
 import { FlickChatComposer } from "@/components/chat/FlickChatComposer";
 import { SpaceService } from "@/lib/space/spaceService";
 import { LiveWatchView } from "@/components/space/LiveWatchView";
@@ -113,6 +117,20 @@ import {
   saveChatSettingsLocal,
   type CachedChatSettings,
 } from "@/lib/devicePrefsSync";
+import {
+  DELETED_MESSAGE_PLACEHOLDER,
+  addDeletedForMeLocal,
+  canEditMessage,
+  deleteDmMessageForEveryone,
+  deleteDmMessageForMe,
+  editDmMessage,
+  fetchDeletedForMeIds,
+  getDeletedForMeLocal,
+  isMessageDeletedForEveryone,
+  markDeletedForEveryoneLocal,
+  syncServerClockOffset,
+  type ManageableMessageLike,
+} from "@/lib/messageActions";
 
 type Msg = {
   id: string;
@@ -126,6 +144,9 @@ type Msg = {
   read_at: string | null;
   reply_to_id: string | null;
   reply_snippet: string | null;
+  edited_at?: string | null;
+  deleted_for_everyone_at?: string | null;
+  deleted_for_everyone_by?: string | null;
   reactions?: Record<string, string[]>; // emoji -> array of user_ids
   deliveryState?: "sending" | "queued" | "failed";
   deliveryError?: string;
@@ -188,10 +209,14 @@ export default function ThreadPage() {
   const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(null);
   const [reactionsMap, setReactionsMap] = useState<Record<string, Record<string, number>>>({});
   const [signed, setSigned] = useState<Record<string, string>>({});
-  const [activeCall, setActiveCall] = useState<{ open: boolean; type: CallType; callId?: string }>({
-    open: false,
-    type: "audio",
-  });
+  const [contextMenuMsg, setContextMenuMsg] = useState<Msg | null>(null);
+  const [contextMenuAnchor, setContextMenuAnchor] = useState<{ x: number; y: number } | null>(null);
+  const [editingMsg, setEditingMsg] = useState<Msg | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const deletedForMeRef = useRef<Set<string>>(new Set());
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const [myReadReceipts, setMyReadReceipts] = useState(true);
   const myReadReceiptsRef = useRef(true);
   const [peerDmBlockedReason, setPeerDmBlockedReason] = useState<string | null>(null);
@@ -277,7 +302,8 @@ export default function ThreadPage() {
   // Thread-wide paste listener so Ctrl/Cmd+V works even when input isn't focused
   useEffect(() => {
     const onWindowPaste = (e: ClipboardEvent) => {
-      if (showSettings || profileOpen || activeCall.open) return;
+      const callSnap = callSessionManager.getSnapshot();
+      if (showSettings || profileOpen || (callSnap.active && !callSnap.minimized)) return;
       const target = e.target as HTMLElement | null;
       const isComposer = target === composerInputRef.current;
       const isOtherField =
@@ -296,7 +322,7 @@ export default function ThreadPage() {
     };
     window.addEventListener("paste", onWindowPaste);
     return () => window.removeEventListener("paste", onWindowPaste);
-  }, [stagePastedImages, showSettings, profileOpen, activeCall.open]);
+  }, [stagePastedImages, showSettings, profileOpen]);
 
   // Clear staged images when switching conversation partner
   useEffect(() => {
@@ -431,27 +457,21 @@ export default function ThreadPage() {
       toast.error("Contact details loading, please try again");
       return;
     }
-    try {
-      const signal = await callService.initiateCall(
-        {
-          id: user.id,
-          name: profile?.display_name || "User",
-          handle: profile?.handle || "user",
-          avatarUrl: profile?.avatar_url,
-        },
-        {
-          id: other.id,
-          name: other.display_name,
-          handle: other.handle,
-          avatarUrl: other.avatar_url,
-        },
-        type
-      );
-      setActiveCall({ open: true, type, callId: signal.callId });
-    } catch (err) {
-      console.warn("Failed to initiate call:", err);
-      setActiveCall({ open: true, type });
-    }
+    await callSessionManager.startOutgoingCall(
+      {
+        id: user.id,
+        display_name: profile?.display_name || "User",
+        handle: profile?.handle || "user",
+        avatar_url: profile?.avatar_url,
+      },
+      {
+        id: other.id,
+        display_name: other.display_name,
+        handle: other.handle,
+        avatar_url: other.avatar_url,
+      },
+      type,
+    );
   };
   const bgInputRef = useRef<HTMLInputElement>(null);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -643,21 +663,48 @@ export default function ThreadPage() {
     loadingThreadRef.current = true;
     try {
       const now = new Date().toISOString();
-      const { data, error } = await supabase
-        .from("messages")
-        .select("*")
-        .or(
-          `and(sender_id.eq.${user.id},recipient_id.eq.${userId}),and(sender_id.eq.${userId},recipient_id.eq.${user.id})`,
-        )
-        .or(`expires_at.is.null,expires_at.gt.${now}`)
-        .order("created_at", { ascending: true });
+      const [{ data, error }, deletedIds] = await Promise.all([
+        supabase
+          .from("messages")
+          .select("*")
+          .or(
+            `and(sender_id.eq.${user.id},recipient_id.eq.${userId}),and(sender_id.eq.${userId},recipient_id.eq.${user.id})`,
+          )
+          .or(`expires_at.is.null,expires_at.gt.${now}`)
+          .order("created_at", { ascending: true }),
+        fetchDeletedForMeIds(user.id),
+      ]);
+
+      deletedForMeRef.current = deletedIds;
 
       // Never wipe existing messages on transient error or empty response
       if (error || !data) return;
 
-      const remoteRows = data as Msg[];
+      const remoteRows = (data as Msg[])
+        .filter((m) => !deletedIds.has(m.id))
+        .map((m) => {
+          if (m.deleted_for_everyone_at) {
+            markDeletedForEveryoneLocal(m.id);
+            return { ...m, content: null, media_url: null, media_type: null, reply_snippet: null };
+          }
+          if (isMessageDeletedForEveryone(m)) {
+            return {
+              ...m,
+              content: null,
+              media_url: null,
+              media_type: null,
+              reply_snippet: null,
+              deleted_for_everyone_at: m.deleted_for_everyone_at || now,
+            };
+          }
+          return m;
+        });
       const hasUnreadInbound = remoteRows.some(
-        (m) => m.recipient_id === user.id && m.sender_id === userId && !m.read_at,
+        (m) =>
+          m.recipient_id === user.id &&
+          m.sender_id === userId &&
+          !m.read_at &&
+          !m.deleted_for_everyone_at,
       );
 
       setMsgs((prev) => {
@@ -665,6 +712,7 @@ export default function ThreadPage() {
         // Preserve optimistic / queued / failed local messages until confirmed in DB
         const localPending = prev.filter((m) => {
           if (!m.id.startsWith("local-")) return false;
+          if (deletedIds.has(m.id)) return false;
           if (remoteIds.has(m.id)) return false;
           // If an identical message from us already landed recently, drop the duplicate local stub
           const mTime = new Date(m.created_at).getTime();
@@ -842,12 +890,17 @@ export default function ThreadPage() {
       };
       settingsCleanupRef.current = prevCleanupSettings;
     }
+    if (user) {
+      deletedForMeRef.current = getDeletedForMeLocal(user.id);
+      void syncServerClockOffset();
+    }
     void load(true);
     const ch = supabase
       .channel(`dm-${[user?.id, userId].sort().join("-")}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (payload) => {
         const row = payload.new as Partial<Msg>;
         if (!row || !user) return;
+        if (row.id && deletedForMeRef.current.has(row.id)) return;
         const relevant =
           (row.sender_id === user.id && row.recipient_id === userId) ||
           (row.sender_id === userId && row.recipient_id === user.id);
@@ -863,16 +916,58 @@ export default function ThreadPage() {
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (payload) => {
         const row = payload.new as Partial<Msg>;
         if (!row || !user) return;
+        if (row.id && deletedForMeRef.current.has(row.id)) return;
         const relevant =
           (row.sender_id === user.id && row.recipient_id === userId) ||
           (row.sender_id === userId && row.recipient_id === user.id);
-        if (relevant) {
-          scheduleLoad(false, 250);
+        if (relevant && row.id) {
+          if (row.deleted_for_everyone_at) {
+            markDeletedForEveryoneLocal(row.id);
+          }
+          setMsgs((prev) =>
+            prev.map((m) =>
+              m.id === row.id
+                ? row.deleted_for_everyone_at
+                  ? {
+                      ...m,
+                      content: null,
+                      media_url: null,
+                      media_type: null,
+                      reply_snippet: null,
+                      deleted_for_everyone_at: row.deleted_for_everyone_at,
+                      deleted_for_everyone_by: row.deleted_for_everyone_by ?? m.deleted_for_everyone_by,
+                    }
+                  : {
+                      ...m,
+                      content: row.content !== undefined ? row.content : m.content,
+                      edited_at: row.edited_at !== undefined ? row.edited_at : m.edited_at,
+                      read_at: row.read_at !== undefined ? row.read_at : m.read_at,
+                    }
+                : m,
+            ),
+          );
+          scheduleLoad(false, 300);
         }
       })
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, () => {
         scheduleLoad(false, 250);
       })
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "message_deletions",
+          ...(user ? { filter: `user_id=eq.${user.id}` } : {}),
+        },
+        (payload) => {
+          const rec = payload.new as { message_id?: string; user_id?: string } | null;
+          if (!rec?.message_id || !user || rec.user_id !== user.id) return;
+          addDeletedForMeLocal(user.id, rec.message_id);
+          deletedForMeRef.current.add(rec.message_id);
+          setMsgs((prev) => prev.filter((m) => m.id !== rec.message_id));
+        },
+      )
       .subscribe();
 
     // Event listener for in-app broadcast of incoming messages & unread updates
@@ -925,8 +1020,49 @@ export default function ThreadPage() {
       }
     };
 
+    const onRemoteEdited = (e: Event) => {
+      const detail = (e as CustomEvent<Partial<Msg>>).detail;
+      if (!detail?.id) return;
+      if (deletedForMeRef.current.has(detail.id)) return;
+      setMsgs((prev) =>
+        prev.map((m) =>
+          m.id === detail.id && !m.deleted_for_everyone_at
+            ? {
+                ...m,
+                content: typeof detail.content === "string" ? detail.content : m.content,
+                edited_at: detail.edited_at || new Date().toISOString(),
+              }
+            : m,
+        ),
+      );
+    };
+
+    const onRemoteDeletedEveryone = (e: Event) => {
+      const detail = (e as CustomEvent<Partial<Msg>>).detail;
+      if (!detail?.id) return;
+      markDeletedForEveryoneLocal(detail.id);
+      setMsgs((prev) =>
+        prev.map((m) =>
+          m.id === detail.id
+            ? {
+                ...m,
+                content: null,
+                media_url: null,
+                media_type: null,
+                reply_snippet: null,
+                deleted_for_everyone_at: detail.deleted_for_everyone_at || new Date().toISOString(),
+                deleted_for_everyone_by: detail.deleted_for_everyone_by ?? m.deleted_for_everyone_by,
+              }
+            : m,
+        ),
+      );
+      setEditingMsg((curr) => (curr?.id === detail.id ? null : curr));
+    };
+
     window.addEventListener("flick:new-message-received", onNewIncomingMessage);
     window.addEventListener("flick:dm-messages-read", onMessagesRead);
+    window.addEventListener("flick:message-edited", onRemoteEdited);
+    window.addEventListener("flick:message-deleted-everyone", onRemoteDeletedEveryone);
     window.addEventListener("focus", onWakeSync);
     window.addEventListener("online", onWakeSync);
     window.addEventListener("flick:system-resume", onWakeSync);
@@ -987,6 +1123,8 @@ export default function ThreadPage() {
       }
       window.removeEventListener("flick:new-message-received", onNewIncomingMessage);
       window.removeEventListener("flick:dm-messages-read", onMessagesRead);
+      window.removeEventListener("flick:message-edited", onRemoteEdited);
+      window.removeEventListener("flick:message-deleted-everyone", onRemoteDeletedEveryone);
       window.removeEventListener("focus", onWakeSync);
       window.removeEventListener("online", onWakeSync);
       window.removeEventListener("flick:system-resume", onWakeSync);
@@ -2717,6 +2855,24 @@ export default function ThreadPage() {
             }
 
             const reactions = reactionsMap[m.id];
+            const deletedForEveryone = isMessageDeletedForEveryone(m);
+
+            const openMsgMenu = (target: Msg, anchor: { x: number; y: number } | null) => {
+              void triggerLightHaptic();
+              setActiveReactionMsgId(null);
+              setQuickReplyMsgId(null);
+              setRadialMenuMsgId(null);
+              setContextMenuAnchor(anchor);
+              setContextMenuMsg(target);
+            };
+
+            const clearLongPress = () => {
+              if (longPressTimerRef.current !== null) {
+                window.clearTimeout(longPressTimerRef.current);
+                longPressTimerRef.current = null;
+              }
+              longPressStartRef.current = null;
+            };
 
             const bubbleCorners = mine
               ? `${isPrevSame ? "rounded-tr-md" : "rounded-tr-3xl"} ${
@@ -2748,10 +2904,11 @@ export default function ThreadPage() {
               >
                 <SwipeToReplyBubble
                   direction={mine ? "left" : "right"}
+                  disabled={deletedForEveryone}
                   onReply={() => setReplyTo(m)}
                 >
                 {/* Replying quote badge if linked */}
-                {m.reply_to_id && m.reply_snippet && (
+                {!deletedForEveryone && m.reply_to_id && m.reply_snippet && (
                   <button
                     type="button"
                     onClick={() => {
@@ -2871,10 +3028,19 @@ export default function ThreadPage() {
                     </div>
                   )}
 
-                  {/* Left Action for Mine (Quick Reply & Quote Reply) */}
+                  {/* Left Action for Mine (More, Copy, Quick Reply & Quote Reply) */}
                   {mine && (
                     <div className="hidden sm:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition shrink-0">
-                      {m.content && (
+                      <button
+                        type="button"
+                        onClick={(e) => openMsgMenu(m, { x: e.clientX, y: e.clientY })}
+                        className="p-1.5 text-muted-foreground hover:text-foreground rounded-full transition"
+                        title="Message actions"
+                        aria-label="Message actions"
+                      >
+                        <MoreHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                      {!deletedForEveryone && m.content && (
                         <button
                           type="button"
                           onClick={() => copyToClipboard(m.content || "", "Message")}
@@ -2917,9 +3083,44 @@ export default function ThreadPage() {
                     )}
                   </AnimatePresence>
 
-                  {/* Message Bubble - Grouped pill stack with smooth spring pop */}
+                  {/* Message Bubble - Grouped pill stack with long-press & right-click action menu */}
                   <div
-                    onDoubleClick={() => setActiveReactionMsgId((curr) => (curr === m.id ? null : m.id))}
+                    onDoubleClick={() => {
+                      if (!deletedForEveryone) {
+                        setActiveReactionMsgId((curr) => (curr === m.id ? null : m.id));
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      clearLongPress();
+                      openMsgMenu(m, { x: e.clientX, y: e.clientY });
+                    }}
+                    onTouchStart={(e) => {
+                      if (e.touches.length !== 1) return;
+                      const t = e.touches[0];
+                      clearLongPress();
+                      longPressStartRef.current = { x: t.clientX, y: t.clientY };
+                      longPressTimerRef.current = window.setTimeout(() => {
+                        longPressTimerRef.current = null;
+                        openMsgMenu(m, null);
+                      }, 480);
+                    }}
+                    onTouchMove={(e) => {
+                      if (!longPressStartRef.current || e.touches.length !== 1) {
+                        clearLongPress();
+                        return;
+                      }
+                      const t = e.touches[0];
+                      if (
+                        Math.abs(t.clientX - longPressStartRef.current.x) > 10 ||
+                        Math.abs(t.clientY - longPressStartRef.current.y) > 10
+                      ) {
+                        clearLongPress();
+                      }
+                    }}
+                    onTouchEnd={clearLongPress}
+                    onTouchCancel={clearLongPress}
                     className={`min-w-[84px] max-w-full overflow-hidden transition-all duration-200 border ${bubbleCorners} ${
                       mine
                         ? "dm-bubble-outgoing border-white/10"
@@ -2942,6 +3143,14 @@ export default function ThreadPage() {
                     )}
                     {isPrevSame && <div className="pt-1.5" />}
 
+                    {/* Deleted-for-everyone neutral placeholder */}
+                    {deletedForEveryone ? (
+                      <div className="px-4 py-2 flex items-center gap-2 text-xs italic opacity-70 select-none">
+                        <Ban className="w-3.5 h-3.5 shrink-0" />
+                        <span>{DELETED_MESSAGE_PLACEHOLDER}</span>
+                      </div>
+                    ) : (
+                    <>
                     {/* Media Render */}
                     {m.media_url && !mediaSrc(m.media_url) ? (
                       <div className="px-4 py-3 text-xs text-muted-foreground animate-pulse">Loading media…</div>
@@ -3058,13 +3267,19 @@ export default function ThreadPage() {
                       <div className="px-4 py-1.5 text-xs opacity-85">{getDisplayMediaCaption(m.content)}</div>
                     )}
 
-                    {/* Bottom Metadata: Read Status Indicator */}
+                    </>
+                    )}
+
+                    {/* Bottom Metadata: Edited Label & Read Status Indicator */}
                     <div
-                      className={`flex items-center justify-end gap-1 px-3 pb-1.5 text-[10px] ${
+                      className={`flex items-center justify-end gap-1.5 px-3 pb-1.5 text-[10px] ${
                         mine ? "text-snap/85" : "opacity-60"
                       }`}
                     >
-                      {mine && (
+                      {!deletedForEveryone && m.edited_at && (
+                        <span className="text-[9px] italic opacity-75">Edited</span>
+                      )}
+                      {mine && !deletedForEveryone && (
                         <span className="flex items-center gap-1">
                           {m.deliveryState === "failed" ? (
                             <>
@@ -3113,10 +3328,19 @@ export default function ThreadPage() {
                     </div>
                   </div>
 
-                  {/* Right Action for Peer (Quick Reply & Quote Reply & Copy) */}
+                  {/* Right Action for Peer (More, Copy, Quick Reply & Quote Reply) */}
                   {!mine && (
                     <div className="hidden sm:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition shrink-0">
-                      {m.content && (
+                      <button
+                        type="button"
+                        onClick={(e) => openMsgMenu(m, { x: e.clientX, y: e.clientY })}
+                        className="p-1.5 text-muted-foreground hover:text-foreground rounded-full transition"
+                        title="Message actions"
+                        aria-label="Message actions"
+                      >
+                        <MoreHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                      {!deletedForEveryone && m.content && (
                         <button
                           type="button"
                           onClick={() => copyToClipboard(m.content || "", "Message")}
@@ -3229,8 +3453,114 @@ export default function ThreadPage() {
         <div ref={endRef} />
       </div>
 
+      {/* Inline Edit Message Banner */}
+      {editingMsg && (
+        <div className="px-4 py-2.5 bg-card border-t border-snap/40 flex flex-col gap-2 text-xs z-30">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-snap font-bold text-[11px]">
+              <Pencil className="w-3.5 h-3.5 shrink-0" />
+              <span>Edit message</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingMsg(null);
+                setEditingText("");
+              }}
+              className="p-1 text-muted-foreground hover:text-foreground rounded-lg transition"
+              aria-label="Cancel editing"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!user || !userId || !editingMsg || savingEdit) return;
+              if (!canEditMessage(editingMsg, user.id)) {
+                toast.error("The 5-minute edit window has expired.");
+                setEditingMsg(null);
+                setEditingText("");
+                return;
+              }
+              const trimmed = editingText.trim();
+              if (!trimmed) {
+                toast.error("Message cannot be empty.");
+                return;
+              }
+              if (trimmed === (editingMsg.content || "").trim()) {
+                setEditingMsg(null);
+                setEditingText("");
+                return;
+              }
+              setSavingEdit(true);
+              const target = editingMsg;
+              const { data, error } = await editDmMessage({
+                messageId: target.id,
+                newContent: trimmed,
+                peerId: userId,
+                senderId: user.id,
+              });
+              setSavingEdit(false);
+              if (error) {
+                toast.error(error);
+                return;
+              }
+              const editedAt =
+                (data as { edited_at?: string } | null)?.edited_at || new Date().toISOString();
+              setMsgs((prev) =>
+                prev.map((row) =>
+                  row.id === target.id ? { ...row, content: trimmed, edited_at: editedAt } : row,
+                ),
+              );
+              setEditingMsg(null);
+              setEditingText("");
+              window.dispatchEvent(
+                new CustomEvent("flick:message-edited", {
+                  detail: { id: target.id, content: trimmed, edited_at: editedAt },
+                }),
+              );
+              toast.success("Message edited");
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              type="text"
+              autoFocus
+              value={editingText}
+              onChange={(e) => setEditingText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setEditingMsg(null);
+                  setEditingText("");
+                }
+              }}
+              placeholder="Update your message…"
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-secondary border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-snap"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setEditingMsg(null);
+                setEditingText("");
+              }}
+              className="px-3 py-2 rounded-xl bg-secondary hover:bg-secondary/80 text-xs font-semibold text-foreground transition shrink-0"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingEdit || !editingText.trim()}
+              className="px-3.5 py-2 rounded-xl bg-snap text-snap-foreground text-xs font-bold hover:brightness-105 disabled:opacity-50 transition shrink-0"
+            >
+              {savingEdit ? "Saving…" : "Save"}
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* Reply Quote Banner */}
-      {replyTo && (
+      {!editingMsg && replyTo && (
         <div className="px-4 py-2 bg-secondary/90 backdrop-blur border-t border-border flex items-center gap-2.5 text-xs">
           <div className="w-0.5 self-stretch rounded-full bg-snap shrink-0" />
           <div className="min-w-0 flex-1">
@@ -3542,6 +3872,98 @@ export default function ThreadPage() {
         )}
       </AnimatePresence>
 
+      <MessageActionMenu
+        message={contextMenuMsg}
+        anchor={contextMenuAnchor}
+        currentUserId={user?.id}
+        onClose={() => {
+          setContextMenuMsg(null);
+          setContextMenuAnchor(null);
+        }}
+        onReply={(target: ManageableMessageLike) => {
+          const full = msgs.find((row) => row.id === target.id);
+          if (full) {
+            setEditingMsg(null);
+            setReplyTo(full);
+            composerInputRef.current?.focus();
+          }
+        }}
+        onCopy={(target: ManageableMessageLike) => {
+          if (target.content) {
+            void copyToClipboard(target.content, "Message");
+          }
+        }}
+        onEdit={(target: ManageableMessageLike) => {
+          const full = msgs.find((row) => row.id === target.id);
+          if (!full || !canEditMessage(full, user?.id)) {
+            toast.error("The 5-minute edit window has expired.");
+            return;
+          }
+          setReplyTo(null);
+          setEditingMsg(full);
+          setEditingText(full.content || "");
+        }}
+        onDeleteForEveryone={async (target: ManageableMessageLike) => {
+          if (!user || !userId) return;
+          const res = await deleteDmMessageForEveryone({
+            messageId: target.id,
+            peerId: userId,
+            senderId: user.id,
+            previousMediaUrl: target.media_url,
+          });
+          if (res.error) {
+            toast.error(res.error);
+            return;
+          }
+          setMsgs((prev) =>
+            prev.map((row) =>
+              row.id === target.id
+                ? {
+                    ...row,
+                    content: null,
+                    media_url: null,
+                    media_type: null,
+                    reply_snippet: null,
+                    deleted_for_everyone_at: res.deletedAt || new Date().toISOString(),
+                    deleted_for_everyone_by: user.id,
+                  }
+                : row,
+            ),
+          );
+          if (editingMsg?.id === target.id) {
+            setEditingMsg(null);
+            setEditingText("");
+          }
+          window.dispatchEvent(
+            new CustomEvent("flick:message-deleted-everyone", {
+              detail: { id: target.id, deleted_for_everyone_at: res.deletedAt },
+            }),
+          );
+          toast.success("Message deleted for everyone");
+        }}
+        onDeleteForMe={async (target: ManageableMessageLike) => {
+          if (!user) return;
+          deletedForMeRef.current.add(target.id);
+          setMsgs((prev) => prev.filter((row) => row.id !== target.id));
+          if (editingMsg?.id === target.id) {
+            setEditingMsg(null);
+            setEditingText("");
+          }
+          const res = await deleteDmMessageForMe({
+            messageId: target.id,
+            userId: user.id,
+          });
+          if (res.error) {
+            toast.error(res.error);
+          } else {
+            toast.success("Deleted for you");
+          }
+          window.dispatchEvent(
+            new CustomEvent("flick:message-deleted-me", { detail: { id: target.id } }),
+          );
+        }}
+      />
+
       <ChatProfileSheet
         open={profileOpen}
         onClose={() => setProfileOpen(false)}
@@ -3566,29 +3988,6 @@ export default function ThreadPage() {
           setMsgs([]);
         }}
       />
-
-      {other && (
-        <ActiveCallModal
-          open={activeCall.open}
-          peer={other}
-          callType={activeCall.type}
-          callId={activeCall.callId}
-          isInitiator={true}
-          onClose={(durationSec) => {
-            setActiveCall((c) => ({ ...c, open: false, callId: undefined }));
-            if (durationSec && durationSec > 0 && user && userId) {
-              const mins = Math.floor(durationSec / 60);
-              const secs = durationSec % 60;
-              const durText = `${mins > 0 ? `${mins}m ` : ""}${secs}s`;
-              void supabase.from("messages").insert({
-                sender_id: user.id,
-                recipient_id: userId,
-                content: `📞 ${activeCall.type === "video" ? "Video" : "Voice"} call ended · ${durText}`,
-              });
-            }
-          }}
-        />
-      )}
 
       <MicPermissionModal
         open={micModalOpen}

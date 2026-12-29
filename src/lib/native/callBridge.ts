@@ -1,7 +1,10 @@
 /**
- * Typed bridge to Flick's native Android incoming-call & active-call service layer.
+ * Typed bridge to Flick's native Android incoming-call, active-call service,
+ * Picture-in-Picture (PiP), and audio-routing layer.
  * No-ops gracefully on web and desktop.
  */
+
+export type NativeAudioRoute = "earpiece" | "speaker" | "bluetooth" | "wired";
 
 export interface NativeCallActionPayload {
   action: "answer" | "decline" | "end";
@@ -24,8 +27,19 @@ interface FlickCallAndroidBridge {
     callType: string,
     callId: string,
     callerId: string,
+    connectedAtMs?: number,
   ) => void;
   stopActiveCallService?: () => void;
+  updateActiveCallService?: (
+    callerName: string,
+    callType: string,
+    connectedAtMs: number,
+  ) => void;
+  setCallPipEligible?: (eligible: boolean, isVideo: boolean) => void;
+  enterCallPipMode?: () => boolean;
+  isPipSupported?: () => boolean;
+  setCallAudioRoute?: (route: string) => boolean;
+  getAvailableAudioRoutes?: () => string;
 }
 
 function getCallBridge(): FlickCallAndroidBridge | null {
@@ -85,6 +99,7 @@ export function startNativeActiveCallService(params: {
   callType: "audio" | "video";
   callId: string;
   callerId: string;
+  connectedAtMs?: number;
 }): void {
   const bridge = getCallBridge();
   if (!bridge?.startActiveCallService) return;
@@ -94,6 +109,25 @@ export function startNativeActiveCallService(params: {
       params.callType || "audio",
       params.callId || "",
       params.callerId || "",
+      params.connectedAtMs || 0,
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+export function updateNativeActiveCallService(params: {
+  callerName: string;
+  callType: "audio" | "video";
+  connectedAtMs: number;
+}): void {
+  const bridge = getCallBridge();
+  if (!bridge?.updateActiveCallService) return;
+  try {
+    bridge.updateActiveCallService(
+      params.callerName || "Flick Call",
+      params.callType || "audio",
+      params.connectedAtMs || 0,
     );
   } catch {
     /* ignore */
@@ -108,4 +142,62 @@ export function stopNativeActiveCallService(): void {
   } catch {
     /* ignore */
   }
+}
+
+export function setNativeCallPipEligible(eligible: boolean, isVideo: boolean): void {
+  const bridge = getCallBridge();
+  if (!bridge?.setCallPipEligible) return;
+  try {
+    bridge.setCallPipEligible(eligible, isVideo);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function enterNativeCallPipMode(): boolean {
+  const bridge = getCallBridge();
+  if (!bridge?.enterCallPipMode) return false;
+  try {
+    return Boolean(bridge.enterCallPipMode());
+  } catch {
+    return false;
+  }
+}
+
+export function isNativePipSupported(): boolean {
+  const bridge = getCallBridge();
+  if (!bridge?.isPipSupported) return false;
+  try {
+    return Boolean(bridge.isPipSupported());
+  } catch {
+    return false;
+  }
+}
+
+export function setNativeCallAudioRoute(route: NativeAudioRoute): boolean {
+  const bridge = getCallBridge();
+  if (!bridge?.setCallAudioRoute) return false;
+  try {
+    return Boolean(bridge.setCallAudioRoute(route));
+  } catch {
+    return false;
+  }
+}
+
+export function getNativeAvailableAudioRoutes(): NativeAudioRoute[] {
+  const bridge = getCallBridge();
+  if (!bridge?.getAvailableAudioRoutes) return ["speaker"];
+  try {
+    const raw = bridge.getAvailableAudioRoutes();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.filter(
+        (r): r is NativeAudioRoute =>
+          r === "earpiece" || r === "speaker" || r === "bluetooth" || r === "wired",
+      );
+    }
+  } catch {
+    /* ignore */
+  }
+  return ["speaker", "earpiece"];
 }

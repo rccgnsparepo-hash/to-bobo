@@ -1,17 +1,20 @@
 package com.faratech.flick;
 
 import android.Manifest;
+import android.app.PictureInPictureParams;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.util.Rational;
 import android.view.View;
 import android.view.Window;
 import android.webkit.CookieManager;
@@ -40,6 +43,8 @@ public class MainActivity extends BridgeActivity {
     private FlickNetworkMonitor networkMonitor;
     private BroadcastReceiver syncSignalReceiver;
     private BroadcastReceiver callEventReceiver;
+    private volatile boolean callPipEligible = false;
+    private volatile boolean callPipIsVideo = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -258,6 +263,69 @@ public class MainActivity extends BridgeActivity {
             }
         } catch (Throwable ignored) {}
         dispatchJsEvent("window.dispatchEvent(new Event('flick:system-resume'));");
+    }
+
+    private boolean isPipFeatureAvailable() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+        try {
+            return getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void updateAutoPipParams() {
+        if (Build.VERSION.SDK_INT < 31 || !isPipFeatureAvailable()) return;
+        try {
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                .setAspectRatio(new Rational(9, 16))
+                .setAutoEnterEnabled(callPipEligible && callPipIsVideo);
+            setPictureInPictureParams(builder.build());
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean enterPipIfPossible() {
+        if (!isPipFeatureAvailable()) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(9, 16));
+                if (Build.VERSION.SDK_INT >= 31) {
+                    builder.setAutoEnterEnabled(callPipEligible && callPipIsVideo);
+                }
+                return enterPictureInPictureMode(builder.build());
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (callPipEligible && callPipIsVideo && Build.VERSION.SDK_INT < 31) {
+            enterPipIfPossible();
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        try {
+            View content = findViewById(android.R.id.content);
+            if (content != null) {
+                if (isInPictureInPictureMode) {
+                    content.setPadding(0, 0, 0, 0);
+                } else {
+                    ViewCompat.requestApplyInsets(content);
+                }
+            }
+        } catch (Throwable ignored) {}
+        dispatchJsEvent(
+            "window.dispatchEvent(new CustomEvent('flick:android-pip-changed',{detail:{inPip:" +
+            (isInPictureInPictureMode ? "true" : "false") + "}}));"
+        );
     }
 
     @Override
@@ -544,14 +612,78 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void startActiveCallService(String callerName, String callType, String callId, String callerId) {
+            startActiveCallService(callerName, callType, callId, callerId, 0L);
+        }
+
+        @JavascriptInterface
+        public void startActiveCallService(
+            String callerName,
+            String callType,
+            String callId,
+            String callerId,
+            long connectedAtMs
+        ) {
             runOnUiThread(() ->
-                FlickCallForegroundService.startSafely(getApplicationContext(), callerName, callType, callId, callerId)
+                FlickCallForegroundService.startSafely(
+                    getApplicationContext(),
+                    callerName,
+                    callType,
+                    callId,
+                    callerId,
+                    connectedAtMs
+                )
+            );
+        }
+
+        @JavascriptInterface
+        public void updateActiveCallService(String callerName, String callType, long connectedAtMs) {
+            runOnUiThread(() ->
+                FlickCallForegroundService.updateNotification(
+                    getApplicationContext(),
+                    callerName,
+                    callType,
+                    connectedAtMs
+                )
             );
         }
 
         @JavascriptInterface
         public void stopActiveCallService() {
-            runOnUiThread(() -> FlickCallForegroundService.stopSafely(getApplicationContext()));
+            callPipEligible = false;
+            callPipIsVideo = false;
+            runOnUiThread(() -> {
+                updateAutoPipParams();
+                FlickCallForegroundService.stopSafely(getApplicationContext());
+            });
+        }
+
+        @JavascriptInterface
+        public void setCallPipEligible(boolean eligible, boolean isVideo) {
+            callPipEligible = eligible;
+            callPipIsVideo = isVideo;
+            runOnUiThread(() -> updateAutoPipParams());
+        }
+
+        @JavascriptInterface
+        public boolean enterCallPipMode() {
+            if (!isPipFeatureAvailable()) return false;
+            runOnUiThread(() -> enterPipIfPossible());
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean isPipSupported() {
+            return isPipFeatureAvailable();
+        }
+
+        @JavascriptInterface
+        public boolean setCallAudioRoute(String route) {
+            return FlickCallForegroundService.setAudioRoute(getApplicationContext(), route);
+        }
+
+        @JavascriptInterface
+        public String getAvailableAudioRoutes() {
+            return FlickCallForegroundService.getAvailableAudioRoutesJson(getApplicationContext());
         }
 
         @JavascriptInterface

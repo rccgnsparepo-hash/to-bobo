@@ -399,7 +399,10 @@ export type Database = {
         Row: {
           content: string | null
           created_at: string
+          deleted_for_everyone_at: string | null
+          deleted_for_everyone_by: string | null
           delivered_at: string | null
+          edited_at: string | null
           expires_at: string | null
           id: string
           media_type: string | null
@@ -413,7 +416,10 @@ export type Database = {
         Insert: {
           content?: string | null
           created_at?: string
+          deleted_for_everyone_at?: string | null
+          deleted_for_everyone_by?: string | null
           delivered_at?: string | null
+          edited_at?: string | null
           expires_at?: string | null
           id?: string
           media_type?: string | null
@@ -427,7 +433,10 @@ export type Database = {
         Update: {
           content?: string | null
           created_at?: string
+          deleted_for_everyone_at?: string | null
+          deleted_for_everyone_by?: string | null
           delivered_at?: string | null
+          edited_at?: string | null
           expires_at?: string | null
           id?: string
           media_type?: string | null

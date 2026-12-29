@@ -16,8 +16,8 @@ import { triggerMediumHaptic } from "@/lib/haptics";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Avatar } from "@/components/Avatar";
-import { ActiveCallModal, type CallType } from "@/components/chat/ActiveCallModal";
-import { callService } from "@/lib/callService";
+import { type CallType } from "@/lib/callService";
+import { callSessionManager } from "@/lib/callSessionManager";
 import { ListRowSkeleton } from "@/components/ui/flick-skeletons";
 
 interface PeerProfile {
@@ -52,10 +52,6 @@ export function CallsView({ compact = false }: { compact?: boolean } = {}) {
   const [callHistory, setCallHistory] = useState<CallHistoryEntry[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [search, setSearch] = useState("");
-  const [activeCallPeer, setActiveCallPeer] = useState<PeerProfile | null>(null);
-  const [activeCallType, setActiveCallType] = useState<CallType>("video");
-  const [activeCallId, setActiveCallId] = useState<string | undefined>(undefined);
-  const [isCallModalOpen, setIsCallModalOpen] = useState(false);
 
   const loadCallHistory = useCallback(async () => {
     if (!user) return;
@@ -169,29 +165,21 @@ export function CallsView({ compact = false }: { compact?: boolean } = {}) {
   const handleStartCall = async (peer: PeerProfile, type: CallType) => {
     if (!user) return;
     void triggerMediumHaptic();
-    try {
-      const signal = await callService.initiateCall(
-        {
-          id: user.id,
-          name: profile?.display_name || "User",
-          handle: profile?.handle || "user",
-          avatarUrl: profile?.avatar_url,
-        },
-        {
-          id: peer.id,
-          name: peer.display_name,
-          handle: peer.handle,
-          avatarUrl: peer.avatar_url,
-        },
-        type
-      );
-      setActiveCallId(signal.callId);
-      setActiveCallPeer(peer);
-      setActiveCallType(type);
-      setIsCallModalOpen(true);
-    } catch {
-      toast.error("Unable to start call right now.");
-    }
+    await callSessionManager.startOutgoingCall(
+      {
+        id: user.id,
+        display_name: profile?.display_name || "User",
+        handle: profile?.handle || "user",
+        avatar_url: profile?.avatar_url,
+      },
+      {
+        id: peer.id,
+        display_name: peer.display_name,
+        handle: peer.handle,
+        avatar_url: peer.avatar_url,
+      },
+      type,
+    );
   };
 
   const filteredContacts = contacts.filter(
@@ -385,26 +373,6 @@ export function CallsView({ compact = false }: { compact?: boolean } = {}) {
             ))}
           </div>
         </div>
-
-        {/* Active Call Modal */}
-        {activeCallPeer && (
-          <ActiveCallModal
-            open={isCallModalOpen}
-            peer={activeCallPeer}
-            callType={activeCallType}
-            callId={activeCallId}
-            isInitiator={true}
-            onClose={(dur) => {
-              setIsCallModalOpen(false);
-              setActiveCallPeer(null);
-              setActiveCallId(undefined);
-              void loadCallHistory();
-              if (dur && dur > 0) {
-                toast(`Call duration: ${dur}s`);
-              }
-            }}
-          />
-        )}
       </div>
     );
   }
@@ -599,26 +567,6 @@ export function CallsView({ compact = false }: { compact?: boolean } = {}) {
           )}
         </div>
       </div>
-
-      {/* Active Call Modal */}
-      {activeCallPeer && (
-        <ActiveCallModal
-          open={isCallModalOpen}
-          peer={activeCallPeer}
-          callType={activeCallType}
-          callId={activeCallId}
-          isInitiator={true}
-          onClose={(dur) => {
-            setIsCallModalOpen(false);
-            setActiveCallPeer(null);
-            setActiveCallId(undefined);
-            void loadCallHistory();
-            if (dur && dur > 0) {
-              toast(`Call duration: ${dur}s`);
-            }
-          }}
-        />
-      )}
     </div>
   );
 }

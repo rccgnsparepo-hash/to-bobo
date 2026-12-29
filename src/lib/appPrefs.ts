@@ -290,6 +290,9 @@ export function isNotificationCategoryEnabled(kind: string): boolean {
     case "mention":
       return p.socialNotificationsEnabled && p.allowTags;
     case "news":
+    case "news_wire":
+    case "breaking":
+    case "institutional_news":
       return p.newsPopups;
     default:
       return true;

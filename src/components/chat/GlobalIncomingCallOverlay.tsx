@@ -6,28 +6,23 @@ import { Avatar } from "@/components/Avatar";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { callService, type CallSignal } from "@/lib/callService";
-import { ActiveCallModal } from "@/components/chat/ActiveCallModal";
+import { callSessionManager } from "@/lib/callSessionManager";
+import { PersistentCallOverlay } from "@/components/chat/PersistentCallOverlay";
 import { triggerSuccessHaptic, triggerLightHaptic } from "@/lib/haptics";
-import {
-  consumePendingNativeCallAction,
-  dismissNativeIncomingCall,
-  stopNativeActiveCallService,
-} from "@/lib/native/callBridge";
+import { consumePendingNativeCallAction } from "@/lib/native/callBridge";
 
 export function GlobalIncomingCallOverlay() {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const [incomingCall, setIncomingCall] = useState<CallSignal | null>(null);
   const [ringMuted, setRingMuted] = useState(false);
-  const [activeCallModal, setActiveCallModal] = useState<{
-    open: boolean;
-    peer: { id: string; handle: string; display_name: string; avatar_url: string | null };
-    callType: "audio" | "video";
-    callId: string;
-    isInitiator: boolean;
-  } | null>(null);
 
   const timeoutTimerRef = useRef<number | null>(null);
   const mutedRef = useRef<Set<string>>(new Set());
+  const profileRef = useRef(profile);
+
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
 
   useEffect(() => {
     if (!user) return;
@@ -65,11 +60,22 @@ export function GlobalIncomingCallOverlay() {
   useEffect(() => {
     if (!user) return;
 
+    const getActor = () => ({
+      id: user.id,
+      display_name: profileRef.current?.display_name || "Flick User",
+      handle: profileRef.current?.handle || "",
+      avatar_url: profileRef.current?.avatar_url ?? null,
+    });
+
     const onIncomingCall = (evt: Event) => {
       const signal = (evt as CustomEvent<CallSignal>).detail;
       if (!signal || signal.callerId === user.id) return;
       if (callService.isCallTerminated(signal.callId)) return;
       if (Date.now() - signal.createdAt > 40000) return;
+
+      // Prevent duplicate incoming call screen if already ringing or active for the same call
+      const currentSnap = callSessionManager.getSnapshot();
+      if (currentSnap.active && currentSnap.callId === signal.callId) return;
 
       const isPeerMuted = mutedRef.current.has(signal.callerId);
       setRingMuted(isPeerMuted);
@@ -99,13 +105,6 @@ export function GlobalIncomingCallOverlay() {
         }
         return current;
       });
-      setActiveCallModal((current) => {
-        if (current?.callId === p.callId) {
-          callService.stopRingtone();
-          return null;
-        }
-        return current;
-      });
     };
 
     const onMutePrefChanged = () => {
@@ -117,18 +116,10 @@ export function GlobalIncomingCallOverlay() {
       const pending = consumePendingNativeCallAction();
       if (!pending || !user) return;
       if (pending.action === "end") {
-        stopNativeActiveCallService();
-        setActiveCallModal((current) => {
-          if (current && (!pending.callId || current.callId === pending.callId)) {
-            void callService.endCall(current.callId, current.peer.id, 0, {
-              callType: current.callType,
-              currentUserId: user.id,
-              isInitiator: current.isInitiator,
-            });
-            return null;
-          }
-          return current;
-        });
+        const snap = callSessionManager.getSnapshot();
+        if (snap.active && (!pending.callId || snap.callId === pending.callId)) {
+          callSessionManager.endCallByUser();
+        }
         return;
       }
 
@@ -154,18 +145,7 @@ export function GlobalIncomingCallOverlay() {
         if (timeoutTimerRef.current) clearTimeout(timeoutTimerRef.current);
         setIncomingCall(null);
         void callService.answerCall(signal);
-        setActiveCallModal({
-          open: true,
-          peer: {
-            id: signal.callerId,
-            display_name: signal.callerName,
-            handle: signal.callerHandle,
-            avatar_url: signal.callerAvatar || null,
-          },
-          callType: signal.callType,
-          callId: signal.callId,
-          isInitiator: false,
-        });
+        callSessionManager.acceptIncomingCall(getActor(), signal);
       }
     };
 
@@ -193,7 +173,7 @@ export function GlobalIncomingCallOverlay() {
   }, [user]);
 
   const handleAccept = async () => {
-    if (!incomingCall) return;
+    if (!incomingCall || !user) return;
     if (timeoutTimerRef.current) clearTimeout(timeoutTimerRef.current);
     triggerSuccessHaptic();
 
@@ -201,18 +181,15 @@ export function GlobalIncomingCallOverlay() {
     setIncomingCall(null);
     await callService.answerCall(signal);
 
-    setActiveCallModal({
-      open: true,
-      peer: {
-        id: signal.callerId,
-        display_name: signal.callerName,
-        handle: signal.callerHandle,
-        avatar_url: signal.callerAvatar || null,
+    callSessionManager.acceptIncomingCall(
+      {
+        id: user.id,
+        display_name: profile?.display_name || "Flick User",
+        handle: profile?.handle || "",
+        avatar_url: profile?.avatar_url ?? null,
       },
-      callType: signal.callType,
-      callId: signal.callId,
-      isInitiator: false,
-    });
+      signal,
+    );
   };
 
   const handleDecline = async () => {
@@ -244,7 +221,6 @@ export function GlobalIncomingCallOverlay() {
                   transition={{ type: "spring", damping: 28, stiffness: 360 }}
                   className="pointer-events-auto w-full max-w-md rounded-[22px] bg-[#0e0f11]/98 border border-white/10 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] backdrop-blur-2xl overflow-hidden text-white"
                 >
-                  {/* Reference-inspired clean header */}
                   <div className="px-5 py-3 border-b border-white/[0.08] flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -275,7 +251,6 @@ export function GlobalIncomingCallOverlay() {
                     </div>
                   </div>
 
-                  {/* Reference-inspired horizontal caller row with rounded-square Red / Green actions */}
                   <div className="px-5 py-4 flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="relative shrink-0">
@@ -325,23 +300,11 @@ export function GlobalIncomingCallOverlay() {
               </div>
             )}
           </AnimatePresence>,
-          document.body
+          document.body,
         )}
 
-      {activeCallModal && (
-        <ActiveCallModal
-          open={activeCallModal.open}
-          peer={activeCallModal.peer}
-          callType={activeCallModal.callType}
-          callId={activeCallModal.callId}
-          isInitiator={activeCallModal.isInitiator}
-          onClose={() => {
-            dismissNativeIncomingCall(activeCallModal.callId);
-            stopNativeActiveCallService();
-            setActiveCallModal(null);
-          }}
-        />
-      )}
+      {/* Globally mounted persistent call overlay — survives ALL Flick route navigation */}
+      <PersistentCallOverlay />
     </>
   );
 }

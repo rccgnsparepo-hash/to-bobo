@@ -14,6 +14,7 @@ import {
   Palette,
   Camera,
   LayoutGrid,
+  Newspaper,
 } from "lucide-react";
 import { CommandPalette } from "./CommandPalette";
 import { FlickPostModal } from "./post/FlickPostModal";
@@ -410,12 +411,12 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => setNewsDrawerOpen(true)}
-            title="Institutional News Wire"
-            aria-label="Open Institutional News Drawer"
+            title="Official Bulletins Drawer"
+            aria-label="Open Official Bulletins Drawer"
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-secondary/70 hover:bg-secondary border border-border text-xs font-semibold text-foreground transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none cursor-pointer"
           >
             <Building2 className="w-3.5 h-3.5 text-snap shrink-0" />
-            <span>Wire</span>
+            <span>Bulletins</span>
             {formatNavBadge(unreadNews) && (
               <span className="font-mono text-[10px] font-bold text-snap tabular-nums">
                 {formatNavBadge(unreadNews)}
@@ -464,6 +465,30 @@ export function AppShell() {
           >
             <Compass className={`w-5 h-5 shrink-0 ${pathname.startsWith("/explore") && isStudio ? "text-snap" : ""}`} />
             <span className="hidden xl:inline">Explore</span>
+          </Link>
+
+          {/* 2b. News Wire */}
+          <Link
+            to="/news"
+            title="News Wire"
+            aria-label="News Wire"
+            className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition relative focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
+              pathname.startsWith("/news")
+                ? isGraffiti
+                  ? "graffiti-nav-active font-bold"
+                  : isStudio
+                    ? "text-foreground font-semibold bg-accent"
+                    : "bg-secondary font-semibold"
+                : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
+            }`}
+          >
+            <Newspaper className={`w-5 h-5 shrink-0 ${pathname.startsWith("/news") ? "text-snap" : ""}`} />
+            <span className="hidden xl:inline">News Wire</span>
+            {formatNavBadge(unreadNews) && (
+              <span className="hidden xl:inline ml-auto bg-snap text-snap-foreground text-[10px] font-bold rounded-full px-1.5 py-0.5 shadow-sm tabular-nums">
+                {formatNavBadge(unreadNews)}
+              </span>
+            )}
           </Link>
 
           {/* Classic Create button (in Studio, Create CTA lives in top bar like the reference) */}
@@ -801,20 +826,21 @@ export function AppShell() {
               >
                 <LayoutGrid className="w-5 h-5" />
               </Link>
-              <button
-                type="button"
-                onClick={() => setNewsDrawerOpen(true)}
-                className="relative w-10 h-10 rounded-full bg-secondary grid place-items-center focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"
-                aria-label="Institutional News Wire"
-                title="Institutional News Wire"
+              <Link
+                to="/news"
+                className={`relative w-10 h-10 rounded-full grid place-items-center transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
+                  pathname.startsWith("/news") ? "bg-snap text-snap-foreground" : "bg-secondary text-foreground"
+                }`}
+                aria-label="Flick News Wire"
+                title="Flick News Wire"
               >
-                <Building2 className="w-5 h-5 text-snap" />
+                <Newspaper className={`w-5 h-5 ${pathname.startsWith("/news") ? "text-snap-foreground" : "text-snap"}`} />
                 {formatNavBadge(unreadNews) && (
                   <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-snap text-snap-foreground text-[11px] font-bold grid place-items-center tabular-nums">
                     {formatNavBadge(unreadNews)}
                   </span>
                 )}
-              </button>
+              </Link>
               <button
                 onClick={() => setInboxOpen(true)}
                 className="relative w-10 h-10 rounded-full bg-secondary grid place-items-center focus-visible:ring-2 focus-visible:ring-snap focus:outline-none"

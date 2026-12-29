@@ -234,16 +234,34 @@ export function InstitutionalNewsDrawer({
 
       if (wasDuplicate) return;
 
-      // Only show edge slide-in banner if drawer is closed AND either user follows the category,
-      // user has not filtered out topics (no followed categories chosen yet), or it is Breaking.
-      const shouldToast =
-        !open &&
-        (incoming.urgency === "breaking" ||
-          followedCategories.length === 0 ||
-          followedCategories.includes(incoming.category));
+      const isRelevant =
+        incoming.urgency === "breaking" ||
+        followedCategories.length === 0 ||
+        followedCategories.includes(incoming.category);
 
-      if (shouldToast) {
-        setLiveBanner(incoming);
+      if (isRelevant) {
+        if (!open) {
+          setLiveBanner(incoming);
+        }
+        // Fire native push notification both in-app and outside the app
+        void import("@/lib/news").then(({ dispatchNewsWireAlert }) =>
+          dispatchNewsWireAlert(
+            {
+              id: incoming.id,
+              title: incoming.headline,
+              url: incoming.url,
+              source: `${incoming.institutionName} · ${incoming.categoryLabel}`,
+              wireTitle:
+                incoming.urgency === "breaking"
+                  ? `Breaking · ${incoming.institutionName}`
+                  : `${incoming.institutionName} Wire`,
+              targetPath: incoming.url,
+              image: incoming.author?.avatar_url ?? null,
+              summary: incoming.body,
+            },
+            { skipInAppBanner: true },
+          ),
+        );
       }
     },
     [open, followedCategories]

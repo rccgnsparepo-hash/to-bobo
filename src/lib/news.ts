@@ -197,10 +197,95 @@ export function readerPath(it: NewsItem) {
 const NEWS_DELIVERED_KEY = "flick:news_delivered_ids";
 const NEWS_INTERVAL_MS = 3.5 * 60 * 1000; // 3.5 minutes
 
+export function getNewsWireTitle(category: NewsItem["category"]): string {
+  if (category === "sports") return "Flick Sports Wire";
+  if (category === "nigeria") return "Nigeria Local Wire";
+  if (category === "tech") return "Flick Tech Wire";
+  return "Flick News Wire";
+}
+
+/**
+ * Triggers a News Wire alert BOTH in-app (notch banner + chime) AND as a native OS push
+ * (Android Capacitor news_v2 channel, Electron toast, or Web SW/Notification) whether the
+ * app is currently focused or backgrounded.
+ */
+export async function dispatchNewsWireAlert(
+  item: {
+    id: string;
+    title: string;
+    url: string;
+    source: string;
+    category?: NewsItem["category"];
+    image?: string | null;
+    summary?: string;
+    wireTitle?: string;
+    targetPath?: string;
+  },
+  options?: { force?: boolean; skipInAppBanner?: boolean },
+): Promise<{ deliveredNative: boolean; channel: string }> {
+  const { readAppPrefs } = await import("@/lib/appPrefs");
+  if (!options?.force && !readAppPrefs().newsPopups) {
+    return { deliveredNative: false, channel: "suppressed" };
+  }
+
+  const { triggerNotchNotification } = await import("@/lib/notchNotification");
+  const { notificationAudio } = await import("@/lib/notificationAudio");
+  const { sendSmartNativeNotification } = await import("@/lib/notifications/smartPush");
+
+  const wireTitle = item.wireTitle || getNewsWireTitle(item.category || "world");
+  const path =
+    item.targetPath ||
+    readerPath({
+      id: item.id,
+      title: item.title,
+      url: item.url,
+      source: item.source,
+      category: item.category || "world",
+      image: item.image ?? null,
+      ts: Date.now(),
+      summary: item.summary ?? "",
+    });
+
+  const isAppVisible =
+    typeof document !== "undefined" &&
+    document.visibilityState === "visible";
+
+  // 1. In-app sound + notch banner when app is open
+  if (isAppVisible) {
+    void notificationAudio.playNewsWirePushSound(0.9);
+    if (!options?.skipInAppBanner) {
+      triggerNotchNotification({
+        id: `news-wire-${item.id}`,
+        kind: "news",
+        title: wireTitle,
+        message: item.title,
+        url: path,
+        actor: { id: "news", handle: "news", display_name: item.source },
+      });
+    }
+  }
+
+  // 2. Native OS push notification (always triggered — both in-app and outside the app)
+  const nativeRes = await sendSmartNativeNotification({
+    kind: "news",
+    title: wireTitle,
+    body: item.title,
+    url: path,
+    tag: `news-wire-${item.id}`,
+    groupKey: "flick-news-wire",
+    icon: item.image || "/icon-192.png",
+    urgency: "critical",
+    forceEvenIfFocused: true,
+    silent: isAppVisible, // Avoid double audio when playNewsWirePushSound already played in-app
+  });
+
+  return { deliveredNative: nativeRes.delivered, channel: nativeRes.channel };
+}
+
 /**
  * Background News Notification Channel.
- * Automatically broadcasts breaking Sports, Nigeria Local, and global headlines.
- * Voice announcement speaks ONLY the header / headline summary as requested.
+ * Automatically broadcasts breaking Sports, Nigeria Local, and global headlines
+ * via BOTH in-app notch banners AND native push notifications.
  */
 export function startNewsNotificationChannel(): () => void {
   if (typeof window === "undefined") return () => {};
@@ -210,7 +295,9 @@ export function startNewsNotificationChannel(): () => void {
       let delivered = new Set<string>();
       try {
         delivered = new Set(JSON.parse(localStorage.getItem(NEWS_DELIVERED_KEY) ?? "[]"));
-      } catch {}
+      } catch {
+        /* ignore */
+      }
 
       // Rotate between Sports, Nigeria Local, and Tech wire
       const feeds = [fetchSportsNews, fetchNigeriaNews, fetchSportsNews, fetchHN];
@@ -225,40 +312,7 @@ export function startNewsNotificationChannel(): () => void {
       const arr = Array.from(delivered).slice(-60);
       localStorage.setItem(NEWS_DELIVERED_KEY, JSON.stringify(arr));
 
-      const { readAppPrefs } = await import("@/lib/appPrefs");
-      if (!readAppPrefs().newsPopups) {
-        return;
-      }
-
-      const { triggerNotchNotification } = await import("@/lib/notchNotification");
-      const { notificationAudio } = await import("@/lib/notificationAudio");
-
-      const isAppVisible =
-        typeof document !== "undefined" &&
-        document.visibilityState === "visible" &&
-        document.hasFocus();
-      if (!isAppVisible) {
-        // Background/closed/reboot delivery is owned by the server-side
-        // News Wire outbox -> OneSignal pipeline, not client setInterval timers.
-        return;
-      }
-
-      void notificationAudio.playNewsWirePushSound(0.95);
-
-      const wireTitle =
-        fresh.category === "sports"
-          ? "Flick Sports Wire"
-          : fresh.category === "nigeria"
-            ? "Nigeria Local Wire"
-            : "Flick News Wire";
-
-      triggerNotchNotification({
-        kind: "news",
-        title: wireTitle,
-        message: fresh.title,
-        url: readerPath(fresh),
-        actor: { id: "news", handle: "news", display_name: fresh.source },
-      });
+      await dispatchNewsWireAlert(fresh);
     } catch (e) {
       console.warn("[newsChannel] Fetch error:", e);
     }

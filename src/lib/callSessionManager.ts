@@ -1,0 +1,1235 @@
+/**
+ * Persistent Global Call Session Manager for Flick.
+ *
+ * Lives completely outside React components and route trees so an established
+ * audio or video call NEVER disconnects when the user:
+ *  - navigates away from a chat (Home, Explore, Profile, another thread, Settings)
+ *  - minimizes the call UI into the in-app floating window / bar
+ *  - switches apps or presses Home (entering native Android PiP for video calls)
+ *  - locks the phone screen (supported by native FlickCallForegroundService)
+ *  - experiences brief mobile network interruptions or Wi-Fi ↔ cellular switches
+ */
+
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { callService, type CallSignal, type CallType } from "@/lib/callService";
+import { soundEngine } from "@/lib/soundEngine";
+import { createLoopingAudio } from "@/lib/audioAssets";
+import {
+  CALL_AUDIO_CONSTRAINTS,
+  CALL_VIDEO_CONSTRAINTS,
+  getRtcConfiguration,
+} from "@/lib/webrtcConfig";
+import {
+  dismissNativeIncomingCall,
+  enterNativeCallPipMode,
+  getNativeAvailableAudioRoutes,
+  isNativePipSupported,
+  setNativeCallAudioRoute,
+  setNativeCallPipEligible,
+  startNativeActiveCallService,
+  stopNativeActiveCallService,
+  updateNativeActiveCallService,
+  type NativeAudioRoute,
+} from "@/lib/native/callBridge";
+
+export type CallSessionStatus =
+  | "idle"
+  | "initiating"
+  | "ringing"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "ended";
+
+export interface CallPeerInfo {
+  id: string;
+  handle: string;
+  display_name: string;
+  avatar_url: string | null;
+}
+
+export interface CallActorInfo {
+  id: string;
+  handle: string;
+  display_name: string;
+  avatar_url?: string | null;
+}
+
+export interface CallQuality {
+  level: "good" | "fair" | "poor";
+  rttMs: number | null;
+}
+
+export interface CallSessionSnapshot {
+  active: boolean;
+  callId: string | null;
+  conversationId: string | null;
+  callerId: string | null;
+  recipientId: string | null;
+  peer: CallPeerInfo | null;
+  callType: CallType;
+  isInitiator: boolean;
+  status: CallSessionStatus;
+  reconnecting: boolean;
+  connectionState: string;
+  connectedAt: number | null; // Authoritative Unix ms timestamp synchronized across both peers
+  endedAt: number | null;
+  micMuted: boolean;
+  videoOff: boolean;
+  speakerMuted: boolean;
+  audioRoute: NativeAudioRoute;
+  availableAudioRoutes: NativeAudioRoute[];
+  facingMode: "user" | "environment";
+  peerMicMuted: boolean;
+  peerVideoOff: boolean;
+  hasRemoteVideo: boolean;
+  quality: CallQuality | null;
+  minimized: boolean;
+  isFullscreen: boolean;
+  inAndroidPip: boolean;
+  pipSupported: boolean;
+  streamVersion: number; // Increments whenever local/remote MediaStreams change so UI re-binds video elements
+  endReason: string | null;
+}
+
+const INITIAL_SNAPSHOT: CallSessionSnapshot = {
+  active: false,
+  callId: null,
+  conversationId: null,
+  callerId: null,
+  recipientId: null,
+  peer: null,
+  callType: "audio",
+  isInitiator: true,
+  status: "idle",
+  reconnecting: false,
+  connectionState: "new",
+  connectedAt: null,
+  endedAt: null,
+  micMuted: false,
+  videoOff: true,
+  speakerMuted: false,
+  audioRoute: "speaker",
+  availableAudioRoutes: ["speaker", "earpiece"],
+  facingMode: "user",
+  peerMicMuted: false,
+  peerVideoOff: true,
+  hasRemoteVideo: false,
+  quality: null,
+  minimized: false,
+  isFullscreen: false,
+  inAndroidPip: false,
+  pipSupported: false,
+  streamVersion: 0,
+  endReason: null,
+};
+
+export function formatCallElapsed(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const s = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+class CallSessionManager {
+  private snap: CallSessionSnapshot = { ...INITIAL_SNAPSHOT };
+  private listeners = new Set<(s: CallSessionSnapshot) => void>();
+
+  private localStream: MediaStream | null = null;
+  private remoteStream: MediaStream | null = null;
+  private pc: RTCPeerConnection | null = null;
+  private channel: ReturnType<typeof supabase.channel> | null = null;
+  private channelReady = false;
+  private pendingCandidates: RTCIceCandidateInit[] = [];
+  private outgoingQueue: Array<{ event: string; payload: Record<string, unknown> }> = [];
+  private makingOffer = false;
+  private ignoreOffer = false;
+  private offerSent = false;
+  private endedFlag = false;
+  private currentUser: CallActorInfo | null = null;
+
+  private reconnectTimer: number | null = null;
+  private ringTimeout: number | null = null;
+  private hbInterval: number | null = null;
+  private statsInterval: number | null = null;
+  private ringbackAudio = createLoopingAudio("outgoingRingback", 0.45);
+  private ringbackPlaying = false;
+
+  private iceRestartAttempts = 0;
+  private lastPeerHeartbeat = 0;
+  private persistentAudioEl: HTMLAudioElement | null = null;
+  private globalListenersAttached = false;
+
+  constructor() {
+    if (typeof window !== "undefined") {
+      this.attachGlobalListeners();
+    }
+  }
+
+  private attachGlobalListeners(): void {
+    if (this.globalListenersAttached) return;
+    this.globalListenersAttached = true;
+
+    window.addEventListener("flick:call-signal-accepted", (evt) => {
+      const p = (evt as CustomEvent<{ callId?: string }>).detail;
+      if (this.snap.active && p?.callId && p.callId === this.snap.callId) {
+        this.lastPeerHeartbeat = Date.now();
+        if (this.snap.status === "ringing" || this.snap.status === "initiating") {
+          this.patch({ status: "connecting" });
+        }
+        if (this.snap.isInitiator) {
+          void this.createAndSendOffer();
+        }
+      }
+    });
+
+    window.addEventListener("flick:call-signal-declined", (evt) => {
+      const p = (evt as CustomEvent<{ callId?: string }>).detail;
+      if (this.snap.active && p?.callId && p.callId === this.snap.callId) {
+        soundEngine.play("call_disconnect");
+        this.terminate(false, "User was unavailable or declined the call.");
+      }
+    });
+
+    window.addEventListener("flick:call-signal-ended", (evt) => {
+      const p = (evt as CustomEvent<{ callId?: string }>).detail;
+      if (this.snap.active && p?.callId && p.callId === this.snap.callId) {
+        soundEngine.play("call_disconnect");
+        this.terminate(false, "Call ended by peer.");
+      }
+    });
+
+    window.addEventListener("flick:android-pip-changed", (evt) => {
+      const detail = (evt as CustomEvent<{ inPip?: boolean }>).detail;
+      const inPip = Boolean(detail?.inPip);
+      this.patch({ inAndroidPip: inPip });
+      // Re-kick video element binding after PiP transition without recreating tracks
+      this.patch({ streamVersion: this.snap.streamVersion + 1 });
+    });
+
+    // Network switching / recovery: Wi-Fi ↔ Mobile Data triggers seamless ICE restart
+    const onNetworkRecover = () => {
+      if (!this.snap.active || this.endedFlag) return;
+      if (this.pc && this.pc.connectionState !== "connected") {
+        this.attemptIceRestart(this.pc, true);
+      }
+      if (!this.channelReady && this.snap.callId) {
+        this.setupSignalingChannel(this.snap.callId);
+      }
+    };
+    window.addEventListener("online", onNetworkRecover);
+    window.addEventListener("flick:connectivity-restored", onNetworkRecover);
+
+    // When returning to foreground, sync media elements and heartbeat without ever ending the call
+    window.addEventListener("flick:system-resume", () => {
+      if (!this.snap.active || this.endedFlag) return;
+      this.lastPeerHeartbeat = Date.now();
+      this.patch({
+        inAndroidPip: false,
+        availableAudioRoutes: getNativeAvailableAudioRoutes(),
+        streamVersion: this.snap.streamVersion + 1,
+      });
+      this.ensurePersistentAudioPlayback();
+      if (this.pc && this.pc.connectionState === "failed") {
+        this.attemptIceRestart(this.pc, true);
+      }
+    });
+  }
+
+  private getPersistentAudioEl(): HTMLAudioElement | null {
+    if (typeof document === "undefined") return null;
+    if (!this.persistentAudioEl) {
+      const el = document.createElement("audio");
+      el.autoplay = true;
+      el.setAttribute("playsinline", "true");
+      el.style.display = "none";
+      document.body.appendChild(el);
+      this.persistentAudioEl = el;
+    }
+    return this.persistentAudioEl;
+  }
+
+  private ensurePersistentAudioPlayback(): void {
+    const audioEl = this.getPersistentAudioEl();
+    if (!audioEl || !this.remoteStream) return;
+    if (audioEl.srcObject !== this.remoteStream) {
+      audioEl.srcObject = this.remoteStream;
+    }
+    audioEl.muted = this.snap.speakerMuted;
+    void audioEl.play().catch(() => {});
+  }
+
+  public getSnapshot(): CallSessionSnapshot {
+    return this.snap;
+  }
+
+  public getLocalStream(): MediaStream | null {
+    return this.localStream;
+  }
+
+  public getRemoteStream(): MediaStream | null {
+    return this.remoteStream;
+  }
+
+  public getElapsedSeconds(): number {
+    if (!this.snap.connectedAt) return 0;
+    const end = this.snap.endedAt ?? Date.now();
+    return Math.max(0, Math.floor((end - this.snap.connectedAt) / 1000));
+  }
+
+  public subscribe(listener: (s: CallSessionSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.snap);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(): void {
+    const copy = this.snap;
+    this.listeners.forEach((fn) => {
+      try {
+        fn(copy);
+      } catch {
+        /* ignore subscriber errors */
+      }
+    });
+  }
+
+  private patch(partial: Partial<CallSessionSnapshot>): void {
+    this.snap = { ...this.snap, ...partial };
+    this.emit();
+    this.syncNativePipEligibility();
+  }
+
+  private syncNativePipEligibility(): void {
+    const eligible =
+      this.snap.active &&
+      this.snap.callType === "video" &&
+      (this.snap.status === "connected" ||
+        this.snap.status === "connecting" ||
+        this.snap.status === "reconnecting");
+    setNativeCallPipEligible(eligible, this.snap.callType === "video");
+  }
+
+  private stopRingback(): void {
+    if (this.ringbackPlaying) {
+      this.ringbackPlaying = false;
+      this.ringbackAudio.stop();
+    }
+  }
+
+  private startRingback(): void {
+    this.stopRingback();
+    if (!soundEngine.isSoundEnabled()) return;
+    this.ringbackPlaying = true;
+    void this.ringbackAudio.start(0.45);
+  }
+
+  public setMinimized(minimized: boolean): void {
+    if (!this.snap.active) return;
+    this.patch({ minimized, isFullscreen: minimized ? false : this.snap.isFullscreen });
+  }
+
+  public setFullscreen(isFullscreen: boolean): void {
+    if (!this.snap.active) return;
+    this.patch({ isFullscreen, minimized: false });
+  }
+
+  public requestAndroidPip(): boolean {
+    if (!this.snap.active || this.snap.callType !== "video") return false;
+    return enterNativeCallPipMode();
+  }
+
+  /**
+   * Initiate a new outgoing call managed globally outside any chat route.
+   */
+  public async startOutgoingCall(
+    caller: CallActorInfo,
+    peer: CallPeerInfo,
+    callType: CallType,
+  ): Promise<CallSignal | null> {
+    if (this.snap.active && this.snap.peer?.id === peer.id && this.snap.status !== "ended") {
+      // Returning to an existing call with the same peer — never create a duplicate!
+      this.patch({ minimized: false });
+      return callService.getActiveCall();
+    }
+    if (this.snap.active) {
+      this.terminate(true, undefined);
+    }
+
+    this.currentUser = caller;
+    this.resetInternalState();
+
+    let signal: CallSignal;
+    try {
+      signal = await callService.initiateCall(
+        {
+          id: caller.id,
+          name: caller.display_name || "User",
+          handle: caller.handle || "user",
+          avatarUrl: caller.avatar_url,
+        },
+        {
+          id: peer.id,
+          name: peer.display_name,
+          handle: peer.handle,
+          avatarUrl: peer.avatar_url,
+        },
+        callType,
+      );
+    } catch {
+      toast.error("Unable to start call right now.");
+      return null;
+    }
+
+    const conversationId = [caller.id, peer.id].sort().join(":");
+    const defaultRoute: NativeAudioRoute = callType === "video" ? "speaker" : "earpiece";
+    const routes = getNativeAvailableAudioRoutes();
+
+    this.patch({
+      ...INITIAL_SNAPSHOT,
+      active: true,
+      callId: signal.callId,
+      conversationId,
+      callerId: caller.id,
+      recipientId: peer.id,
+      peer,
+      callType,
+      isInitiator: true,
+      status: "ringing",
+      videoOff: callType === "audio",
+      peerVideoOff: callType === "audio",
+      audioRoute: routes.includes(defaultRoute) ? defaultRoute : routes[0] || "speaker",
+      availableAudioRoutes: routes,
+      pipSupported: isNativePipSupported(),
+    });
+
+    // Start Android active-call foreground service for OUTGOING calls too!
+    startNativeActiveCallService({
+      callerName: peer.display_name || peer.handle || "Flick Call",
+      callType,
+      callId: signal.callId,
+      callerId: peer.id,
+      connectedAtMs: 0,
+    });
+    setNativeCallAudioRoute(this.snap.audioRoute);
+
+    this.startRingback();
+    this.setupSignalingChannel(signal.callId);
+    this.startTimersAndWatchdogs();
+    void this.initLocalMedia(callType);
+
+    return signal;
+  }
+
+  /**
+   * Attach/join an accepted incoming call into the persistent global session.
+   */
+  public acceptIncomingCall(
+    currentUser: CallActorInfo,
+    signal: CallSignal,
+  ): void {
+    if (this.snap.active && this.snap.callId === signal.callId) {
+      this.patch({ minimized: false });
+      return;
+    }
+    if (this.snap.active) {
+      this.terminate(true, undefined);
+    }
+
+    this.currentUser = currentUser;
+    this.resetInternalState();
+
+    const peer: CallPeerInfo = {
+      id: signal.callerId,
+      display_name: signal.callerName,
+      handle: signal.callerHandle,
+      avatar_url: signal.callerAvatar || null,
+    };
+    const conversationId = [currentUser.id, peer.id].sort().join(":");
+    const defaultRoute: NativeAudioRoute = signal.callType === "video" ? "speaker" : "earpiece";
+    const routes = getNativeAvailableAudioRoutes();
+
+    this.patch({
+      ...INITIAL_SNAPSHOT,
+      active: true,
+      callId: signal.callId,
+      conversationId,
+      callerId: signal.callerId,
+      recipientId: currentUser.id,
+      peer,
+      callType: signal.callType,
+      isInitiator: false,
+      status: "connecting",
+      videoOff: signal.callType === "audio",
+      peerVideoOff: signal.callType === "audio",
+      audioRoute: routes.includes(defaultRoute) ? defaultRoute : routes[0] || "speaker",
+      availableAudioRoutes: routes,
+      pipSupported: isNativePipSupported(),
+    });
+
+    startNativeActiveCallService({
+      callerName: peer.display_name || peer.handle || "Flick Call",
+      callType: signal.callType,
+      callId: signal.callId,
+      callerId: peer.id,
+      connectedAtMs: 0,
+    });
+    setNativeCallAudioRoute(this.snap.audioRoute);
+
+    this.setupSignalingChannel(signal.callId);
+    this.startTimersAndWatchdogs();
+    void this.initLocalMedia(signal.callType);
+  }
+
+  private resetInternalState(): void {
+    this.endedFlag = false;
+    this.offerSent = false;
+    this.makingOffer = false;
+    this.ignoreOffer = false;
+    this.channelReady = false;
+    this.pendingCandidates = [];
+    this.outgoingQueue = [];
+    this.iceRestartAttempts = 0;
+    this.lastPeerHeartbeat = Date.now();
+  }
+
+  private sendOnChannel(event: string, payload: Record<string, unknown>): void {
+    if (!this.channel || !this.channelReady) {
+      if (this.outgoingQueue.length > 60) {
+        this.outgoingQueue.shift();
+      }
+      this.outgoingQueue.push({ event, payload });
+      return;
+    }
+    void this.channel.send({ type: "broadcast", event, payload });
+  }
+
+  private flushOutgoingQueue(): void {
+    if (!this.channel || !this.channelReady) return;
+    const queued = this.outgoingQueue;
+    this.outgoingQueue = [];
+    for (const msg of queued) {
+      void this.channel.send({ type: "broadcast", event: msg.event, payload: msg.payload });
+    }
+  }
+
+  private async flushPendingCandidates(pc: RTCPeerConnection): Promise<void> {
+    if (!pc.remoteDescription) return;
+    const queued = this.pendingCandidates;
+    this.pendingCandidates = [];
+    for (const c of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(c));
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  private attachRemoteStream(stream: MediaStream): void {
+    this.remoteStream = stream;
+
+    const syncVideoAvailability = () => {
+      const hasLiveVideo = stream
+        .getVideoTracks()
+        .some((t) => t.readyState === "live" && t.enabled && !t.muted);
+      const hasAnyVideoTrack = stream.getVideoTracks().some((t) => t.readyState === "live");
+      const nextCallType: CallType =
+        hasAnyVideoTrack && this.snap.callType === "audio" ? "video" : this.snap.callType;
+      this.patch({
+        hasRemoteVideo: hasLiveVideo,
+        callType: nextCallType,
+        peerVideoOff: hasAnyVideoTrack ? !hasLiveVideo : this.snap.peerVideoOff,
+        streamVersion: this.snap.streamVersion + 1,
+      });
+    };
+
+    stream.getVideoTracks().forEach((track) => {
+      track.onunmute = syncVideoAvailability;
+      track.onmute = syncVideoAvailability;
+      track.onended = syncVideoAvailability;
+    });
+
+    syncVideoAvailability();
+    this.ensurePersistentAudioPlayback();
+  }
+
+  private markConnected(remoteConnectedAt?: number): void {
+    if (this.endedFlag) return;
+    this.stopRingback();
+    if (this.reconnectTimer) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.iceRestartAttempts = 0;
+    this.lastPeerHeartbeat = Date.now();
+
+    // Use the earliest authoritative connection timestamp so BOTH peers show identical call duration
+    const now = Date.now();
+    let authoritativeConnectedAt = this.snap.connectedAt;
+    if (
+      typeof remoteConnectedAt === "number" &&
+      Number.isFinite(remoteConnectedAt) &&
+      remoteConnectedAt > 0 &&
+      Math.abs(now - remoteConnectedAt) < 1000 * 60 * 60 * 24
+    ) {
+      authoritativeConnectedAt =
+        authoritativeConnectedAt !== null
+          ? Math.min(authoritativeConnectedAt, remoteConnectedAt)
+          : remoteConnectedAt;
+    } else if (authoritativeConnectedAt === null) {
+      authoritativeConnectedAt = now;
+    }
+
+    const wasAlreadyConnected = this.snap.status === "connected";
+    this.patch({
+      status: "connected",
+      reconnecting: false,
+      connectionState: "connected",
+      connectedAt: authoritativeConnectedAt,
+    });
+
+    updateNativeActiveCallService({
+      callerName: this.snap.peer?.display_name || "Flick Call",
+      callType: this.snap.callType,
+      connectedAtMs: authoritativeConnectedAt,
+    });
+
+    if (!wasAlreadyConnected) {
+      soundEngine.play("call_connect");
+      this.sendOnChannel("call:connected", { connectedAt: authoritativeConnectedAt });
+    }
+  }
+
+  private attemptIceRestart(pc: RTCPeerConnection, force = false): void {
+    if (this.endedFlag) return;
+    if (!force && this.iceRestartAttempts >= 5) return;
+    this.iceRestartAttempts += 1;
+
+    this.patch({
+      reconnecting: true,
+      status: this.snap.connectedAt ? "reconnecting" : this.snap.status,
+      connectionState: pc.connectionState || "disconnected",
+    });
+
+    try {
+      pc.restartIce();
+    } catch {
+      /* ignore */
+    }
+
+    if (this.snap.isInitiator && pc.signalingState === "stable") {
+      const delayMs = this.iceRestartAttempts === 1 ? 250 : Math.min(4000, 900 * this.iceRestartAttempts);
+      window.setTimeout(() => {
+        if (this.endedFlag || this.pc !== pc) return;
+        if (pc.connectionState === "connected" || pc.iceConnectionState === "connected") return;
+        this.makingOffer = true;
+        void pc
+          .createOffer({ iceRestart: true })
+          .then(async (offer) => {
+            await pc.setLocalDescription(offer);
+            this.sendOnChannel("webrtc:offer", { sdp: pc.localDescription });
+          })
+          .catch(() => {})
+          .finally(() => {
+            this.makingOffer = false;
+          });
+      }, delayMs);
+    }
+
+    // Generous 30s grace window so Wi-Fi ↔ 4G/5G handoffs never kill an active call prematurely
+    if (!this.reconnectTimer) {
+      this.reconnectTimer = window.setTimeout(() => {
+        this.reconnectTimer = null;
+        if (
+          !this.endedFlag &&
+          this.pc &&
+          this.pc.connectionState !== "connected" &&
+          this.pc.iceConnectionState !== "connected" &&
+          this.pc.iceConnectionState !== "completed"
+        ) {
+          this.terminate(true, "Call lost — connection could not recover.");
+        }
+      }, 30_000);
+    }
+  }
+
+  private ensurePeerConnection(): RTCPeerConnection {
+    if (this.pc) return this.pc;
+    const pc = new RTCPeerConnection(getRtcConfiguration());
+
+    if (this.localStream) {
+      this.localStream.getTracks().forEach((track) => {
+        pc.addTrack(track, this.localStream!);
+      });
+    }
+
+    pc.onicecandidate = (evt) => {
+      if (evt.candidate) {
+        this.sendOnChannel("webrtc:ice-candidate", {
+          candidate: evt.candidate.toJSON(),
+        });
+      }
+    };
+
+    pc.ontrack = (evt) => {
+      const [stream] = evt.streams;
+      if (stream) {
+        this.attachRemoteStream(stream);
+      } else if (evt.track) {
+        const s = this.remoteStream || new MediaStream();
+        if (!s.getTracks().some((t) => t.id === evt.track.id)) {
+          s.addTrack(evt.track);
+        }
+        this.attachRemoteStream(s);
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      const iceState = pc.iceConnectionState;
+      if (iceState === "connected" || iceState === "completed") {
+        this.markConnected();
+      } else if (iceState === "disconnected" || iceState === "failed") {
+        this.attemptIceRestart(pc);
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      const state = pc.connectionState;
+      this.patch({ connectionState: state });
+      if (state === "connected") {
+        this.markConnected();
+      } else if (state === "disconnected") {
+        this.attemptIceRestart(pc);
+      } else if (state === "failed") {
+        if (this.iceRestartAttempts < 5) {
+          this.attemptIceRestart(pc);
+        } else if (!this.endedFlag) {
+          this.terminate(true, "Call connection failed.");
+        }
+      } else if (state === "closed" && !this.endedFlag) {
+        this.terminate(false, "Call connection closed.");
+      }
+    };
+
+    this.pc = pc;
+    return pc;
+  }
+
+  private async createAndSendOffer(): Promise<void> {
+    if (this.offerSent || this.endedFlag || this.makingOffer) return;
+    const pc = this.ensurePeerConnection();
+    this.offerSent = true;
+    this.makingOffer = true;
+    try {
+      const offer = await pc.createOffer();
+      if (pc.signalingState !== "stable") return;
+      await pc.setLocalDescription(offer);
+      this.sendOnChannel("webrtc:offer", { sdp: pc.localDescription });
+    } catch (err) {
+      this.offerSent = false;
+      console.warn("[CallSessionManager] Failed to create offer:", err);
+    } finally {
+      this.makingOffer = false;
+    }
+  }
+
+  private async initLocalMedia(callType: CallType): Promise<void> {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        toast.info("Microphone/camera not available on this device.");
+        return;
+      }
+      const wantVideo = callType === "video";
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: CALL_AUDIO_CONSTRAINTS,
+        video: wantVideo ? { ...CALL_VIDEO_CONSTRAINTS, facingMode: this.snap.facingMode } : false,
+      });
+
+      if (this.endedFlag) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      this.localStream = stream;
+      this.patch({ streamVersion: this.snap.streamVersion + 1 });
+
+      if (this.pc) {
+        stream.getTracks().forEach((track) => {
+          const exists = this.pc!.getSenders().some((s) => s.track?.kind === track.kind);
+          if (!exists) this.pc!.addTrack(track, stream);
+        });
+      }
+
+      if (!this.snap.isInitiator && this.channelReady && this.snap.peer) {
+        this.sendOnChannel("call:ready", { peerId: this.snap.peer.id });
+      }
+    } catch (err) {
+      console.warn("[CallSessionManager] Media permission error:", err);
+      toast.info("Microphone or camera permission not granted.");
+    }
+  }
+
+  private setupSignalingChannel(callId: string): void {
+    if (this.channel) {
+      void supabase.removeChannel(this.channel);
+      this.channel = null;
+    }
+    this.channelReady = false;
+
+    const ch = supabase.channel(`space:call:${callId}`, {
+      config: { broadcast: { ack: false, self: false } },
+    });
+
+    ch.on("broadcast", { event: "call:accepted" }, () => {
+      this.stopRingback();
+      this.lastPeerHeartbeat = Date.now();
+      if (this.snap.status === "ringing" || this.snap.status === "initiating") {
+        this.patch({ status: "connecting" });
+      }
+      if (this.snap.isInitiator) {
+        void this.createAndSendOffer();
+      }
+    })
+      .on("broadcast", { event: "call:ready" }, () => {
+        this.stopRingback();
+        if (this.snap.isInitiator) {
+          if (this.snap.status === "ringing" || this.snap.status === "initiating") {
+            this.patch({ status: "connecting" });
+          }
+          void this.createAndSendOffer();
+        }
+      })
+      .on("broadcast", { event: "call:connected" }, ({ payload }) => {
+        const ts = (payload as { connectedAt?: number })?.connectedAt;
+        if (this.pc && (this.pc.connectionState === "connected" || this.pc.iceConnectionState === "connected")) {
+          this.markConnected(ts);
+        } else if (typeof ts === "number" && this.snap.connectedAt === null) {
+          // Record authoritative timestamp only once media connects
+          this.patch({ connectedAt: ts });
+        }
+      })
+      .on("broadcast", { event: "webrtc:offer" }, async ({ payload }) => {
+        const sdp = (payload as { sdp?: RTCSessionDescriptionInit })?.sdp;
+        if (!sdp) return;
+        const pc = this.ensurePeerConnection();
+        const polite = !this.snap.isInitiator;
+        const offerCollision = this.makingOffer || pc.signalingState !== "stable";
+        this.ignoreOffer = !polite && offerCollision;
+        if (this.ignoreOffer) return;
+
+        try {
+          if (offerCollision && polite) {
+            await Promise.all([
+              pc.setLocalDescription({ type: "rollback" }),
+              pc.setRemoteDescription(new RTCSessionDescription(sdp)),
+            ]);
+          } else {
+            await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+          }
+          await this.flushPendingCandidates(pc);
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          this.sendOnChannel("webrtc:answer", { sdp: pc.localDescription });
+          this.lastPeerHeartbeat = Date.now();
+          if (pc.connectionState === "connected" || pc.iceConnectionState === "connected") {
+            this.markConnected();
+          }
+        } catch (err) {
+          console.warn("[CallSessionManager] Error handling offer:", err);
+        }
+      })
+      .on("broadcast", { event: "webrtc:answer" }, async ({ payload }) => {
+        const sdp = (payload as { sdp?: RTCSessionDescriptionInit })?.sdp;
+        if (!sdp || !this.pc || this.pc.signalingState !== "have-local-offer") return;
+        try {
+          await this.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+          await this.flushPendingCandidates(this.pc);
+          this.lastPeerHeartbeat = Date.now();
+        } catch (err) {
+          console.warn("[CallSessionManager] Error handling answer:", err);
+        }
+      })
+      .on("broadcast", { event: "webrtc:ice-candidate" }, async ({ payload }) => {
+        const candidate = (payload as { candidate?: RTCIceCandidateInit })?.candidate;
+        if (!candidate || this.ignoreOffer) return;
+        const pc = this.ensurePeerConnection();
+        if (pc.remoteDescription) {
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(candidate));
+          } catch {
+            /* ignore */
+          }
+        } else {
+          this.pendingCandidates.push(candidate);
+        }
+      })
+      .on("broadcast", { event: "call:media-state" }, ({ payload }) => {
+        const p = payload as { micMuted?: boolean; videoOff?: boolean; callType?: CallType };
+        this.lastPeerHeartbeat = Date.now();
+        const updates: Partial<CallSessionSnapshot> = {};
+        if (p.callType === "video") updates.callType = "video";
+        if (typeof p.micMuted === "boolean") updates.peerMicMuted = p.micMuted;
+        if (typeof p.videoOff === "boolean") {
+          updates.peerVideoOff = p.videoOff;
+          updates.hasRemoteVideo = !p.videoOff;
+          if (!p.videoOff && this.snap.callType === "audio") updates.callType = "video";
+        }
+        this.patch(updates);
+      })
+      .on("broadcast", { event: "call:ping" }, () => {
+        this.lastPeerHeartbeat = Date.now();
+        this.sendOnChannel("call:pong", { ts: Date.now() });
+      })
+      .on("broadcast", { event: "call:pong" }, () => {
+        this.lastPeerHeartbeat = Date.now();
+      })
+      .on("broadcast", { event: "call:declined" }, () => {
+        soundEngine.play("call_disconnect");
+        this.terminate(false, "User was unavailable or declined the call.");
+      })
+      .on("broadcast", { event: "call:ended" }, () => {
+        soundEngine.play("call_disconnect");
+        this.terminate(false, "Call ended by peer.");
+      })
+      .subscribe((subStatus) => {
+        if (subStatus === "SUBSCRIBED") {
+          this.channelReady = true;
+          this.flushOutgoingQueue();
+          if (!this.snap.isInitiator && this.snap.peer) {
+            this.sendOnChannel("call:ready", { peerId: this.snap.peer.id });
+          } else if (this.snap.status === "connecting" && !this.offerSent) {
+            void this.createAndSendOffer();
+          }
+        } else if (subStatus === "CLOSED" || subStatus === "CHANNEL_ERROR" || subStatus === "TIMED_OUT") {
+          this.channelReady = false;
+        }
+      });
+
+    this.channel = ch;
+  }
+
+  private startTimersAndWatchdogs(): void {
+    this.stopTimers();
+
+    this.lastPeerHeartbeat = Date.now();
+    this.hbInterval = window.setInterval(() => {
+      if (this.endedFlag || !this.snap.active) return;
+      if (this.snap.status === "connected" || this.snap.status === "connecting" || this.snap.status === "reconnecting") {
+        this.sendOnChannel("call:ping", { ts: Date.now() });
+        // Only treat call as dead if WebRTC ITSELF is NOT connected AND peer has been silent >35s
+        // This prevents background JS throttling on Android from killing a healthy ongoing call!
+        const rtcAlive =
+          this.pc &&
+          (this.pc.connectionState === "connected" ||
+            this.pc.iceConnectionState === "connected" ||
+            this.pc.iceConnectionState === "completed");
+        if (
+          !rtcAlive &&
+          this.snap.status === "connected" &&
+          Date.now() - this.lastPeerHeartbeat > 35_000
+        ) {
+          soundEngine.play("call_disconnect");
+          this.terminate(true, "Call ended — peer disconnected.");
+        }
+      }
+    }, 4000);
+
+    if (this.snap.isInitiator) {
+      this.ringTimeout = window.setTimeout(() => {
+        if (!this.endedFlag && this.snap.status === "ringing") {
+          soundEngine.play("call_disconnect");
+          this.terminate(true, "No answer.");
+        }
+      }, 42_000);
+    }
+
+    this.statsInterval = window.setInterval(() => {
+      void this.sampleQuality();
+    }, 3000);
+  }
+
+  private stopTimers(): void {
+    if (this.hbInterval !== null) {
+      window.clearInterval(this.hbInterval);
+      this.hbInterval = null;
+    }
+    if (this.ringTimeout !== null) {
+      window.clearTimeout(this.ringTimeout);
+      this.ringTimeout = null;
+    }
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.statsInterval !== null) {
+      window.clearInterval(this.statsInterval);
+      this.statsInterval = null;
+    }
+  }
+
+  private async sampleQuality(): Promise<void> {
+    if (!this.pc || this.snap.status !== "connected") {
+      if (this.snap.quality) this.patch({ quality: null });
+      return;
+    }
+    try {
+      const stats = await this.pc.getStats();
+      let rttSec: number | null = null;
+      let packetsLost = 0;
+      let packetsReceived = 0;
+      stats.forEach((report) => {
+        if (
+          report.type === "candidate-pair" &&
+          (report as RTCIceCandidatePairStats).state === "succeeded" &&
+          typeof (report as RTCIceCandidatePairStats).currentRoundTripTime === "number"
+        ) {
+          rttSec = (report as RTCIceCandidatePairStats).currentRoundTripTime!;
+        }
+        if (report.type === "inbound-rtp") {
+          const inbound = report as RTCInboundRtpStreamStats;
+          if (typeof inbound.packetsLost === "number") packetsLost += Math.max(0, inbound.packetsLost);
+          if (typeof inbound.packetsReceived === "number") packetsReceived += Math.max(0, inbound.packetsReceived);
+        }
+      });
+      const rttMs = rttSec !== null ? Math.round(rttSec * 1000) : null;
+      const total = packetsReceived + packetsLost;
+      const lossRatio = total > 0 ? packetsLost / total : 0;
+      const level: "good" | "fair" | "poor" =
+        lossRatio > 0.05 || (rttMs !== null && rttMs > 350)
+          ? "poor"
+          : lossRatio > 0.02 || (rttMs !== null && rttMs > 150)
+            ? "fair"
+            : "good";
+      this.patch({ quality: { level, rttMs } });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  public toggleMic(): void {
+    const nextMuted = !this.snap.micMuted;
+    this.localStream?.getAudioTracks().forEach((t) => {
+      t.enabled = !nextMuted;
+    });
+    this.patch({ micMuted: nextMuted });
+    this.sendOnChannel("call:media-state", {
+      micMuted: nextMuted,
+      videoOff: this.snap.videoOff,
+      callType: this.snap.callType,
+    });
+    toast.info(nextMuted ? "Microphone muted" : "Microphone unmuted");
+  }
+
+  public async toggleVideo(): Promise<void> {
+    const existingTrack = this.localStream?.getVideoTracks().find((t) => t.readyState === "live");
+    if (this.snap.callType === "audio" || !existingTrack) {
+      try {
+        const videoStream = await navigator.mediaDevices.getUserMedia({
+          video: { ...CALL_VIDEO_CONSTRAINTS, facingMode: this.snap.facingMode },
+        });
+        const [videoTrack] = videoStream.getVideoTracks();
+        if (!videoTrack) return;
+
+        if (!this.localStream) {
+          this.localStream = new MediaStream([videoTrack]);
+        } else {
+          this.localStream.addTrack(videoTrack);
+        }
+
+        if (this.pc) {
+          const existingSender = this.pc.getSenders().find((s) => s.track?.kind === "video");
+          if (existingSender) {
+            await existingSender.replaceTrack(videoTrack);
+          } else {
+            this.pc.addTrack(videoTrack, this.localStream);
+          }
+          if (this.pc.signalingState === "stable") {
+            this.makingOffer = true;
+            try {
+              const offer = await this.pc.createOffer();
+              await this.pc.setLocalDescription(offer);
+              this.sendOnChannel("webrtc:offer", { sdp: this.pc.localDescription });
+            } finally {
+              this.makingOffer = false;
+            }
+          }
+        }
+
+        this.patch({
+          callType: "video",
+          videoOff: false,
+          streamVersion: this.snap.streamVersion + 1,
+        });
+        this.sendOnChannel("call:media-state", {
+          micMuted: this.snap.micMuted,
+          videoOff: false,
+          callType: "video",
+        });
+        updateNativeActiveCallService({
+          callerName: this.snap.peer?.display_name || "Flick Call",
+          callType: "video",
+          connectedAtMs: this.snap.connectedAt || 0,
+        });
+        toast.success("Camera switched on");
+      } catch {
+        toast.error("Camera permission denied");
+      }
+    } else {
+      const nextVideoOff = !this.snap.videoOff;
+      this.localStream?.getVideoTracks().forEach((t) => {
+        t.enabled = !nextVideoOff;
+      });
+      this.patch({ videoOff: nextVideoOff, streamVersion: this.snap.streamVersion + 1 });
+      this.sendOnChannel("call:media-state", {
+        micMuted: this.snap.micMuted,
+        videoOff: nextVideoOff,
+        callType: "video",
+      });
+      toast.info(nextVideoOff ? "Video paused" : "Video enabled");
+    }
+  }
+
+  public async switchCamera(): Promise<void> {
+    if (!this.localStream || this.snap.videoOff) return;
+    const nextFacing = this.snap.facingMode === "user" ? "environment" : "user";
+    try {
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        video: { ...CALL_VIDEO_CONSTRAINTS, facingMode: { exact: nextFacing } },
+      });
+      const [newTrack] = newStream.getVideoTracks();
+      if (!newTrack) return;
+
+      const oldTracks = this.localStream.getVideoTracks();
+      oldTracks.forEach((t) => {
+        this.localStream?.removeTrack(t);
+        t.stop();
+      });
+      this.localStream.addTrack(newTrack);
+
+      const sender = this.pc?.getSenders().find((s) => s.track?.kind === "video");
+      if (sender) {
+        await sender.replaceTrack(newTrack);
+      }
+
+      this.patch({ facingMode: nextFacing, streamVersion: this.snap.streamVersion + 1 });
+      toast.info(nextFacing === "user" ? "Front camera" : "Back camera");
+    } catch {
+      toast.error("Could not switch camera on this device");
+    }
+  }
+
+  public toggleSpeakerMute(): void {
+    const nextMuted = !this.snap.speakerMuted;
+    this.patch({ speakerMuted: nextMuted });
+    if (this.persistentAudioEl) {
+      this.persistentAudioEl.muted = nextMuted;
+    }
+    toast.info(nextMuted ? "Audio muted" : "Audio unmuted");
+  }
+
+  public setAudioRoute(route: NativeAudioRoute): void {
+    setNativeCallAudioRoute(route);
+    this.patch({ audioRoute: route, speakerMuted: false });
+    if (this.persistentAudioEl) {
+      this.persistentAudioEl.muted = false;
+    }
+    const label =
+      route === "speaker"
+        ? "Speaker on"
+        : route === "bluetooth"
+          ? "Bluetooth audio"
+          : route === "wired"
+            ? "Wired headset"
+            : "Earpiece";
+    toast.info(label);
+  }
+
+  public endCallByUser(): void {
+    const sec = this.getElapsedSeconds();
+    soundEngine.play("call_disconnect");
+    this.terminate(true, sec > 0 ? `Call ended · ${formatCallElapsed(sec)}` : "Call ended");
+  }
+
+  public terminate(notifyRemote: boolean, toastText?: string): void {
+    if (this.endedFlag && !this.snap.active) return;
+    this.endedFlag = true;
+    const endedAt = Date.now();
+    const finalSec = this.snap.connectedAt
+      ? Math.max(0, Math.floor((endedAt - this.snap.connectedAt) / 1000))
+      : 0;
+    const callId = this.snap.callId;
+    const peerId = this.snap.peer?.id || "";
+    const callType = this.snap.callType;
+    const isInitiator = this.snap.isInitiator;
+
+    this.stopRingback();
+    this.stopTimers();
+    setNativeCallPipEligible(false, false);
+    if (callId) dismissNativeIncomingCall(callId);
+    stopNativeActiveCallService();
+
+    if (this.localStream) {
+      this.localStream.getTracks().forEach((t) => t.stop());
+      this.localStream = null;
+    }
+    if (this.remoteStream) {
+      this.remoteStream.getTracks().forEach((t) => t.stop());
+      this.remoteStream = null;
+    }
+    if (this.persistentAudioEl) {
+      this.persistentAudioEl.srcObject = null;
+    }
+    if (this.pc) {
+      try {
+        this.pc.onicecandidate = null;
+        this.pc.ontrack = null;
+        this.pc.onconnectionstatechange = null;
+        this.pc.oniceconnectionstatechange = null;
+        this.pc.close();
+      } catch {
+        /* ignore */
+      }
+      this.pc = null;
+    }
+    if (this.channel) {
+      void supabase.removeChannel(this.channel);
+      this.channel = null;
+    }
+    this.channelReady = false;
+    this.pendingCandidates = [];
+    this.outgoingQueue = [];
+
+    if (notifyRemote && callId && peerId) {
+      void callService.endCall(callId, peerId, finalSec, {
+        callType,
+        currentUserId: this.currentUser?.id,
+        isInitiator,
+        callerName: this.currentUser?.display_name || undefined,
+        callerHandle: this.currentUser?.handle || undefined,
+      });
+    } else {
+      callService.stopRingtone();
+    }
+
+    if (toastText) toast(toastText);
+    this.snap = { ...INITIAL_SNAPSHOT, endReason: toastText || null };
+    this.emit();
+  }
+}
+
+export const callSessionManager = new CallSessionManager();
+
+export function useCallSession(): CallSessionSnapshot {
+  const [snap, setSnap] = useState<CallSessionSnapshot>(() => callSessionManager.getSnapshot());
+  useEffect(() => callSessionManager.subscribe(setSnap), []);
+  return snap;
+}

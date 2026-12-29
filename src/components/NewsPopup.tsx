@@ -4,9 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Newspaper, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { fetchNews, readerPath, type NewsItem } from "@/lib/news";
+import { dispatchNewsWireAlert, fetchNews, readerPath, type NewsItem } from "@/lib/news";
 import { useAppPrefs } from "@/lib/appPrefs";
-import { notificationAudio } from "@/lib/notificationAudio";
 
 const SEEN_KEY = "flick:news-seen";
 
@@ -52,7 +51,7 @@ export function NewsPopup() {
     };
   }, [prefs.newsPopups]);
 
-  // Fire a headline on the configured cadence.
+  // Fire a headline on the configured cadence — both in-app banner AND native OS push.
   useEffect(() => {
     if (!prefs.newsPopups) return;
     const every = Math.max(10, prefs.newsIntervalSec) * 1000;
@@ -61,30 +60,15 @@ export function NewsPopup() {
       if (!next) return;
       markSeen(next.id);
 
-      if (document.visibilityState === "hidden") {
+      const isHidden = document.visibilityState === "hidden";
+      if (isHidden) {
         if (!prefs.newsExternal) return;
-        if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-        try {
-          const n = new Notification(next.title, {
-            body: next.source,
-            icon: next.image ?? "/favicon.svg",
-            tag: next.id,
-          });
-          n.onclick = () => {
-            window.focus();
-            window.dispatchEvent(
-              new CustomEvent("flick:push-navigate", { detail: { url: readerPath(next) } }),
-            );
-            n.close();
-          };
-        } catch {
-          /* noop */
-        }
+        void dispatchNewsWireAlert(next, { skipInAppBanner: true });
         return;
       }
 
       setItem(next);
-      void notificationAudio.playNewsWirePushSound(0.85);
+      void dispatchNewsWireAlert(next, { skipInAppBanner: true });
       if (hideTimer.current) window.clearTimeout(hideTimer.current);
       hideTimer.current = window.setTimeout(() => setItem(null), 7000);
     }, every);
