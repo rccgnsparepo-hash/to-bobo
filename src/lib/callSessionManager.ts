@@ -158,6 +158,8 @@ class CallSessionManager {
   private ringTimeout: number | null = null;
   private hbInterval: number | null = null;
   private statsInterval: number | null = null;
+  private readyRetryInterval: number | null = null;
+  private offerRetryInterval: number | null = null;
   private ringbackAudio = createLoopingAudio("outgoingRingback", 0.45);
   private ringbackPlaying = false;
 
@@ -552,19 +554,43 @@ class CallSessionManager {
       });
     };
 
+    stream.getAudioTracks().forEach((track) => {
+      track.onunmute = () => {
+        if (this.snap.status === "connecting" || this.snap.status === "reconnecting") {
+          this.markConnected();
+        }
+      };
+    });
+
     stream.getVideoTracks().forEach((track) => {
-      track.onunmute = syncVideoAvailability;
+      track.onunmute = () => {
+        syncVideoAvailability();
+        if (this.snap.status === "connecting" || this.snap.status === "reconnecting") {
+          this.markConnected();
+        }
+      };
       track.onmute = syncVideoAvailability;
       track.onended = syncVideoAvailability;
     });
 
     syncVideoAvailability();
     this.ensurePersistentAudioPlayback();
+    // If tracks are already live & unmuted (common on fast LAN / mobile handoff), mark connected immediately
+    const hasFlowingTrack = stream
+      .getTracks()
+      .some((t) => t.readyState === "live" && !t.muted);
+    if (
+      hasFlowingTrack &&
+      (this.snap.status === "connecting" || this.snap.status === "reconnecting")
+    ) {
+      this.markConnected();
+    }
   }
 
   private markConnected(remoteConnectedAt?: number): void {
     if (this.endedFlag) return;
     this.stopRingback();
+    this.stopHandshakeRetries();
     if (this.reconnectTimer) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -724,8 +750,77 @@ class CallSessionManager {
     return pc;
   }
 
+  private stopHandshakeRetries(): void {
+    if (this.readyRetryInterval !== null) {
+      window.clearInterval(this.readyRetryInterval);
+      this.readyRetryInterval = null;
+    }
+    if (this.offerRetryInterval !== null) {
+      window.clearInterval(this.offerRetryInterval);
+      this.offerRetryInterval = null;
+    }
+  }
+
+  private startReadyRetry(): void {
+    if (this.readyRetryInterval !== null || this.snap.isInitiator) return;
+    let attempts = 0;
+    this.readyRetryInterval = window.setInterval(() => {
+      attempts += 1;
+      if (
+        this.endedFlag ||
+        !this.snap.active ||
+        this.snap.status === "connected" ||
+        this.pc?.remoteDescription ||
+        attempts > 16
+      ) {
+        if (this.readyRetryInterval !== null) {
+          window.clearInterval(this.readyRetryInterval);
+          this.readyRetryInterval = null;
+        }
+        return;
+      }
+      if (this.channelReady && this.snap.peer) {
+        this.sendOnChannel("call:ready", { peerId: this.snap.peer.id });
+      }
+    }, 1400);
+  }
+
+  private startOfferRetry(): void {
+    if (this.offerRetryInterval !== null || !this.snap.isInitiator) return;
+    let attempts = 0;
+    this.offerRetryInterval = window.setInterval(() => {
+      attempts += 1;
+      if (
+        this.endedFlag ||
+        !this.snap.active ||
+        this.snap.status === "connected" ||
+        this.pc?.remoteDescription ||
+        attempts > 16
+      ) {
+        if (this.offerRetryInterval !== null) {
+          window.clearInterval(this.offerRetryInterval);
+          this.offerRetryInterval = null;
+        }
+        return;
+      }
+      if (this.channelReady && this.pc?.localDescription?.type === "offer") {
+        this.sendOnChannel("webrtc:offer", { sdp: this.pc.localDescription });
+      } else if (this.channelReady && !this.offerSent) {
+        void this.createAndSendOffer();
+      }
+    }, 1400);
+  }
+
   private async createAndSendOffer(): Promise<void> {
-    if (this.offerSent || this.endedFlag || this.makingOffer) return;
+    if (this.endedFlag || this.makingOffer) return;
+    if (this.offerSent) {
+      // Re-broadcast cached local offer if callee missed it before subscribing
+      if (this.pc?.localDescription?.type === "offer" && !this.pc.remoteDescription) {
+        this.sendOnChannel("webrtc:offer", { sdp: this.pc.localDescription });
+        this.startOfferRetry();
+      }
+      return;
+    }
     const pc = this.ensurePeerConnection();
     this.offerSent = true;
     this.makingOffer = true;
@@ -734,6 +829,7 @@ class CallSessionManager {
       if (pc.signalingState !== "stable") return;
       await pc.setLocalDescription(offer);
       this.sendOnChannel("webrtc:offer", { sdp: pc.localDescription });
+      this.startOfferRetry();
     } catch (err) {
       this.offerSent = false;
       console.warn("[CallSessionManager] Failed to create offer:", err);
@@ -838,6 +934,7 @@ class CallSessionManager {
           await this.flushPendingCandidates(pc);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
+          this.stopHandshakeRetries();
           this.sendOnChannel("webrtc:answer", { sdp: pc.localDescription });
           this.lastPeerHeartbeat = Date.now();
           if (pc.connectionState === "connected" || pc.iceConnectionState === "connected") {
@@ -852,6 +949,7 @@ class CallSessionManager {
         if (!sdp || !this.pc || this.pc.signalingState !== "have-local-offer") return;
         try {
           await this.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+          this.stopHandshakeRetries();
           await this.flushPendingCandidates(this.pc);
           this.lastPeerHeartbeat = Date.now();
         } catch (err) {
@@ -906,7 +1004,8 @@ class CallSessionManager {
           this.flushOutgoingQueue();
           if (!this.snap.isInitiator && this.snap.peer) {
             this.sendOnChannel("call:ready", { peerId: this.snap.peer.id });
-          } else if (this.snap.status === "connecting" && !this.offerSent) {
+            this.startReadyRetry();
+          } else if (this.snap.status === "connecting") {
             void this.createAndSendOffer();
           }
         } else if (subStatus === "CLOSED" || subStatus === "CHANNEL_ERROR" || subStatus === "TIMED_OUT") {
@@ -958,6 +1057,7 @@ class CallSessionManager {
   }
 
   private stopTimers(): void {
+    this.stopHandshakeRetries();
     if (this.hbInterval !== null) {
       window.clearInterval(this.hbInterval);
       this.hbInterval = null;

@@ -103,7 +103,9 @@ public class FlickNotificationServiceExtension implements INotificationServiceEx
             : null;
 
         if (livePayload == null) {
-            // Standard Flick push — let OneSignal display it normally with Flick's custom *_v2 channel & sound.
+            // Standard Flick push — enforce monochrome Flick small icon & accent color on-device,
+            // and enrich private DM notifications locally from non-PII metadata (sender_handle / media_type).
+            applyStandardFlickBrandingAndDmMetadata(notification, additionalData);
             return;
         }
 
@@ -121,6 +123,73 @@ public class FlickNotificationServiceExtension implements INotificationServiceEx
             handleLiveUpdate(livePayload, notification, nm, appCtx);
         } catch (Throwable t) {
             Log.w(TAG, "Failed to handle Live Update: " + t.getMessage());
+        }
+    }
+
+    private static void applyStandardFlickBrandingAndDmMetadata(
+        IDisplayableMutableNotification notification,
+        JSONObject additionalData
+    ) {
+        final String kind = optNonEmpty(additionalData, "kind", optNonEmpty(additionalData, "type", "")).toLowerCase();
+        final boolean isDm =
+            "message".equals(kind) ||
+            "dm".equals(kind) ||
+            "direct_message".equals(kind) ||
+            "group_message".equals(kind) ||
+            "message_reply".equals(kind) ||
+            "story_reply".equals(kind);
+
+        final String senderHandle = optNonEmpty(additionalData, "sender_handle", "").replaceFirst("^@+", "");
+        final String senderId = optNonEmpty(additionalData, "senderId", optNonEmpty(additionalData, "actorId", ""));
+        final String mediaType = optNonEmpty(additionalData, "media_type", "").toLowerCase();
+        final boolean isCameraFlick = additionalData != null && additionalData.optBoolean("is_camera_flick", false);
+
+        String dmTitleLocal = null;
+        String dmBodyLocal = null;
+        if (isDm) {
+            if (!senderHandle.isEmpty()) {
+                dmTitleLocal = "New message from @" + senderHandle;
+            } else if (!senderId.isEmpty()) {
+                String shortId = senderId.length() > 8 ? senderId.substring(0, 8) : senderId;
+                dmTitleLocal = "New message (" + shortId + ")";
+            } else {
+                dmTitleLocal = "New message on Flick";
+            }
+
+            if ("story_reply".equals(kind)) {
+                dmBodyLocal = "Replied to your story on Flick";
+            } else if (isCameraFlick || "flick".equals(mediaType)) {
+                dmBodyLocal = "Sent you a Flick";
+            } else if ("image".equals(mediaType)) {
+                dmBodyLocal = "Sent you a photo";
+            } else if ("video".equals(mediaType)) {
+                dmBodyLocal = "Sent you a video";
+            } else if ("audio".equals(mediaType)) {
+                dmBodyLocal = "Sent you a voice note";
+            } else if ("file".equals(mediaType)) {
+                dmBodyLocal = "Sent you a file";
+            } else {
+                dmBodyLocal = "Tap to read your message";
+            }
+        }
+
+        final String finalTitle = dmTitleLocal;
+        final String finalBody = dmBodyLocal;
+
+        try {
+            notification.setExtender(builder -> {
+                builder.setSmallIcon(R.drawable.ic_stat_onesignal_default);
+                builder.setColor(COLOR_ACCENT);
+                if (finalTitle != null) {
+                    builder.setContentTitle(finalTitle);
+                }
+                if (finalBody != null) {
+                    builder.setContentText(finalBody);
+                }
+                return builder;
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to apply Flick notification extender: " + t.getMessage());
         }
     }
 
@@ -275,7 +344,8 @@ public class FlickNotificationServiceExtension implements INotificationServiceEx
         )
             .setContentTitle(title)
             .setContentText(body)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_onesignal_default)
+            .setColor(COLOR_ACCENT)
             .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
             .setContentIntent(tapIntent)
             .setOngoing(true)
@@ -342,7 +412,8 @@ public class FlickNotificationServiceExtension implements INotificationServiceEx
         )
             .setContentTitle(title)
             .setContentText(body)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_onesignal_default)
+            .setColor(COLOR_ACCENT)
             .setContentIntent(tapIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

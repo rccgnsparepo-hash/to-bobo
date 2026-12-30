@@ -39,6 +39,7 @@ public final class FlickCallManager {
     public static final int MISSED_CALL_NOTIF_ID = 53002;
     public static final String ACTION_DISMISS_CALL_UI = "com.faratech.flick.ACTION_DISMISS_CALL_UI";
     public static final String ACTION_NATIVE_CALL_EVENT = "com.faratech.flick.ACTION_NATIVE_CALL_EVENT";
+    public static final String ACTION_INCOMING_CALL_POPUP = "com.faratech.flick.ACTION_INCOMING_CALL_POPUP";
 
     private static final String PREFS = "flick_call_state_v1";
     private static final String KEY_TERMINATED = "terminated_call_ids";
@@ -233,7 +234,8 @@ public final class FlickCallManager {
             appCtx,
             FlickNotificationChannels.CHANNEL_CALLS
         )
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_onesignal_default)
+            .setColor(android.graphics.Color.parseColor("#C5E863"))
             .setContentTitle(callerName)
             .setContentText(subtitle)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -241,7 +243,8 @@ public final class FlickCallManager {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setSilent(true) // Ringtone managed centrally by FlickCallManager to avoid double audio
+            .setOnlyAlertOnce(false)
+            .setVibrate(new long[] { 0, 500, 300, 500 })
             .setTimeoutAfter(remainingMs)
             .setContentIntent(fullScreenPi)
             .setFullScreenIntent(fullScreenPi, true);
@@ -261,6 +264,31 @@ public final class FlickCallManager {
             Notification notif = builder.build();
             notif.flags |= Notification.FLAG_INSISTENT;
             nm.notify(INCOMING_CALL_NOTIF_ID, notif);
+        }
+
+        // Notify running MainActivity immediately so in-app GlobalIncomingCallOverlay drops down
+        try {
+            Intent popup = new Intent(ACTION_INCOMING_CALL_POPUP);
+            popup.setPackage(appCtx.getPackageName());
+            popup.putExtra("call_id", callId);
+            popup.putExtra("call_type", callType);
+            popup.putExtra("caller_id", callerId);
+            popup.putExtra("caller_name", callerName);
+            popup.putExtra("caller_handle", callerHandle);
+            popup.putExtra("caller_avatar_url", callerAvatar);
+            popup.putExtra("created_at", now);
+            appCtx.sendBroadcast(popup);
+        } catch (Throwable ignored) {}
+
+        // Trigger full-screen IncomingCallActivity immediately if permitted (handles locked / background screen)
+        if (canUseFullScreenIntent(appCtx)) {
+            try {
+                android.os.PowerManager pm = (android.os.PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+                boolean screenOff = pm != null && !pm.isInteractive();
+                if (screenOff) {
+                    appCtx.startActivity(fullScreenIntent);
+                }
+            } catch (Throwable ignored) {}
         }
 
         startRingtoneAndVibration(appCtx);
@@ -357,7 +385,8 @@ public final class FlickCallManager {
                 appCtx,
                 FlickNotificationChannels.CHANNEL_CALLS
             )
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_onesignal_default)
+                .setColor(android.graphics.Color.parseColor("#C5E863"))
                 .setContentTitle(label)
                 .setContentText((callerName != null && !callerName.isEmpty() ? callerName : "Someone") + " tried to reach you")
                 .setAutoCancel(true)

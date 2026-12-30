@@ -67,6 +67,8 @@ const ALLOWED_DATA_KEYS = new Set<string>([
   "is_camera_flick",
   "recipient_id",
   "senderId",
+  "sender_handle",
+  "message_id",
   "actorId",
   "conversation_id",
   "reaction",
@@ -520,15 +522,10 @@ export async function handleNotifyMiddleware(
 
     // STRICT PRIVACY: Never forward raw private message bodies, attachments, tokens,
     // or user-authored titles into OneSignal (which stores headings/contents/name in its dashboard).
-    const allowSenderLabel = dataObj.show_sender_name === true;
+    // OneSignal always records "New message alert"; the Android NotificationServiceExtension
+    // enriches the local on-device tray alert using safe metadata (sender_handle, senderId, media_type).
     const title = isPrivateMessage
-      ? allowSenderLabel && actorName !== "Someone"
-        ? `New message from ${actorName}`.slice(0, 80)
-        : normalizedKind === "story_reply"
-          ? "Flick Story"
-          : dataObj.is_camera_flick === true
-            ? "New Flick"
-            : "New message"
+      ? "New message alert"
       : isCallSignal
         ? callEvent === "invite"
           ? `Incoming ${callType} call`
@@ -648,7 +645,7 @@ export async function handleNotifyMiddleware(
       android_sound:
         isLiveUpdate || (isCallSignal && callEvent !== "missed") ? undefined : policy.sound,
       ios_sound: isLiveUpdate ? undefined : `${policy.sound}.${policy.soundExt}`,
-      small_icon: "ic_launcher",
+      small_icon: "ic_stat_onesignal_default",
       large_icon:
         !isLiveUpdate && !isPrivateMessage && safeCallerAvatar ? safeCallerAvatar : undefined,
       android_accent_color: "FFC5E863",
@@ -716,6 +713,12 @@ export async function handleNotifyMiddleware(
               event_id: eventId,
               senderId:
                 actorId ?? (typeof safeDataExtras.senderId === "string" ? safeDataExtras.senderId : null),
+              sender_handle:
+                typeof body.actor?.handle === "string" && body.actor.handle.trim()
+                  ? body.actor.handle.trim().replace(/^@+/, "").slice(0, 48)
+                  : typeof safeDataExtras.sender_handle === "string"
+                    ? safeDataExtras.sender_handle.replace(/^@+/, "").slice(0, 48)
+                    : null,
               actorId,
               conversation_id:
                 typeof safeDataExtras.conversation_id === "string"

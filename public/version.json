@@ -3,13 +3,15 @@
   "build": 220,
   "releaseDate": "2026-10-24",
   "appName": "Flick",
-  "updateSource": "Cloud Service",
+  "updateSource": "https://itzflick.vercel.app",
+  "nativeVersionCode": 1,
+  "nativeVersionName": "1.0.0",
   "changelog": [
     "Offline auth resilience: staying signed in on app exit",
-    "In-app hot updates: update directly without reinstalling packages",
-    "Clean Notification Center: removed debug style switches",
-    "Big in-app push message banner with quick inline replies",
-    "Multi-tenant workspace isolation & 3D tilt cards",
-    "Fluid video-inspired morphing checkmark & success auth card"
+    "In-app OTA bundle updates: install UI/feature updates in a few MB without resending APKs",
+    "Direct in-app Android APK updates with SHA-256 verification inside Settings",
+    "Flick monochrome push icon & DM privacy protection",
+    "Heads-up incoming calls & improved call connection retries",
+    "Smart spacebar autocorrect, story reply deep links & bulk file send"
   ]
 }

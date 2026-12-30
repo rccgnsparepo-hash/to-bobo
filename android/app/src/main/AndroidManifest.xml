@@ -38,8 +38,9 @@
         </activity>
 
         <!-- Default small icon + channel + accent colour for push notifications -->
+        <meta-data android:name="com.onesignal.NotificationIcon.DEFAULT_SMALL_ICON" android:value="ic_stat_onesignal_default" />
         <meta-data android:name="com.onesignal.NotificationAccentColor.DEFAULT" android:value="FFC5E863" />
-        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@mipmap/ic_launcher" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_onesignal_default" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/colorAccent" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="messages_v2" />
         <meta-data
@@ -123,6 +124,8 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Enables in-app APK updates for direct/sideloaded distribution (not used on Play Store builds) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />

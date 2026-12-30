@@ -13,6 +13,7 @@ export interface FlickChatComposerProps {
   showEmojiPicker: boolean;
   onToggleEmojiPicker: () => void;
   onAttachFile: (file: File) => void;
+  onAttachFiles?: (files: File[]) => void;
   onCapturePhoto: (file: File) => void;
   onPasteImages?: (files: File[]) => void;
   hasPendingMedia?: boolean;
@@ -42,6 +43,7 @@ export const FlickChatComposer = memo(function FlickChatComposer({
   showEmojiPicker,
   onToggleEmojiPicker,
   onAttachFile,
+  onAttachFiles,
   onCapturePhoto,
   onPasteImages,
   hasPendingMedia = false,
@@ -80,10 +82,19 @@ export const FlickChatComposer = memo(function FlickChatComposer({
       <input
         ref={fileRef}
         type="file"
+        multiple
         hidden
         onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onAttachFile(file);
+          const list = e.target.files ? Array.from(e.target.files) : [];
+          if (list.length > 0) {
+            if (onAttachFiles && list.length > 1) {
+              onAttachFiles(list);
+            } else if (onAttachFiles) {
+              onAttachFiles(list);
+            } else {
+              list.forEach((f) => onAttachFile(f));
+            }
+          }
           e.target.value = "";
         }}
       />

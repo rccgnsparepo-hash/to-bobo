@@ -22,6 +22,7 @@ import {
   BellOff,
   Layers,
   LayoutList,
+  Users,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -48,6 +49,8 @@ import {
   fetchDeletedForMeIds,
   isMessageDeletedForEveryone,
 } from "@/lib/messageActions";
+import { CreateGroupModal } from "@/components/chat/CreateGroupModal";
+import { listLocalGroups, type LocalGroupRecord } from "@/lib/localDb";
 
 type Profile = {
   id: string;
@@ -137,8 +140,14 @@ export default function MessagesPage() {
   // Modals state
   const [showAddFriendModal, setShowAddFriendModal] = useState(false);
   const [showNewChatModal, setShowNewChatModal] = useState(false);
+  const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
+  const [localGroups, setLocalGroups] = useState<LocalGroupRecord[]>([]);
   const [newChatSearch, setNewChatSearch] = useState("");
   const [allDbProfiles, setAllDbProfiles] = useState<Profile[]>([]);
+
+  useEffect(() => {
+    void listLocalGroups().then((items) => setLocalGroups(items));
+  }, []);
 
   const storiesContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -801,8 +810,18 @@ export default function MessagesPage() {
               </span>
             </div>
 
-            {/* Right Action Icons: Add Friends & New Chat */}
+            {/* Right Action Icons: Create Group, Add Friends & New Chat */}
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCreateGroupModal(true)}
+                className="relative p-2.5 rounded-full bg-secondary/80 hover:bg-secondary text-foreground hover:text-snap transition cursor-pointer"
+                title="Create Group"
+                aria-label="Create Group"
+              >
+                <Users className="w-5 h-5" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => setShowAddFriendModal(true)}
@@ -914,6 +933,27 @@ export default function MessagesPage() {
           </div>
         ) : (
         <>
+
+        {/* Local Groups Strip (Snapchat-style foundation ready for custom group UI) */}
+        {localGroups.length > 0 && (
+          <div className="px-3 py-2 border-b border-border bg-secondary/20 flex items-center gap-2 overflow-x-auto no-scrollbar">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground shrink-0">
+              Groups
+            </span>
+            {localGroups.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => toast.info(`${g.name} · ${g.memberIds.length} members saved`)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-card border border-border hover:border-snap/50 text-xs font-semibold text-foreground shrink-0 transition"
+              >
+                <span>{g.avatarEmoji || "🔥"}</span>
+                <span className="truncate max-w-[120px]">{g.name}</span>
+                <span className="text-[10px] text-muted-foreground">{g.memberIds.length}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Real Stories Horizontal Tray */}
         <div className="relative px-3 py-2.5 border-b border-border bg-background">
@@ -1651,6 +1691,12 @@ export default function MessagesPage() {
           </div>
         )}
       </AnimatePresence>
+
+      <CreateGroupModal
+        open={showCreateGroupModal}
+        onClose={() => setShowCreateGroupModal(false)}
+        onCreated={(group) => setLocalGroups((prev) => [group, ...prev])}
+      />
     </div>
   );
 }

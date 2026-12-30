@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Copy, Pencil, Reply, Trash2, UserX, AlertTriangle, Clock } from "lucide-react";
+import { Copy, Forward, Pencil, Reply, Trash2, UserX, AlertTriangle, Clock } from "lucide-react";
 import {
   canDeleteForEveryone,
   canEditMessage,
@@ -17,6 +17,7 @@ export interface MessageActionMenuProps {
   onClose: () => void;
   onReply: (msg: ManageableMessageLike) => void;
   onCopy: (msg: ManageableMessageLike) => void;
+  onForward?: (msg: ManageableMessageLike) => void;
   onEdit: (msg: ManageableMessageLike) => void;
   onDeleteForEveryone: (msg: ManageableMessageLike) => void;
   onDeleteForMe: (msg: ManageableMessageLike) => void;
@@ -36,16 +37,21 @@ export function MessageActionMenu({
   onClose,
   onReply,
   onCopy,
+  onForward,
   onEdit,
   onDeleteForEveryone,
   onDeleteForMe,
 }: MessageActionMenuProps) {
   const [confirmEveryone, setConfirmEveryone] = useState(false);
   const [, setTick] = useState(0);
+  const openedAtRef = useRef(0);
 
   useEffect(() => {
     setConfirmEveryone(false);
-  }, [message?.id]);
+    if (message) {
+      openedAtRef.current = Date.now();
+    }
+  }, [message?.id, message]);
 
   // Live 1-second tick while menu is open so Edit / Delete-for-everyone automatically vanish at 5:00
   useEffect(() => {
@@ -102,9 +108,15 @@ export function MessageActionMenu({
       {message && (
         <div
           className="fixed inset-0 z-[10050]"
-          onClick={onClose}
+          onClick={(e) => {
+            if (e.target !== e.currentTarget) return;
+            // Ignore synthetic click emitted right after mobile long-press finger release
+            if (Date.now() - openedAtRef.current < 450) return;
+            onClose();
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
+            if (Date.now() - openedAtRef.current < 450) return;
             onClose();
           }}
         >
@@ -112,6 +124,11 @@ export function MessageActionMenu({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (Date.now() - openedAtRef.current < 450) return;
+              onClose();
+            }}
             className="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
           />
 
@@ -224,6 +241,21 @@ export function MessageActionMenu({
                   >
                     <Copy className="w-4 h-4 text-white/75" />
                     <span>Copy</span>
+                  </button>
+                )}
+
+                {onForward && !isDeleted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = message;
+                      onClose();
+                      onForward(target);
+                    }}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.08] active:bg-white/[0.12] text-sm font-medium text-white transition text-left"
+                  >
+                    <Forward className="w-4 h-4 text-white/75" />
+                    <span>Forward</span>
                   </button>
                 )}
 

@@ -477,7 +477,7 @@ export async function sendSmartNativeNotification(
             id: Math.floor(Math.random() * 1000000),
             channelId,
             sound: channelSound,
-            smallIcon: "ic_launcher",
+            smallIcon: "ic_stat_onesignal_default",
             actionTypeId: isDm ? "FLICK_DM_REPLY" : undefined,
             extra: { url: targetUrl, senderId: senderIdFromUrl, kind },
           },

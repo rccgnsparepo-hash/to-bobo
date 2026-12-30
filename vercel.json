@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build:ota",
   "functions": {
     "api/gemini/*.ts": {
       "maxDuration": 30
@@ -26,6 +27,20 @@
       ]
     },
     {
+      "source": "/ota/manifest.json",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate, max-age=0" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    },
+    {
+      "source": "/ota/(.*)\\.zip",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    },
+    {
       "source": "/push/onesignal/(.*)",
       "headers": [
         { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate, max-age=0" },
@@ -42,6 +57,6 @@
     }
   ],
   "rewrites": [
-    { "source": "/((?!api/.*|version\\.json$).*)", "destination": "/index.html" }
+    { "source": "/((?!api/.*|ota/.*|version\\.json$).*)", "destination": "/index.html" }
   ]
 }

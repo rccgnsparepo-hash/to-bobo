@@ -52,6 +52,7 @@ export default function HomePage() {
   const { isStudio } = useUiTheme();
   const [searchParams, setSearchParams] = useSearchParams();
   const targetPostId = searchParams.get("post") || searchParams.get("p");
+  const targetStoryId = searchParams.get("story");
   const tabParam = searchParams.get("tab");
   const catParam = searchParams.get("cat");
   const {
@@ -122,6 +123,75 @@ export default function HomePage() {
       }
     }
   }, [tabParam, catParam, newsCategories, setHomeCategoryFilter]);
+
+  // Deep-link from DM Story Reply cards: /?story=<storyId>
+  useEffect(() => {
+    if (!targetStoryId) return;
+    let alive = true;
+    const openDeepLinkedStory = async () => {
+      try {
+        const { data } = await supabase
+          .from("stories")
+          .select("id, author_id, image_url, media_type, caption, created_at, expires_at, author:profiles!stories_author_id_fkey (id, handle, display_name, avatar_url)")
+          .eq("id", targetStoryId)
+          .maybeSingle();
+        if (!alive || !data) {
+          if (alive) toast.info("That story is no longer available");
+          return;
+        }
+        const row = data as unknown as {
+          id: string;
+          author_id: string;
+          image_url: string;
+          media_type: string | null;
+          caption: string | null;
+          created_at: string;
+          expires_at: string;
+          author: { id: string; handle: string; display_name: string; avatar_url: string | null } | null;
+        };
+        if (new Date(row.expires_at).getTime() <= Date.now()) {
+          toast.info("This story has expired");
+          return;
+        }
+        const author = row.author || {
+          id: row.author_id,
+          handle: "user",
+          display_name: "Flick User",
+          avatar_url: null,
+        };
+        setViewer({
+          groups: [
+            {
+              author,
+              segments: [
+                {
+                  id: row.id,
+                  author_id: row.author_id,
+                  image_url: row.image_url,
+                  media_type: row.media_type === "video" ? "video" : "image",
+                  caption: row.caption,
+                  created_at: row.created_at,
+                  expires_at: row.expires_at,
+                },
+              ],
+            },
+          ],
+          index: 0,
+        });
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete("story");
+          return next;
+        }, { replace: true });
+      } catch {
+        /* ignore */
+      }
+    };
+    void openDeepLinkedStory();
+    return () => {
+      alive = false;
+    };
+  }, [targetStoryId, setSearchParams]);
   const [query, setQuery] = useState("");
   useEffect(() => {
     const onStudioSearch = (e: Event) => {

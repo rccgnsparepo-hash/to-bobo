@@ -6,7 +6,43 @@ declare const __FLICK_BUILD_ID__: string | undefined;
 
 export type AppPlatformLabel = "Web App" | "Android APK" | "Windows EXE";
 
-export type InlineUpdateState = "idle" | "checking" | "staging" | "ready" | "applying" | "updated";
+export type InlineUpdateState =
+  | "idle"
+  | "checking"
+  | "staging"
+  | "downloading"
+  | "ready"
+  | "applying"
+  | "updated"
+  | "error";
+
+export type UpdateKind = "none" | "ota-reload" | "sw-waiting" | "native-ota-zip" | "native-apk";
+
+export type NativeAppUpdateInfo = {
+  available: boolean;
+  versionCode: number;
+  versionName: string;
+  activeOtaBuildId: string;
+  activeOtaVersion: string;
+  stagedOtaBuildId: string;
+  stagedOtaVersion: string;
+  badOtaBuildId: string;
+  usingOtaBundle: boolean;
+  canRequestInstalls: boolean;
+  otaDownloading: boolean;
+  apkDownloading: boolean;
+  lastError: string;
+};
+
+export type NativeProgressEvent = {
+  stage: string;
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  buildId: string;
+  version: string;
+  error: string;
+};
 
 export type AppUpdateInfo = {
   currentVersion: string;
@@ -14,13 +50,26 @@ export type AppUpdateInfo = {
   latestVersion: string;
   latestBuildId: string;
   hasUpdate: boolean;
-  updateKind: "none" | "ota-reload" | "sw-waiting";
+  hasNativeApkUpdate?: boolean;
+  nativeBridgeMissing?: boolean;
+  otaPendingPublish?: boolean;
+  updateKind: UpdateKind;
   platform: AppPlatformLabel;
   releaseDate?: string;
   builtAt?: string;
   changelog?: string[];
   source: string;
   checkedAt: number;
+  otaUrl?: string;
+  otaSha256?: string;
+  otaBuildId?: string;
+  otaSizeMb?: number;
+  nativeVersionCode?: number;
+  latestNativeVersionCode?: number;
+  latestNativeVersionName?: string;
+  apkUrl?: string;
+  apkSha256?: string;
+  apkSizeMb?: number;
 };
 
 export type SyncLogLevel = "info" | "stream" | "patch" | "verify" | "success" | "warn";
@@ -63,6 +112,16 @@ export const SYNC_MODULES_LIST: Omit<SyncModule, "status" | "progress">[] = [
   { id: "mod-14", name: "hot-reload-virtual-dom-injector.js", size: "136 KB", category: "core" },
 ];
 
+type FlickAndroidOtaBridge = {
+  getAppUpdateNativeInfo?: () => string;
+  confirmOtaBundleHealthy?: () => void;
+  downloadAndStageOta?: (url: string, sha256: string, buildId: string, version: string) => void;
+  applyStagedOta?: () => boolean;
+  resetOtaToBundled?: () => boolean;
+  downloadAndInstallApk?: (url: string, sha256: string, versionName: string) => void;
+  openInstallUnknownAppsSettings?: () => void;
+};
+
 const CURRENT_VERSION =
   typeof __FLICK_APP_VERSION__ !== "undefined" && __FLICK_APP_VERSION__
     ? __FLICK_APP_VERSION__
@@ -79,13 +138,149 @@ const LAST_CHECK_KEY = "flick:last_update_check";
 const AUTO_INLINE_KEY = "flick:auto_inline_updates";
 const LAST_APPLIED_BUILD_KEY = "flick:last_applied_build_id";
 const RETURN_STATE_KEY = "flick:inline_update_return";
-const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000; // Gentle 10-minute background check
+const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 export const UPDATE_EVENT = "flick:update-available";
 export const UPDATE_STATE_EVENT = "flick:update-state";
+export const OTA_PROGRESS_EVENT = "flick:ota-progress";
+export const APK_PROGRESS_EVENT = "flick:apk-download-progress";
+
+const ALLOWED_UPDATE_HOSTS = new Set([
+  "itzflick.vercel.app",
+  "github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+  "lyuwkxfqgknaddmmigek.supabase.co",
+]);
 
 let currentInlineState: InlineUpdateState = "idle";
 let stagedUpdateInfo: AppUpdateInfo | null = null;
 let isApplyingUpdate = false;
+
+function getNativeOtaBridge(): FlickAndroidOtaBridge | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as { FlickAndroid?: FlickAndroidOtaBridge };
+  return win.FlickAndroid ?? null;
+}
+
+export function isAllowedUpdateUrl(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    return ALLOWED_UPDATE_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function isValidSha256(raw: unknown): raw is string {
+  return typeof raw === "string" && /^[0-9a-fA-F]{64}$/.test(raw.trim());
+}
+
+export function getNativeAppUpdateInfo(): NativeAppUpdateInfo {
+  const fallback: NativeAppUpdateInfo = {
+    available: false,
+    versionCode: 0,
+    versionName: CURRENT_VERSION,
+    activeOtaBuildId: "",
+    activeOtaVersion: "",
+    stagedOtaBuildId: "",
+    stagedOtaVersion: "",
+    badOtaBuildId: "",
+    usingOtaBundle: false,
+    canRequestInstalls: false,
+    otaDownloading: false,
+    apkDownloading: false,
+    lastError: "",
+  };
+  const bridge = getNativeOtaBridge();
+  if (!bridge?.getAppUpdateNativeInfo) return fallback;
+  try {
+    const parsed = JSON.parse(bridge.getAppUpdateNativeInfo()) as Partial<NativeAppUpdateInfo>;
+    if (!parsed || !parsed.available) return fallback;
+    return {
+      available: true,
+      versionCode: Number(parsed.versionCode || 0),
+      versionName: String(parsed.versionName || CURRENT_VERSION),
+      activeOtaBuildId: String(parsed.activeOtaBuildId || ""),
+      activeOtaVersion: String(parsed.activeOtaVersion || ""),
+      stagedOtaBuildId: String(parsed.stagedOtaBuildId || ""),
+      stagedOtaVersion: String(parsed.stagedOtaVersion || ""),
+      badOtaBuildId: String(parsed.badOtaBuildId || ""),
+      usingOtaBundle: Boolean(parsed.usingOtaBundle),
+      canRequestInstalls: Boolean(parsed.canRequestInstalls),
+      otaDownloading: Boolean(parsed.otaDownloading),
+      apkDownloading: Boolean(parsed.apkDownloading),
+      lastError: String(parsed.lastError || ""),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function confirmNativeOtaHealthy(): void {
+  try {
+    getNativeOtaBridge()?.confirmOtaBundleHealthy?.();
+  } catch {
+    /* ignore */
+  }
+}
+
+export function resetNativeOtaToBundled(): boolean {
+  const bridge = getNativeOtaBridge();
+  if (!bridge?.resetOtaToBundled) return false;
+  try {
+    return Boolean(bridge.resetOtaToBundled());
+  } catch {
+    return false;
+  }
+}
+
+export function openUnknownAppsSettings(): void {
+  try {
+    getNativeOtaBridge()?.openInstallUnknownAppsSettings?.();
+  } catch {
+    /* ignore */
+  }
+}
+
+export function startNativeOtaDownload(info: AppUpdateInfo): boolean {
+  const bridge = getNativeOtaBridge();
+  if (!bridge?.downloadAndStageOta) return false;
+  if (!info.otaUrl || !info.otaSha256 || !info.otaBuildId) return false;
+  if (!isAllowedUpdateUrl(info.otaUrl) || !isValidSha256(info.otaSha256)) return false;
+  try {
+    emitUpdateState("downloading", info);
+    bridge.downloadAndStageOta(
+      info.otaUrl,
+      info.otaSha256.toLowerCase(),
+      info.otaBuildId,
+      info.latestVersion,
+    );
+    return true;
+  } catch {
+    emitUpdateState("error", info);
+    return false;
+  }
+}
+
+export function downloadAndInstallNativeApk(info: AppUpdateInfo): boolean {
+  const bridge = getNativeOtaBridge();
+  if (!bridge?.downloadAndInstallApk) return false;
+  if (!info.apkUrl || !info.apkSha256) return false;
+  if (!isAllowedUpdateUrl(info.apkUrl) || !isValidSha256(info.apkSha256)) return false;
+  try {
+    bridge.downloadAndInstallApk(
+      info.apkUrl,
+      info.apkSha256.toLowerCase(),
+      info.latestNativeVersionName || info.latestVersion,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function emitUpdateState(state: InlineUpdateState, info?: AppUpdateInfo | null) {
   currentInlineState = state;
@@ -107,7 +302,7 @@ export function getInlineUpdateStatus(): {
 export function getAutoInlineUpdateEnabled(): boolean {
   try {
     const raw = localStorage.getItem(AUTO_INLINE_KEY);
-    if (raw === null) return true; // Automatic seamless inline updates ON by default
+    if (raw === null) return true;
     return raw !== "0" && raw !== "false";
   } catch {
     return true;
@@ -134,14 +329,29 @@ export function getCurrentPlatformLabel(): AppPlatformLabel {
   return "Web App";
 }
 
-export function getInstalledAppVersion(): { version: string; buildId: string } {
+export function getInstalledAppVersion(): {
+  version: string;
+  buildId: string;
+  nativeVersionCode?: number;
+  nativeVersionName?: string;
+  usingOtaBundle?: boolean;
+} {
+  const native = getNativeAppUpdateInfo();
+  if (native.available) {
+    return {
+      version: native.activeOtaVersion || CURRENT_VERSION,
+      buildId: native.activeOtaBuildId || CURRENT_BUILD_ID,
+      nativeVersionCode: native.versionCode,
+      nativeVersionName: native.versionName,
+      usingOtaBundle: native.usingOtaBundle,
+    };
+  }
   return { version: CURRENT_VERSION, buildId: CURRENT_BUILD_ID };
 }
 
 function isAppServiceWorker(reg: ServiceWorkerRegistration): boolean {
   const url =
     reg.active?.scriptURL || reg.installing?.scriptURL || reg.waiting?.scriptURL || "";
-  // Never interfere with OneSignal's isolated push worker
   if (url.includes("/push/onesignal/") || url.includes("OneSignalSDKWorker")) {
     return false;
   }
@@ -183,12 +393,9 @@ async function fetchManifest(): Promise<Record<string, unknown> | null> {
   return null;
 }
 
-/**
- * Quietly pre-downloads updated HTML/CSS/JS chunks in the background so the swap
- * happens almost instantaneously without wiping caches or touching auth tokens.
- */
 async function prefetchUpdateAssets(): Promise<void> {
   if (typeof window === "undefined" || typeof fetch === "undefined") return;
+  if (isNativePlatform()) return;
   try {
     const res = await fetch(`/?_flick_stage=${Date.now()}`, {
       cache: "reload",
@@ -206,12 +413,156 @@ async function prefetchUpdateAssets(): Promise<void> {
       Array.from(assetMatches).map((assetUrl) => fetch(assetUrl, { cache: "force-cache" })),
     );
   } catch {
-    /* non-fatal — SW update or navigation will fetch normally */
+    /* non-fatal */
   }
+}
+
+export function evaluateManifestForUpdate(
+  data: Record<string, unknown>,
+  opts: {
+    platform: AppPlatformLabel;
+    currentVersion: string;
+    currentBuildId: string;
+    hasWaitingSw: boolean;
+    nativeInfo: NativeAppUpdateInfo;
+  },
+): AppUpdateInfo {
+  const latestVersion = String(data.version || opts.currentVersion);
+  const latestBuildId = String(data.buildId || latestVersion);
+  const otaUrl = isAllowedUpdateUrl(data.otaUrl) ? data.otaUrl.trim() : undefined;
+  const otaSha256 = isValidSha256(data.otaSha256) ? data.otaSha256.trim().toLowerCase() : undefined;
+  const otaBuildId = typeof data.otaBuildId === "string" ? data.otaBuildId.trim() : latestBuildId;
+  const otaSizeBytes = Number(data.otaSizeBytes || 0);
+  const otaSizeMb = otaSizeBytes > 0 ? Number((otaSizeBytes / (1024 * 1024)).toFixed(2)) : undefined;
+
+  const latestNativeVersionCode = Number(data.nativeVersionCode || 0);
+  const latestNativeVersionName =
+    typeof data.nativeVersionName === "string" ? data.nativeVersionName.trim() : undefined;
+  const apkUrl = isAllowedUpdateUrl(data.apkUrl) ? data.apkUrl.trim() : undefined;
+  const apkSha256 = isValidSha256(data.apkSha256) ? data.apkSha256.trim().toLowerCase() : undefined;
+  const apkSizeBytes = Number(data.apkSizeBytes || 0);
+  const apkSizeMb = apkSizeBytes > 0 ? Number((apkSizeBytes / (1024 * 1024)).toFixed(1)) : undefined;
+
+  // Android APK: strictly distinguish real OTA zip bundles & native APK updates (never fake reload!)
+  if (opts.platform === "Android APK") {
+    const effectiveBuildId = opts.nativeInfo.activeOtaBuildId || opts.currentBuildId;
+    const effectiveVersion = opts.nativeInfo.activeOtaVersion || opts.currentVersion;
+    const hasNativeApkUpdate = Boolean(
+      opts.nativeInfo.available &&
+        apkUrl &&
+        apkSha256 &&
+        latestNativeVersionCode > opts.nativeInfo.versionCode,
+    );
+
+    if (!opts.nativeInfo.available) {
+      const serverNewer =
+        latestVersion !== effectiveVersion ||
+        (effectiveBuildId !== "dev" && Boolean(data.buildId) && latestBuildId !== effectiveBuildId);
+      return {
+        currentVersion: effectiveVersion,
+        currentBuildId: effectiveBuildId,
+        latestVersion,
+        latestBuildId,
+        hasUpdate: false,
+        hasNativeApkUpdate: false,
+        nativeBridgeMissing: true,
+        otaPendingPublish: serverNewer,
+        updateKind: "none",
+        platform: opts.platform,
+        releaseDate: typeof data.releaseDate === "string" ? data.releaseDate : undefined,
+        builtAt: typeof data.builtAt === "string" ? data.builtAt : undefined,
+        changelog: Array.isArray(data.changelog) ? data.changelog.map(String) : [],
+        source: String(data.updateSource || "https://itzflick.vercel.app"),
+        checkedAt: Date.now(),
+        latestNativeVersionCode: latestNativeVersionCode || undefined,
+        latestNativeVersionName,
+        apkUrl,
+        apkSha256,
+        apkSizeMb,
+      };
+    }
+
+    const canDownloadOta = Boolean(
+      otaUrl &&
+        otaSha256 &&
+        otaBuildId &&
+        otaBuildId !== effectiveBuildId &&
+        otaBuildId !== opts.nativeInfo.badOtaBuildId,
+    );
+    const serverDiffers =
+      latestVersion !== effectiveVersion ||
+      (effectiveBuildId !== "dev" && Boolean(data.buildId) && latestBuildId !== effectiveBuildId);
+
+    const updateKind: UpdateKind = canDownloadOta
+      ? "native-ota-zip"
+      : hasNativeApkUpdate
+        ? "native-apk"
+        : "none";
+
+    return {
+      currentVersion: effectiveVersion,
+      currentBuildId: effectiveBuildId,
+      latestVersion,
+      latestBuildId,
+      hasUpdate: canDownloadOta,
+      hasNativeApkUpdate,
+      otaPendingPublish: !canDownloadOta && serverDiffers,
+      updateKind,
+      platform: opts.platform,
+      releaseDate: typeof data.releaseDate === "string" ? data.releaseDate : undefined,
+      builtAt: typeof data.builtAt === "string" ? data.builtAt : undefined,
+      changelog: Array.isArray(data.changelog) ? data.changelog.map(String) : [],
+      source: String(data.updateSource || "https://itzflick.vercel.app"),
+      checkedAt: Date.now(),
+      otaUrl,
+      otaSha256,
+      otaBuildId,
+      otaSizeMb,
+      nativeVersionCode: opts.nativeInfo.versionCode,
+      latestNativeVersionCode: latestNativeVersionCode || undefined,
+      latestNativeVersionName,
+      apkUrl,
+      apkSha256,
+      apkSizeMb,
+    };
+  }
+
+  // Web App & Windows EXE
+  const versionChanged = latestVersion !== opts.currentVersion;
+  const buildChanged =
+    opts.currentBuildId !== "dev" &&
+    Boolean(data.buildId) &&
+    latestBuildId !== opts.currentBuildId;
+  const hasUpdate = opts.hasWaitingSw || versionChanged || buildChanged;
+
+  return {
+    currentVersion: opts.currentVersion,
+    currentBuildId: opts.currentBuildId,
+    latestVersion,
+    latestBuildId,
+    hasUpdate,
+    updateKind: opts.hasWaitingSw ? "sw-waiting" : hasUpdate ? "ota-reload" : "none",
+    platform: opts.platform,
+    releaseDate: typeof data.releaseDate === "string" ? data.releaseDate : undefined,
+    builtAt: typeof data.builtAt === "string" ? data.builtAt : undefined,
+    changelog: Array.isArray(data.changelog) ? data.changelog.map(String) : [],
+    source: String(data.updateSource || "https://itzflick.vercel.app"),
+    checkedAt: Date.now(),
+    otaUrl,
+    otaSha256,
+    otaBuildId,
+    otaSizeMb,
+    latestNativeVersionCode: latestNativeVersionCode || undefined,
+    latestNativeVersionName,
+    apkUrl,
+    apkSha256,
+    apkSizeMb,
+  };
 }
 
 export async function checkForAppUpdates(): Promise<AppUpdateInfo> {
   const platform = getCurrentPlatformLabel();
+  const nativeInfo = getNativeAppUpdateInfo();
   const electronAPI =
     typeof window !== "undefined"
       ? (
@@ -221,9 +572,8 @@ export async function checkForAppUpdates(): Promise<AppUpdateInfo> {
         ).electronAPI
       : undefined;
 
-  // 1. Check for a waiting app service worker first (never touch OneSignal's isolated SW)
   let hasWaitingSw = false;
-  if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  if (!isNativePlatform() && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
     try {
       const regs = (await navigator.serviceWorker.getRegistrations()).filter(isAppServiceWorker);
       await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
@@ -233,7 +583,6 @@ export async function checkForAppUpdates(): Promise<AppUpdateInfo> {
     }
   }
 
-  // 2. Electron (.exe) update check
   if (electronAPI?.checkForUpdates) {
     try {
       const res = await electronAPI.checkForUpdates();
@@ -263,32 +612,15 @@ export async function checkForAppUpdates(): Promise<AppUpdateInfo> {
     }
   }
 
-  // 3. Fetch live manifest published automatically on every GitHub/Vercel push
   const data = await fetchManifest();
   if (data) {
-    const latestVersion = String(data.version || CURRENT_VERSION);
-    const latestBuildId = String(data.buildId || latestVersion);
-    const versionChanged = latestVersion !== CURRENT_VERSION;
-    const buildChanged =
-      CURRENT_BUILD_ID !== "dev" &&
-      Boolean(data.buildId) &&
-      latestBuildId !== CURRENT_BUILD_ID;
-    const hasUpdate = hasWaitingSw || versionChanged || buildChanged;
-
-    const info: AppUpdateInfo = {
+    const info = evaluateManifestForUpdate(data, {
+      platform,
       currentVersion: CURRENT_VERSION,
       currentBuildId: CURRENT_BUILD_ID,
-      latestVersion,
-      latestBuildId,
-      hasUpdate,
-      updateKind: hasWaitingSw ? "sw-waiting" : hasUpdate ? "ota-reload" : "none",
-      platform,
-      releaseDate: typeof data.releaseDate === "string" ? data.releaseDate : undefined,
-      builtAt: typeof data.builtAt === "string" ? data.builtAt : undefined,
-      changelog: Array.isArray(data.changelog) ? data.changelog.map(String) : [],
-      source: String(data.updateSource || "https://itzflick.vercel.app"),
-      checkedAt: Date.now(),
-    };
+      hasWaitingSw,
+      nativeInfo,
+    });
     try {
       localStorage.setItem(LAST_CHECK_KEY, JSON.stringify(info));
     } catch {}
@@ -296,11 +628,12 @@ export async function checkForAppUpdates(): Promise<AppUpdateInfo> {
   }
 
   return {
-    currentVersion: CURRENT_VERSION,
-    currentBuildId: CURRENT_BUILD_ID,
-    latestVersion: CURRENT_VERSION,
-    latestBuildId: CURRENT_BUILD_ID,
+    currentVersion: nativeInfo.activeOtaVersion || CURRENT_VERSION,
+    currentBuildId: nativeInfo.activeOtaBuildId || CURRENT_BUILD_ID,
+    latestVersion: nativeInfo.activeOtaVersion || CURRENT_VERSION,
+    latestBuildId: nativeInfo.activeOtaBuildId || CURRENT_BUILD_ID,
     hasUpdate: hasWaitingSw,
+    nativeBridgeMissing: platform === "Android APK" && !nativeInfo.available,
     updateKind: hasWaitingSw ? "sw-waiting" : "none",
     platform,
     source: "https://itzflick.vercel.app",
@@ -308,16 +641,12 @@ export async function checkForAppUpdates(): Promise<AppUpdateInfo> {
   };
 }
 
-/**
- * Clears ONLY static/runtime asset caches — strictly preserves localStorage,
- * auth session tokens, native SharedPreferences, drafts, and push subscriptions.
- */
 export async function clearAssetCachesSafely(): Promise<number> {
   if (typeof window === "undefined" || !("caches" in window)) return 0;
   const names = await window.caches.keys();
   const safeToDelete = names.filter((n) => !n.toLowerCase().includes("onesignal"));
   await Promise.all(safeToDelete.map((n) => window.caches.delete(n).catch(() => false)));
-  if ("serviceWorker" in navigator) {
+  if (!isNativePlatform() && "serviceWorker" in navigator) {
     try {
       const regs = (await navigator.serviceWorker.getRegistrations()).filter(isAppServiceWorker);
       await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
@@ -328,18 +657,46 @@ export async function clearAssetCachesSafely(): Promise<number> {
   return safeToDelete.length;
 }
 
-/**
- * Seamless inline update activation:
- * - Preserves current route, scroll position, and login session (never clears localStorage/auth).
- * - Waits cleanly for any waiting app Service Worker to activate before switching.
- * - Guards against reload loops using sessionStorage.
- */
 export async function applyInAppUpdate(opts?: {
   silent?: boolean;
   targetBuildId?: string;
   targetVersion?: string;
 }): Promise<boolean> {
   if (typeof window === "undefined" || isApplyingUpdate) return false;
+
+  // On Android APK, swap ONLY via real native OTA bundle loader (never fake-reload frozen APK assets!)
+  if (isNativePlatform()) {
+    const bridge = getNativeOtaBridge();
+    const nativeInfo = getNativeAppUpdateInfo();
+    if (!nativeInfo.available || !bridge) {
+      return false;
+    }
+
+    const desiredBuild = opts?.targetBuildId || stagedUpdateInfo?.otaBuildId || stagedUpdateInfo?.latestBuildId || "";
+    if (nativeInfo.stagedOtaBuildId && (!desiredBuild || nativeInfo.stagedOtaBuildId === desiredBuild)) {
+      isApplyingUpdate = true;
+      emitUpdateState("applying", stagedUpdateInfo);
+      try {
+        sessionStorage.setItem(
+          RETURN_STATE_KEY,
+          JSON.stringify({
+            path: `${window.location.pathname}${window.location.search}${window.location.hash}`,
+            scrollY: window.scrollY || 0,
+            version: nativeInfo.stagedOtaVersion || opts?.targetVersion || "",
+            buildId: nativeInfo.stagedOtaBuildId,
+            silent: Boolean(opts?.silent),
+            ts: Date.now(),
+          }),
+        );
+      } catch {}
+      return Boolean(bridge.applyStagedOta?.());
+    }
+
+    if (stagedUpdateInfo?.updateKind === "native-ota-zip") {
+      return startNativeOtaDownload(stagedUpdateInfo);
+    }
+    return false;
+  }
 
   const targetBuild = opts?.targetBuildId || stagedUpdateInfo?.latestBuildId || "";
   const targetVer = opts?.targetVersion || stagedUpdateInfo?.latestVersion || "";
@@ -354,7 +711,6 @@ export async function applyInAppUpdate(opts?: {
   isApplyingUpdate = true;
   emitUpdateState("applying", stagedUpdateInfo);
 
-  // Snapshot route & scroll so the user resumes in the exact same spot
   try {
     sessionStorage.setItem(
       RETURN_STATE_KEY,
@@ -380,7 +736,6 @@ export async function applyInAppUpdate(opts?: {
     }
   ).electronAPI;
 
-  // Activate waiting app Service Worker cleanly (never touch OneSignal's isolated worker)
   let waitedForSw = false;
   if ("serviceWorker" in navigator) {
     try {
@@ -406,7 +761,7 @@ export async function applyInAppUpdate(opts?: {
         });
       }
     } catch {
-      /* continue with safe reload */
+      /* continue */
     }
   }
 
@@ -415,21 +770,14 @@ export async function applyInAppUpdate(opts?: {
       const res = await electronAPI.applyHotUpdate();
       if (res?.success) return true;
     } catch {
-      /* fallback to in-place reload */
+      /* fallback */
     }
   }
 
-  // Soft in-place reload keeps localStorage, nativeAuthStorage, cookies & IndexedDB 100% intact
   window.location.reload();
   return true;
 }
 
-/**
- * Automatic background inline micro-update engine shared across Web, Android APK, and Windows EXE.
- * 1. Quietly checks version.json & SW updates on boot, every 10 min, resume, and reconnect.
- * 2. Pre-downloads updated assets in the background while the user keeps using Flick.
- * 3. Automatically switches cleanly when the app/tab goes idle (hidden) without signing out.
- */
 export function startUpdateListener(onUpdate?: (info: AppUpdateInfo) => void): () => void {
   if (typeof window === "undefined") return () => {};
   let disposed = false;
@@ -437,7 +785,12 @@ export function startUpdateListener(onUpdate?: (info: AppUpdateInfo) => void): (
   let hiddenAt: number | null = null;
   let pendingAutoSwap = false;
 
-  // Restore scroll position & surface subtle confirmation after a seamless inline update
+  // Confirm active Android OTA bundle booted cleanly so rollback guard resets to 0
+  const healthTimer = window.setTimeout(() => {
+    if (!disposed) confirmNativeOtaHealthy();
+  }, 3000);
+
+  // Restore scroll position & surface confirmation after a seamless swap
   try {
     const rawReturn = sessionStorage.getItem(RETURN_STATE_KEY);
     if (rawReturn) {
@@ -445,7 +798,6 @@ export function startUpdateListener(onUpdate?: (info: AppUpdateInfo) => void): (
       const parsed = JSON.parse(rawReturn) as {
         scrollY?: number;
         version?: string;
-        silent?: boolean;
         ts?: number;
       };
       if (parsed.ts && Date.now() - parsed.ts < 30_000) {
@@ -465,43 +817,22 @@ export function startUpdateListener(onUpdate?: (info: AppUpdateInfo) => void): (
     /* ignore */
   }
 
-  const stageAndPrepare = async (info: AppUpdateInfo) => {
-    const key = `${info.latestVersion}:${info.latestBuildId}:${info.updateKind}`;
-    if (key === stagedKey) return;
-    stagedKey = key;
-
-    try {
-      if (info.latestBuildId && sessionStorage.getItem(LAST_APPLIED_BUILD_KEY) === info.latestBuildId) {
-        return;
-      }
-    } catch {
-      /* ignore */
-    }
-
-    emitUpdateState("staging", info);
-    window.dispatchEvent(new CustomEvent(UPDATE_EVENT, { detail: info }));
-    onUpdate?.(info);
-
-    await prefetchUpdateAssets();
-    if (disposed) return;
-
+  const announceReady = (info: AppUpdateInfo) => {
     emitUpdateState("ready", info);
     pendingAutoSwap = true;
-
     if (getAutoInlineUpdateEnabled()) {
-      // If user already backgrounded the tab/app, swap cleanly right away
       if (document.hidden && !isUserActivelyTyping()) {
         pendingAutoSwap = false;
         void applyInAppUpdate({
           silent: true,
-          targetBuildId: info.latestBuildId,
+          targetBuildId: info.otaBuildId || info.latestBuildId,
           targetVersion: info.latestVersion,
         });
         return;
       }
-      toast("Update staged in background", {
+      toast("Update ready to apply", {
         id: "flick-ota-update",
-        description: `v${info.latestVersion} applies seamlessly when you switch away — you stay signed in.`,
+        description: `v${info.latestVersion} applies automatically next time you switch away — you stay signed in.`,
         duration: 6000,
         action: {
           label: "Switch now",
@@ -509,7 +840,7 @@ export function startUpdateListener(onUpdate?: (info: AppUpdateInfo) => void): (
             pendingAutoSwap = false;
             void applyInAppUpdate({
               silent: false,
-              targetBuildId: info.latestBuildId,
+              targetBuildId: info.otaBuildId || info.latestBuildId,
               targetVersion: info.latestVersion,
             });
           },
@@ -526,7 +857,7 @@ export function startUpdateListener(onUpdate?: (info: AppUpdateInfo) => void): (
             pendingAutoSwap = false;
             void applyInAppUpdate({
               silent: false,
-              targetBuildId: info.latestBuildId,
+              targetBuildId: info.otaBuildId || info.latestBuildId,
               targetVersion: info.latestVersion,
             });
           },
@@ -535,13 +866,80 @@ export function startUpdateListener(onUpdate?: (info: AppUpdateInfo) => void): (
     }
   };
 
+  const stageAndPrepare = async (info: AppUpdateInfo) => {
+    const key = `${info.latestVersion}:${info.otaBuildId || info.latestBuildId}:${info.updateKind}`;
+    if (key === stagedKey) return;
+    stagedKey = key;
+
+    // Android native OTA zip bundle flow
+    if (info.updateKind === "native-ota-zip") {
+      stagedUpdateInfo = info;
+      window.dispatchEvent(new CustomEvent(UPDATE_EVENT, { detail: info }));
+      onUpdate?.(info);
+      const nativeInfo = getNativeAppUpdateInfo();
+      if (nativeInfo.stagedOtaBuildId && nativeInfo.stagedOtaBuildId === info.otaBuildId) {
+        announceReady(info);
+        return;
+      }
+      if (getAutoInlineUpdateEnabled()) {
+        startNativeOtaDownload(info);
+      } else {
+        emitUpdateState("idle", info);
+      }
+      return;
+    }
+
+    // Native APK update toast only (never auto-launches installer without user tap)
+    if (info.hasNativeApkUpdate && !info.hasUpdate) {
+      window.dispatchEvent(new CustomEvent(UPDATE_EVENT, { detail: info }));
+      onUpdate?.(info);
+      toast("Android update available", {
+        id: "flick-native-apk-update",
+        description: `Open Settings → App Updates to install Flick v${info.latestNativeVersionName || info.latestVersion}.`,
+        duration: 10000,
+      });
+      return;
+    }
+
+    try {
+      if (info.latestBuildId && sessionStorage.getItem(LAST_APPLIED_BUILD_KEY) === info.latestBuildId) {
+        return;
+      }
+    } catch {
+      /* ignore */
+    }
+
+    emitUpdateState("staging", info);
+    window.dispatchEvent(new CustomEvent(UPDATE_EVENT, { detail: info }));
+    onUpdate?.(info);
+
+    await prefetchUpdateAssets();
+    if (disposed) return;
+
+    announceReady(info);
+  };
+
+  const onOtaProgress = (e: Event) => {
+    const detail = (e as CustomEvent<NativeProgressEvent>).detail;
+    if (!detail || !stagedUpdateInfo) return;
+    if (detail.stage === "downloading" || detail.stage === "verifying" || detail.stage === "extracting") {
+      emitUpdateState("downloading", stagedUpdateInfo);
+    } else if (detail.stage === "ready") {
+      announceReady(stagedUpdateInfo);
+    } else if (detail.stage === "error") {
+      emitUpdateState("error", stagedUpdateInfo);
+    }
+  };
+
   const runCheck = async () => {
     if (disposed || !navigator.onLine) return;
-    if (CURRENT_BUILD_ID === "dev") return;
+    if (CURRENT_BUILD_ID === "dev" && !isNativePlatform()) return;
     try {
       const info = await checkForAppUpdates();
-      if (disposed || !info.hasUpdate) return;
-      await stageAndPrepare(info);
+      if (disposed) return;
+      if (info.hasUpdate || info.hasNativeApkUpdate) {
+        await stageAndPrepare(info);
+      }
     } catch {
       /* ignore transient offline errors */
     }
@@ -554,19 +952,17 @@ export function startUpdateListener(onUpdate?: (info: AppUpdateInfo) => void): (
     pendingAutoSwap = false;
     void applyInAppUpdate({
       silent: true,
-      targetBuildId: stagedUpdateInfo.latestBuildId,
+      targetBuildId: stagedUpdateInfo.otaBuildId || stagedUpdateInfo.latestBuildId,
       targetVersion: stagedUpdateInfo.latestVersion,
     });
   };
 
-  // Initial gentle check after startup so cold boot stays instant
   const bootTimer = window.setTimeout(() => void runCheck(), 6000);
   const intervalId = window.setInterval(() => void runCheck(), UPDATE_CHECK_INTERVAL_MS);
 
   const onVisibility = () => {
     if (document.visibilityState === "hidden") {
       hiddenAt = Date.now();
-      // Swap silently while hidden if already staged & ready
       trySeamlessSwapIfReady();
     } else if (document.visibilityState === "visible") {
       const awayMs = hiddenAt ? Date.now() - hiddenAt : 0;
@@ -589,14 +985,17 @@ export function startUpdateListener(onUpdate?: (info: AppUpdateInfo) => void): (
   window.addEventListener("online", onOnline);
   window.addEventListener("flick:system-resume", onResume);
   window.addEventListener("flick:system-pause", onPause);
+  window.addEventListener(OTA_PROGRESS_EVENT, onOtaProgress);
 
   return () => {
     disposed = true;
+    window.clearTimeout(healthTimer);
     window.clearTimeout(bootTimer);
     window.clearInterval(intervalId);
     document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("online", onOnline);
     window.removeEventListener("flick:system-resume", onResume);
     window.removeEventListener("flick:system-pause", onPause);
+    window.removeEventListener(OTA_PROGRESS_EVENT, onOtaProgress);
   };
 }

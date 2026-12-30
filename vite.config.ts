@@ -260,6 +260,14 @@ function readBaseVersionManifest(): {
   releaseDate: string;
   appName: string;
   changelog: string[];
+  nativeVersionCode?: number;
+  nativeVersionName?: string;
+  apkUrl?: string;
+  apkSha256?: string;
+  apkSizeBytes?: number;
+  otaUrl?: string;
+  otaSha256?: string;
+  otaSizeBytes?: number;
 } {
   try {
     const raw = fs.readFileSync(path.resolve(__dirname, "public/version.json"), "utf8");
@@ -270,6 +278,14 @@ function readBaseVersionManifest(): {
       releaseDate: String(parsed.releaseDate || new Date().toISOString().slice(0, 10)),
       appName: String(parsed.appName || "Flick"),
       changelog: Array.isArray(parsed.changelog) ? parsed.changelog.map(String) : [],
+      ...(parsed.nativeVersionCode ? { nativeVersionCode: Number(parsed.nativeVersionCode) } : {}),
+      ...(parsed.nativeVersionName ? { nativeVersionName: String(parsed.nativeVersionName) } : {}),
+      ...(parsed.apkUrl ? { apkUrl: String(parsed.apkUrl) } : {}),
+      ...(parsed.apkSha256 ? { apkSha256: String(parsed.apkSha256) } : {}),
+      ...(parsed.apkSizeBytes ? { apkSizeBytes: Number(parsed.apkSizeBytes) } : {}),
+      ...(parsed.otaUrl ? { otaUrl: String(parsed.otaUrl) } : {}),
+      ...(parsed.otaSha256 ? { otaSha256: String(parsed.otaSha256) } : {}),
+      ...(parsed.otaSizeBytes ? { otaSizeBytes: Number(parsed.otaSizeBytes) } : {}),
     };
   } catch {
     return {
@@ -291,6 +307,10 @@ function createVersionManifest() {
   const builtAt = new Date().toISOString();
   const isBuildCmd = process.argv.some((a) => a === "build");
   const buildId = commitSha || (isBuildCmd ? `b${Math.floor(Date.now() / 1000)}` : "dev");
+  const envNativeCode = Number(process.env.ANDROID_VERSION_CODE || 0);
+  const envNativeName = process.env.ANDROID_VERSION_NAME || "";
+  const envApkUrl = process.env.FLICK_APK_URL || "";
+  const envApkSha = process.env.FLICK_APK_SHA256 || "";
 
   return {
     ...base,
@@ -299,6 +319,10 @@ function createVersionManifest() {
     builtAt,
     releaseDate: builtAt.slice(0, 10),
     updateSource: "https://itzflick.vercel.app",
+    ...(envNativeCode > 0 ? { nativeVersionCode: envNativeCode } : {}),
+    ...(envNativeName ? { nativeVersionName: envNativeName } : {}),
+    ...(envApkUrl ? { apkUrl: envApkUrl } : {}),
+    ...(envApkSha ? { apkSha256: envApkSha.trim().toLowerCase() } : {}),
   };
 }
 
@@ -368,6 +392,7 @@ export default defineConfig({
         navigateFallbackDenylist: [
           /^\/~oauth/,
           /^\/api\//,
+          /^\/ota\//,
           /^\/functions\//,
           /^\/push\/onesignal\//,
           /^\/version\.json$/,
@@ -375,8 +400,9 @@ export default defineConfig({
           /^\/robots\.txt$/,
         ],
         globPatterns: ["**/*.{js,css,html,svg,png,ico,webp,woff2}"],
-        // Never let Workbox intercept push or OneSignal SW files — they must be served fresh.
-        navigateFallbackAllowlist: [/^(?!\/(OneSignalSDKWorker|sw-push)\.js|\/push\/onesignal\/).*/],
+        globIgnores: ["**/assets/aistudio/**", "**/ota/**"],
+        // Never let Workbox intercept push, OTA zip, or OneSignal SW files — they must be served fresh.
+        navigateFallbackAllowlist: [/^(?!\/(OneSignalSDKWorker|sw-push)\.js|\/push\/onesignal\/|\/ota\/).*/],
         runtimeCaching: [
           {
             // Google Fonts / CDN assets

@@ -537,65 +537,87 @@ export function PersistentCallOverlay() {
           )}
 
           {/* Control Bar */}
-          <div className="px-5 py-4 border-t border-white/[0.08] flex items-center justify-center gap-3 shrink-0 bg-black/30">
+          <div className="px-4 py-3.5 border-t border-white/[0.08] flex items-start justify-around gap-2 shrink-0 bg-black/35">
             <button
               type="button"
               onClick={() => callSessionManager.toggleMic()}
-              className={`w-12 h-12 rounded-2xl grid place-items-center transition active:scale-95 ${
-                snap.micMuted ? "bg-rose-500 text-white" : "bg-white/10 hover:bg-white/20 text-white"
-              }`}
-              title={snap.micMuted ? "Unmute mic" : "Mute mic"}
+              className="flex flex-col items-center gap-1.5 min-w-[58px] group"
               aria-label={snap.micMuted ? "Unmute microphone" : "Mute microphone"}
             >
-              {snap.micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+              <span
+                className={`w-12 h-12 rounded-2xl grid place-items-center transition active:scale-95 ${
+                  snap.micMuted ? "bg-rose-500 text-white" : "bg-white/10 group-hover:bg-white/20 text-white"
+                }`}
+              >
+                {snap.micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+              </span>
+              <span className="text-[11px] font-medium text-white/80 leading-none">
+                {snap.micMuted ? "Unmute" : "Mute"}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => void callSessionManager.toggleVideo()}
-              className={`w-12 h-12 rounded-2xl grid place-items-center transition active:scale-95 ${
-                snap.videoOff ? "bg-white/10 hover:bg-white/20 text-white" : "bg-snap text-black"
-              }`}
-              title={snap.videoOff ? "Turn video on" : "Turn video off"}
-              aria-label={snap.videoOff ? "Turn video on" : "Turn video off"}
+              className="flex flex-col items-center gap-1.5 min-w-[58px] group"
+              aria-label={snap.videoOff ? "Turn camera on" : "Turn camera off"}
             >
-              {snap.videoOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+              <span
+                className={`w-12 h-12 rounded-2xl grid place-items-center transition active:scale-95 ${
+                  snap.videoOff ? "bg-white/10 group-hover:bg-white/20 text-white" : "bg-snap text-black"
+                }`}
+              >
+                {snap.videoOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+              </span>
+              <span className="text-[11px] font-medium text-white/80 leading-none">
+                {snap.videoOff ? "Camera" : "Cam Off"}
+              </span>
             </button>
+
+            {!snap.videoOff && (
+              <button
+                type="button"
+                onClick={() => void callSessionManager.switchCamera()}
+                className="flex flex-col items-center gap-1.5 min-w-[58px] group"
+                aria-label="Flip camera"
+              >
+                <span className="w-12 h-12 rounded-2xl bg-white/10 group-hover:bg-white/20 text-white grid place-items-center transition active:scale-95">
+                  <SwitchCamera className="w-5 h-5" />
+                </span>
+                <span className="text-[11px] font-medium text-white/80 leading-none">Flip</span>
+              </button>
+            )}
 
             <button
               type="button"
               onClick={cycleAudioRoute}
-              className={`w-12 h-12 rounded-2xl grid place-items-center transition active:scale-95 ${
-                snap.audioRoute === "speaker" || snap.audioRoute === "bluetooth"
-                  ? "bg-white/20 text-snap"
-                  : "bg-white/10 hover:bg-white/20 text-white"
-              }`}
-              title={`Audio: ${routeLabel(snap.audioRoute)}`}
-              aria-label="Switch audio output"
+              className="flex flex-col items-center gap-1.5 min-w-[58px] group"
+              aria-label={`Switch audio output (currently ${routeLabel(snap.audioRoute)})`}
             >
-              <ActiveRouteIcon className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => callSessionManager.toggleSpeakerMute()}
-              className={`w-12 h-12 rounded-2xl grid place-items-center transition active:scale-95 ${
-                snap.speakerMuted ? "bg-amber-500/25 text-amber-400" : "bg-white/10 hover:bg-white/20 text-white"
-              }`}
-              title={snap.speakerMuted ? "Unmute audio" : "Mute audio"}
-              aria-label={snap.speakerMuted ? "Unmute audio" : "Mute audio"}
-            >
-              {snap.speakerMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+              <span
+                className={`w-12 h-12 rounded-2xl grid place-items-center transition active:scale-95 ${
+                  snap.audioRoute === "speaker" || snap.audioRoute === "bluetooth"
+                    ? "bg-white/20 text-snap ring-1 ring-snap/40"
+                    : "bg-white/10 group-hover:bg-white/20 text-white"
+                }`}
+              >
+                <ActiveRouteIcon className="w-5 h-5" />
+              </span>
+              <span className="text-[11px] font-medium text-white/80 leading-none">
+                {routeLabel(snap.audioRoute)}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => callSessionManager.endCallByUser()}
-              className="w-14 h-12 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white grid place-items-center shadow-lg shadow-rose-500/30 transition active:scale-95"
-              title="End call"
+              className="flex flex-col items-center gap-1.5 min-w-[58px] group"
               aria-label="End call"
             >
-              <PhoneOff className="w-5 h-5" />
+              <span className="w-12 h-12 rounded-2xl bg-rose-500 group-hover:bg-rose-600 text-white grid place-items-center shadow-lg shadow-rose-500/30 transition active:scale-95">
+                <PhoneOff className="w-5 h-5" />
+              </span>
+              <span className="text-[11px] font-medium text-rose-300 leading-none">End</span>
             </button>
           </div>
         </motion.div>

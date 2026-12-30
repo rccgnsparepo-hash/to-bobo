@@ -31,6 +31,7 @@ import {
 } from "@/lib/storyViews";
 import { useAuth } from "@/lib/auth";
 import { notify } from "@/lib/notify";
+import { encodeStoryReplySnippet } from "@/lib/storyReply";
 import { supabase } from "@/integrations/supabase/client";
 import { sendDmBroadcast } from "@/lib/dmBroadcast";
 import { toast } from "sonner";
@@ -397,9 +398,12 @@ export function StoryViewer({
     if (!trimmed || !seg || !user || !authorId || isOwner || sendingReply) return;
     setSendingReply(true);
     try {
-      const replySnippet = seg.caption
-        ? `Story: ${seg.caption.slice(0, 80)}`
-        : `Replied to your story`;
+      const replySnippet = encodeStoryReplySnippet({
+        storyId: seg.id,
+        authorHandle: group?.author.handle || "",
+        thumbUrl: seg.image_url || null,
+        caption: seg.caption || "Story",
+      });
 
       const { data, error } = await supabase
         .from("messages")

@@ -113,6 +113,8 @@ jobs:
           cp "$SRC_APK" "release-assets/Flick-Android-latest.apk"
           cp "$SRC_APK" "release-assets/Flick-v${{ steps.meta.outputs.version_name }}.apk"
           ls -lh release-assets/
+          echo "APK_SHA256=$(sha256sum release-assets/Flick-Android-latest.apk | awk '{print $1}')"
+          echo "APK_SIZE_BYTES=$(stat -c%s release-assets/Flick-Android-latest.apk)"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

@@ -213,7 +213,7 @@ export function GlobalIncomingCallOverlay() {
         createPortal(
           <AnimatePresence>
             {incomingCall && (
-              <div className="fixed top-0 inset-x-0 pt-[max(0.9rem,env(safe-area-inset-top))] md:pt-6 z-[9999] pointer-events-none flex justify-center px-3 md:px-4">
+              <div className="fixed top-0 inset-x-0 pt-[max(0.9rem,env(safe-area-inset-top))] md:pt-6 z-[99999] pointer-events-none flex justify-center px-3 md:px-4">
                 <motion.div
                   initial={{ opacity: 0, y: -40, scale: 0.94 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}

@@ -1,4 +1,4 @@
-import { useParams, Link, useSearchParams } from "react-router-dom";
+import { useParams, Link, useSearchParams, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import {
   ArrowLeft,
@@ -88,7 +88,11 @@ import { sendDmBroadcast } from "@/lib/dmBroadcast";
 import { triggerUndoToast } from "@/components/ui/InteractiveMorphToast";
 import { FullEmojiPicker } from "@/components/common/FullEmojiPicker";
 import { AutocorrectBar } from "@/components/common/AutocorrectBar";
-import { applyInlineAutocorrect } from "@/lib/autocorrect";
+import { applySmartSpaceAutocorrect } from "@/lib/smartAutocorrect";
+import { tokenizeMessageLinks } from "@/lib/linkify";
+import { parseStoryReplySnippet, storyDeepLinkPath } from "@/lib/storyReply";
+import { ForwardMessageModal } from "@/components/chat/ForwardMessageModal";
+import { cacheMessagesForThread, readCachedMessagesForThread } from "@/lib/localDb";
 import { TypingBubble } from "@/components/chat/TypingBubble";
 import { ChatPresencePeek } from "@/components/chat/ChatPresencePeek";
 import { triggerLightHaptic } from "@/lib/haptics";
@@ -167,6 +171,7 @@ const DISAPPEAR_PRESETS = [
 
 export default function ThreadPage() {
   const { userId } = useParams<{ userId: string }>();
+  const navigate = useNavigate();
   const { user, profile } = useAuth();
   const [other, setOther] = useState<Profile | null>(null);
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -211,6 +216,12 @@ export default function ThreadPage() {
   const [signed, setSigned] = useState<Record<string, string>>({});
   const [contextMenuMsg, setContextMenuMsg] = useState<Msg | null>(null);
   const [contextMenuAnchor, setContextMenuAnchor] = useState<{ x: number; y: number } | null>(null);
+  const [forwardMsg, setForwardMsg] = useState<Msg | null>(null);
+  const [autocorrectUndo, setAutocorrectUndo] = useState<{
+    originalWord: string;
+    correctedWord: string;
+    undoText: string;
+  } | null>(null);
   const [editingMsg, setEditingMsg] = useState<Msg | null>(null);
   const [editingText, setEditingText] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
@@ -662,6 +673,13 @@ export default function ThreadPage() {
     }
     loadingThreadRef.current = true;
     try {
+      // Instant local-first read from IndexedDB so thread opens & scrolls immediately even offline
+      if (msgs.length === 0) {
+        const cached = await readCachedMessagesForThread<Msg>(user.id, userId);
+        if (cached.length > 0) {
+          setMsgs((prev) => (prev.length === 0 ? cached : prev));
+        }
+      }
       const now = new Date().toISOString();
       const [{ data, error }, deletedIds] = await Promise.all([
         supabase
@@ -733,7 +751,9 @@ export default function ThreadPage() {
             ? { ...m, read_at: now }
             : m,
         );
-        return localPending.length ? [...merged, ...localPending] : merged;
+        const finalList = localPending.length ? [...merged, ...localPending] : merged;
+        void cacheMessagesForThread(user.id, userId, finalList);
+        return finalList;
       });
 
       if (shouldScroll) {
@@ -1762,11 +1782,22 @@ export default function ThreadPage() {
 
   const onType = (v: string, skipAutocorrect = false) => {
     let finalVal = v;
-    if (!skipAutocorrect && v.endsWith(" ") && !text.endsWith(" ")) {
-      const res = applyInlineAutocorrect(v);
+    if (!skipAutocorrect) {
+      const res = applySmartSpaceAutocorrect(text, v);
       if (res.corrected) {
         finalVal = res.newText;
+        if (res.originalWord && res.correctedWord && res.undoText) {
+          setAutocorrectUndo({
+            originalWord: res.originalWord,
+            correctedWord: res.correctedWord,
+            undoText: res.undoText,
+          });
+        }
+      } else if (v.length < text.length || v.trim().length === 0) {
+        setAutocorrectUndo(null);
       }
+    } else {
+      setAutocorrectUndo(null);
     }
     setText(finalVal);
     textRef.current = finalVal;
@@ -2200,36 +2231,33 @@ export default function ThreadPage() {
   };
 
   const renderMessageContentWithLinks = (content: string, mine: boolean) => {
-    const urlRegex = /(https?:\/\/[^\s]+)/g;
-    const parts = content.split(urlRegex);
+    const tokens = tokenizeMessageLinks(content);
 
     return (
       <div className="px-4 py-2 break-words text-[14px] font-normal leading-relaxed select-text cursor-text text-inherit">
-        {parts.map((part, i) => {
-          if (part.match(urlRegex)) {
+        {tokens.map((tok, i) => {
+          if (tok.type === "link") {
             return (
-              <span key={i} className="inline-flex items-center gap-1 my-0.5">
+              <span key={i} className="inline-flex items-center gap-1 my-0.5 max-w-full">
                 <a
-                  href={part}
+                  href={tok.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={`underline font-semibold hover:opacity-80 transition inline-flex items-center gap-0.5 ${
-                    mine ? "text-snap" : "text-blue-600"
+                  className={`underline font-semibold hover:opacity-80 transition inline-flex items-center gap-0.5 max-w-full ${
+                    mine ? "text-current decoration-current/70" : "text-blue-500 dark:text-sky-400"
                   }`}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <span className="truncate max-w-[200px]">{part}</span>
+                  <span className="truncate max-w-[220px]">{tok.display}</span>
                   <ExternalLink className="w-3 h-3 inline-block shrink-0" />
                 </a>
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    copyToClipboard(part, "Link");
+                    copyToClipboard(tok.href, "Link");
                   }}
-                  className={`p-1 rounded hover:bg-black/15 transition ${
-                    mine ? "text-zinc-300 hover:text-white" : "text-slate-600 hover:text-black"
-                  }`}
+                  className="p-0.5 rounded hover:bg-black/15 transition opacity-75 hover:opacity-100 shrink-0"
                   title="Copy URL"
                 >
                   <Copy className="w-3 h-3" />
@@ -2237,7 +2265,7 @@ export default function ThreadPage() {
               </span>
             );
           }
-          return <span key={i}>{part}</span>;
+          return <span key={i}>{tok.value}</span>;
         })}
       </div>
     );
@@ -2907,28 +2935,66 @@ export default function ThreadPage() {
                   disabled={deletedForEveryone}
                   onReply={() => setReplyTo(m)}
                 >
-                {/* Replying quote badge if linked */}
-                {!deletedForEveryone && m.reply_to_id && m.reply_snippet && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const el = document.getElementById(`msg-${m.reply_to_id}`);
-                      if (el) {
-                        scrollElementIntoStreamCenter(el);
-                        el.classList.add("ring-2", "ring-snap");
-                        setTimeout(() => el.classList.remove("ring-2", "ring-snap"), 1200);
-                      } else {
-                        toast.info("Original message is outside loaded history");
-                      }
-                    }}
-                    className={`text-left max-w-[88%] sm:max-w-[74%] mb-1 px-3 py-1 rounded-2xl text-[11px] truncate flex items-center gap-1.5 cursor-pointer ${
-                      mine ? "bg-snap/15 text-snap border border-snap/25" : "bg-secondary/95 text-muted-foreground border border-border"
-                    }`}
-                  >
-                    <Reply className="w-3 h-3 shrink-0" />
-                    <span className="truncate">{m.reply_snippet}</span>
-                  </button>
-                )}
+                {/* Replying quote badge (supports WhatsApp-style deep-linked Story Reply card!) */}
+                {!deletedForEveryone && m.reply_snippet && (() => {
+                  const storyMeta = parseStoryReplySnippet(m.reply_snippet);
+                  if (storyMeta) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => navigate(storyDeepLinkPath(storyMeta.storyId))}
+                        className="text-left max-w-[88%] sm:max-w-[74%] mb-1.5 p-2 rounded-2xl bg-card/95 border border-snap/35 hover:border-snap/70 flex items-center gap-2.5 shadow-sm transition active:scale-[0.99] cursor-pointer"
+                      >
+                        <div className="w-1 h-9 rounded-full bg-snap shrink-0" />
+                        {storyMeta.thumbUrl && (
+                          <img
+                            src={storyMeta.thumbUrl}
+                            alt="Story"
+                            className="w-9 h-9 rounded-lg object-cover shrink-0 border border-white/10"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-snap truncate">
+                            {storyMeta.authorHandle
+                              ? `Replied to @${storyMeta.authorHandle}'s story`
+                              : "Replied to story"}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground truncate">
+                            {storyMeta.caption || "Tap to view story"}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  }
+                  if (!m.reply_to_id) {
+                    return (
+                      <div className="max-w-[88%] sm:max-w-[74%] mb-1 px-2.5 py-0.5 rounded-full bg-secondary/90 border border-border text-[10px] font-medium text-muted-foreground">
+                        {m.reply_snippet}
+                      </div>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = document.getElementById(`msg-${m.reply_to_id}`);
+                        if (el) {
+                          scrollElementIntoStreamCenter(el);
+                          el.classList.add("ring-2", "ring-snap");
+                          setTimeout(() => el.classList.remove("ring-2", "ring-snap"), 1200);
+                        } else {
+                          toast.info("Original message is outside loaded history");
+                        }
+                      }}
+                      className={`text-left max-w-[88%] sm:max-w-[74%] mb-1 px-3 py-1 rounded-2xl text-[11px] truncate flex items-center gap-1.5 cursor-pointer ${
+                        mine ? "bg-snap/15 text-snap border border-snap/25" : "bg-secondary/95 text-muted-foreground border border-border"
+                      }`}
+                    >
+                      <Reply className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{m.reply_snippet}</span>
+                    </button>
+                  );
+                })()}
 
                 <div
                   className={`relative flex items-end gap-2.5 w-full max-w-[88%] sm:max-w-[74%] ${
@@ -3309,19 +3375,21 @@ export default function ThreadPage() {
                           ) : m.deliveryState === "sending" ? (
                             <span className="text-[9px] text-zinc-400">Sending…</span>
                           ) : myReadReceipts && m.read_at ? (
-                            <>
-                              <span className="text-[9px] font-medium text-snap">Read</span>
-                              <span title="Read" className="inline-flex">
-                                <CheckCheck className="w-3.5 h-3.5 text-snap" />
-                              </span>
-                            </>
+                            <span
+                              title="Read"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/50 text-sky-300 shadow-sm"
+                            >
+                              <span className="text-[9px] font-bold tracking-tight text-white">Read</span>
+                              <CheckCheck className="w-3.5 h-3.5 text-[#38bdf8] stroke-[2.6]" />
+                            </span>
                           ) : (
-                            <>
-                              <span className="text-[9px] text-zinc-400">Sent</span>
-                              <span title="Sent" className="inline-flex">
-                                <Check className="w-3 h-3 text-zinc-400" />
-                              </span>
-                            </>
+                            <span
+                              title="Sent"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/35 text-zinc-100"
+                            >
+                              <span className="text-[9px] font-medium opacity-90">Sent</span>
+                              <Check className="w-3 h-3 stroke-[2.4]" />
+                            </span>
                           )}
                         </span>
                       )}
@@ -3732,6 +3800,12 @@ export default function ThreadPage() {
       <AutocorrectBar
         currentText={text}
         onApplyCorrection={(updated) => onType(updated, true)}
+        undoInfo={autocorrectUndo}
+        onUndo={() => {
+          if (!autocorrectUndo) return;
+          onType(autocorrectUndo.undoText, true);
+          setAutocorrectUndo(null);
+        }}
       />
 
       {/* Signature Unique Flick Bottom Composer (memoized & flush above soft keyboard) */}
@@ -3748,6 +3822,19 @@ export default function ThreadPage() {
         showEmojiPicker={showEmojiPicker}
         onToggleEmojiPicker={() => setShowEmojiPicker((v) => !v)}
         onAttachFile={(file) => void uploadAndSend(file, "file")}
+        onAttachFiles={async (files) => {
+          for (const f of files) {
+            const kind: "image" | "audio" | "file" = f.type.startsWith("image/")
+              ? "image"
+              : f.type.startsWith("audio/")
+                ? "audio"
+                : "file";
+            await uploadAndSend(f, kind);
+          }
+          if (files.length > 1) {
+            toast.success(`Sent ${files.length} files`);
+          }
+        }}
         onCapturePhoto={(file) => void uploadAndSend(file, "image", true)}
         onPasteImages={stagePastedImages}
         hasPendingMedia={pendingImages.length > 0}
@@ -3893,6 +3980,10 @@ export default function ThreadPage() {
             void copyToClipboard(target.content, "Message");
           }
         }}
+        onForward={(target: ManageableMessageLike) => {
+          const full = msgs.find((row) => row.id === target.id);
+          if (full) setForwardMsg(full);
+        }}
         onEdit={(target: ManageableMessageLike) => {
           const full = msgs.find((row) => row.id === target.id);
           if (!full || !canEditMessage(full, user?.id)) {
@@ -4003,6 +4094,43 @@ export default function ThreadPage() {
         mediaType={mediaModal?.type ?? "image"}
         senderName={mediaModal?.senderName}
         timestamp={mediaModal?.timestamp}
+        onResendEdited={(editedFile) => {
+          void uploadAndSend(editedFile, "image");
+          toast.success("Edited image sent");
+        }}
+        onForward={
+          mediaModal
+            ? () => {
+                setForwardMsg({
+                  id: `media-${Date.now()}`,
+                  sender_id: user?.id || "",
+                  recipient_id: userId || "",
+                  content: null,
+                  media_url: mediaModal.url,
+                  media_type: mediaModal.type,
+                  created_at: mediaModal.timestamp || new Date().toISOString(),
+                  read_at: null,
+                  expires_at: null,
+                  reply_to_id: null,
+                  reply_snippet: null,
+                });
+              }
+            : undefined
+        }
+      />
+
+      <ForwardMessageModal
+        message={
+          forwardMsg
+            ? {
+                id: forwardMsg.id,
+                content: forwardMsg.content,
+                media_url: forwardMsg.media_url,
+                media_type: forwardMsg.media_type,
+              }
+            : null
+        }
+        onClose={() => setForwardMsg(null)}
       />
 
       {watchingLiveModal && (

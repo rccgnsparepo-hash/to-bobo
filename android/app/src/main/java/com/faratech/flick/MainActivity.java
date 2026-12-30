@@ -43,11 +43,14 @@ public class MainActivity extends BridgeActivity {
     private FlickNetworkMonitor networkMonitor;
     private BroadcastReceiver syncSignalReceiver;
     private BroadcastReceiver callEventReceiver;
+    private BroadcastReceiver incomingCallPopupReceiver;
     private volatile boolean callPipEligible = false;
     private volatile boolean callPipIsVideo = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Promote/verify any staged OTA web bundle or rollback unstable bundle BEFORE Bridge reads CAP_SERVER_PATH
+        FlickOtaManager.prepareBootBundle(this);
         super.onCreate(savedInstanceState);
 
         // Ensure all notification channels exist immediately on startup
@@ -152,6 +155,32 @@ public class MainActivity extends BridgeActivity {
         try {
             IntentFilter callFilter = new IntentFilter(FlickCallManager.ACTION_NATIVE_CALL_EVENT);
             ContextCompat.registerReceiver(this, callEventReceiver, callFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        } catch (Throwable ignored) {}
+
+        // Listen for incoming call pushes so the in-app drop-down pops up instantly anywhere in Flick
+        incomingCallPopupReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                try {
+                    JSONObject detail = new JSONObject();
+                    detail.put("callId", intent.getStringExtra("call_id"));
+                    detail.put("callType", intent.getStringExtra("call_type"));
+                    detail.put("callerId", intent.getStringExtra("caller_id"));
+                    detail.put("callerName", intent.getStringExtra("caller_name"));
+                    detail.put("callerHandle", intent.getStringExtra("caller_handle"));
+                    detail.put("callerAvatar", intent.getStringExtra("caller_avatar_url"));
+                    detail.put("status", "ringing");
+                    detail.put("createdAt", intent.getLongExtra("created_at", System.currentTimeMillis()));
+                    String json = detail.toString();
+                    dispatchJsEvent(
+                        "window.dispatchEvent(new CustomEvent('flick:incoming-call-signal',{detail:" + json + "}));"
+                    );
+                } catch (Throwable ignored) {}
+            }
+        };
+        try {
+            IntentFilter popupFilter = new IntentFilter(FlickCallManager.ACTION_INCOMING_CALL_POPUP);
+            ContextCompat.registerReceiver(this, incomingCallPopupReceiver, popupFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
         } catch (Throwable ignored) {}
 
         // Keep Flick warm in RAM when pressing Back at the root screen instead of closing & reloading
@@ -342,6 +371,11 @@ public class MainActivity extends BridgeActivity {
         if (callEventReceiver != null) {
             try {
                 unregisterReceiver(callEventReceiver);
+            } catch (Throwable ignored) {}
+        }
+        if (incomingCallPopupReceiver != null) {
+            try {
+                unregisterReceiver(incomingCallPopupReceiver);
             } catch (Throwable ignored) {}
         }
         super.onDestroy();
@@ -722,6 +756,64 @@ public class MainActivity extends BridgeActivity {
                 }
             } catch (Throwable ignored) {}
             return 0;
+        }
+
+        @JavascriptInterface
+        public String getAppUpdateNativeInfo() {
+            try {
+                return FlickOtaManager.getNativeInfoJson(getApplicationContext()).toString();
+            } catch (Throwable ignored) {
+                return "{\"available\":false}";
+            }
+        }
+
+        @JavascriptInterface
+        public void confirmOtaBundleHealthy() {
+            FlickOtaManager.confirmHealthy(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void downloadAndStageOta(String url, String sha256, String buildId, String version) {
+            FlickOtaManager.downloadAndStageOta(
+                getApplicationContext(),
+                url,
+                sha256,
+                buildId,
+                version,
+                payload -> dispatchJsEvent(
+                    "window.dispatchEvent(new CustomEvent('flick:ota-progress',{detail:" + payload.toString() + "}));"
+                )
+            );
+        }
+
+        @JavascriptInterface
+        public boolean applyStagedOta() {
+            runOnUiThread(() -> FlickOtaManager.applyStagedOtaNow(bridge, getApplicationContext()));
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean resetOtaToBundled() {
+            runOnUiThread(() -> FlickOtaManager.resetToBundledAssets(bridge, getApplicationContext()));
+            return true;
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstallApk(String url, String sha256, String versionName) {
+            FlickOtaManager.downloadAndInstallApk(
+                getApplicationContext(),
+                url,
+                sha256,
+                versionName,
+                payload -> dispatchJsEvent(
+                    "window.dispatchEvent(new CustomEvent('flick:apk-download-progress',{detail:" + payload.toString() + "}));"
+                )
+            );
+        }
+
+        @JavascriptInterface
+        public void openInstallUnknownAppsSettings() {
+            runOnUiThread(() -> FlickOtaManager.openInstallUnknownAppsSettings(getApplicationContext()));
         }
     }
 }
