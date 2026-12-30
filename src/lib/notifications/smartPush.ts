@@ -316,6 +316,7 @@ export async function getSmartPushCapabilities(): Promise<SmartPushCapabilities>
 
 const PRIORITY_KINDS = new Set([
   "message",
+  "group_message",
   "dm",
   "typing",
   "mention",
@@ -365,10 +366,14 @@ export async function sendSmartNativeNotification(
   if (!isNotificationCategoryEnabled(kind)) {
     return { delivered: false, channel: "suppressed", reason: "category_or_quiet_hours" };
   }
-  const urlPeerId =
-    payload.url && payload.url.startsWith("/messages/")
-      ? payload.url.split("/")[2]?.split("?")[0]
-      : undefined;
+  const urlPeerId = (() => {
+    if (!payload.url || !payload.url.startsWith("/messages/")) return undefined;
+    const parts = payload.url.split("/");
+    if (parts[2] === "group") {
+      return parts[3]?.split("?")[0];
+    }
+    return parts[2]?.split("?")[0];
+  })();
   if (urlPeerId && isPeerMuted(urlPeerId)) {
     return { delivered: false, channel: "suppressed", reason: "peer_muted" };
   }
@@ -438,7 +443,7 @@ export async function sendSmartNativeNotification(
     if (isNativePlatform()) {
       const { LocalNotifications } = await import("@capacitor/local-notifications");
       const channelId =
-        kind === "message" || kind === "dm"
+        kind === "message" || kind === "group_message" || kind === "dm"
           ? "messages_v2"
           : kind === "call"
             ? "calls_v2"
@@ -466,9 +471,10 @@ export async function sendSmartNativeNotification(
                 ? undefined
                 : "flick_social.wav";
       const isDm = (kind === "message" || kind === "dm") && !isTypingAlert;
-      const senderIdFromUrl = targetUrl.startsWith("/messages/")
-        ? targetUrl.split("/")[2]?.split("?")[0] || ""
-        : "";
+      const senderIdFromUrl =
+        targetUrl.startsWith("/messages/") && !targetUrl.startsWith("/messages/group/")
+          ? targetUrl.split("/")[2]?.split("?")[0] || ""
+          : "";
       await LocalNotifications.schedule({
         notifications: [
           {
@@ -500,9 +506,10 @@ export async function sendSmartNativeNotification(
       const reg = await ensureSmartPushServiceWorker();
       if (reg && reg.showNotification) {
         const isDm = (kind === "message" || kind === "dm") && !isTypingAlert;
-        const senderIdFromUrl = targetUrl.startsWith("/messages/")
-          ? targetUrl.split("/")[2]?.split("?")[0] || ""
-          : "";
+        const senderIdFromUrl =
+          targetUrl.startsWith("/messages/") && !targetUrl.startsWith("/messages/group/")
+            ? targetUrl.split("/")[2]?.split("?")[0] || ""
+            : "";
         await reg.showNotification(title, {
           body,
           icon: iconUrl,

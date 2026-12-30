@@ -71,6 +71,7 @@ const ALLOWED_DATA_KEYS = new Set<string>([
   "message_id",
   "actorId",
   "conversation_id",
+  "group_id",
   "reaction",
   "app_origin",
 ]);
@@ -214,6 +215,7 @@ function buildGenericMessageBody(
   kind: string,
   dataObj: Record<string, unknown>,
 ): string {
+  if (kind === "group_message") return "You have a new group message on Flick.";
   if (kind === "story_reply") return "You have a new story reply on Flick.";
   if (kind === "message_reaction") return "Someone reacted to your message on Flick.";
   if (dataObj.is_camera_flick === true) return "You have a new Flick.";
@@ -222,10 +224,11 @@ function buildGenericMessageBody(
 
 function buildFallbackTitle(kind: string, actorName: string): string {
   switch (kind) {
+    case "group_message":
+      return "New group message";
     case "message":
     case "dm":
     case "direct_message":
-    case "group_message":
     case "message_reply":
       return "New message";
     case "call":
@@ -474,9 +477,11 @@ export async function handleNotifyMiddleware(
         ? `/news/read?id=${encodeURIComponent(newsWireId)}`
         : "/news"
       : policy.channel === "messages_v2"
-        ? actorId
-          ? `/messages/${encodeURIComponent(actorId)}`
-          : "/messages"
+        ? normalizedKind === "group_message" && typeof dataObj.group_id === "string" && dataObj.group_id.trim()
+          ? `/messages/group/${encodeURIComponent(dataObj.group_id.trim())}`
+          : actorId
+            ? `/messages/${encodeURIComponent(actorId)}`
+            : "/messages"
         : "/";
 
     const relPath = safeRelativePath(body.url, defaultPath);
@@ -525,7 +530,9 @@ export async function handleNotifyMiddleware(
     // OneSignal always records "New message alert"; the Android NotificationServiceExtension
     // enriches the local on-device tray alert using safe metadata (sender_handle, senderId, media_type).
     const title = isPrivateMessage
-      ? "New message alert"
+      ? normalizedKind === "group_message"
+        ? "New group message"
+        : "New message alert"
       : isCallSignal
         ? callEvent === "invite"
           ? `Incoming ${callType} call`
@@ -546,7 +553,9 @@ export async function handleNotifyMiddleware(
 
     // Explicit non-PII notification `name` so OneSignal Dashboard never displays private text.
     const oneSignalDashboardName = isPrivateMessage
-      ? "flick-message-alert"
+      ? normalizedKind === "group_message"
+        ? "flick-group-message-alert"
+        : "flick-message-alert"
       : isCallSignal
         ? `flick-call-${callEvent}`
         : `flick-${normalizedKind}`.slice(0, 48);
@@ -654,9 +663,11 @@ export async function handleNotifyMiddleware(
       android_group:
         isLiveUpdate || isCallSignal
           ? undefined
-          : isDm && actorId
-            ? `dm-${actorId}`
-            : `flick-${policy.channel}`,
+          : normalizedKind === "group_message" && typeof safeDataExtras.group_id === "string"
+            ? `grp-${safeDataExtras.group_id}`
+            : isDm && actorId
+              ? `dm-${actorId}`
+              : `flick-${policy.channel}`,
       android_group_message:
         isLiveUpdate || isCallSignal
           ? undefined

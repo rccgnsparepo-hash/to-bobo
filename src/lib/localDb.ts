@@ -9,7 +9,7 @@
  */
 
 const DB_NAME = "flick_local_db_v1";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export type LocalStoreName =
   | "messages"
@@ -17,7 +17,8 @@ export type LocalStoreName =
   | "outbox"
   | "feed_cache"
   | "groups"
-  | "group_messages";
+  | "group_messages"
+  | "group_outbox";
 
 export interface OutboxEntry {
   id: string;
@@ -34,14 +35,29 @@ export interface OutboxEntry {
   lastError?: string | null;
 }
 
+export type GroupRole = "owner" | "admin" | "member";
+export type GroupMemberStatus = "active" | "left" | "removed";
+
 export interface LocalGroupRecord {
   id: string;
   name: string;
   description?: string;
+  avatarEmoji?: string;
+  avatarUrl?: string | null;
+  ownerId?: string;
   memberIds: string[];
   createdBy: string;
   createdAt: string;
-  avatarEmoji?: string;
+  updatedAt?: string;
+  lastMessageText?: string;
+  lastMessageSender?: string;
+  lastMessageAt?: string;
+  unreadCount?: number;
+  allowMemberAdd?: boolean;
+  allowMemberEditInfo?: boolean;
+  allowMemberSend?: boolean;
+  allowNewMemberHistory?: boolean;
+  myRole?: GroupRole;
   source?: "cloud" | "local";
 }
 
@@ -49,12 +65,42 @@ export interface LocalGroupMessageRecord {
   id: string;
   groupId: string;
   senderId: string;
+  clientId?: string | null;
   senderName?: string;
   senderHandle?: string;
   senderAvatarUrl?: string | null;
-  content: string;
+  content: string | null;
+  mediaUrl?: string | null;
+  mediaType?: "image" | "video" | "audio" | "file" | null;
+  fileName?: string | null;
+  replyToId?: string | null;
+  replySnippet?: string | null;
+  forwardedFromId?: string | null;
+  isSystem?: boolean;
   createdAt: string;
   editedAt?: string | null;
+  deletedForEveryoneAt?: string | null;
+  syncStatus?: "queued" | "sending" | "sent" | "delivered" | "read" | "failed";
+}
+
+export interface GroupOutboxEntry {
+  clientId: string;
+  groupId: string;
+  senderId: string;
+  senderName?: string;
+  senderHandle?: string;
+  senderAvatarUrl?: string | null;
+  content: string | null;
+  mediaType?: "image" | "video" | "audio" | "file" | null;
+  fileName?: string;
+  mimeType?: string;
+  blob?: Blob;
+  replyToId?: string | null;
+  replySnippet?: string | null;
+  forwardedFromId?: string | null;
+  createdAt: string;
+  attempts: number;
+  lastError?: string | null;
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -87,6 +133,10 @@ function openLocalDb(): Promise<IDBDatabase | null> {
         if (!db.objectStoreNames.contains("group_messages")) {
           const gmStore = db.createObjectStore("group_messages", { keyPath: "id" });
           gmStore.createIndex("by_group", "groupId", { unique: false });
+        }
+        if (!db.objectStoreNames.contains("group_outbox")) {
+          const goStore = db.createObjectStore("group_outbox", { keyPath: "clientId" });
+          goStore.createIndex("by_group", "groupId", { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -374,6 +424,55 @@ export async function deleteLocalGroupMessage(messageId: string): Promise<void> 
     try {
       const tx = db.transaction("group_messages", "readwrite");
       tx.objectStore("group_messages").delete(messageId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function saveGroupOutboxEntry(entry: GroupOutboxEntry): Promise<void> {
+  const db = await openLocalDb();
+  if (!db || !entry.clientId) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction("group_outbox", "readwrite");
+      tx.objectStore("group_outbox").put(entry);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function listGroupOutboxEntries(groupId?: string): Promise<GroupOutboxEntry[]> {
+  const db = await openLocalDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const store = db.transaction("group_outbox", "readonly").objectStore("group_outbox");
+      const req = groupId ? store.index("by_group").getAll(groupId) : store.getAll();
+      req.onsuccess = () => {
+        const list = (req.result || []) as GroupOutboxEntry[];
+        list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        resolve(list);
+      };
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+export async function removeGroupOutboxEntry(clientId: string): Promise<void> {
+  const db = await openLocalDb();
+  if (!db || !clientId) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction("group_outbox", "readwrite");
+      tx.objectStore("group_outbox").delete(clientId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {

@@ -11,6 +11,7 @@ export type NotifyKind =
   | "post"
   | "news"
   | "message"
+  | "group_message"
   | "story"
   | "comment"
   | "reply"
@@ -79,7 +80,10 @@ const readQueue = (): QueuedNotifyItem[] => {
     return raw.filter((item) => {
       if (!item || typeof item !== "object") return false;
       const age = item.queuedAt ? now - item.queuedAt : 0;
-      const maxAge = item.kind === "message" ? MAX_DM_QUEUE_AGE_MS : MAX_OTHER_QUEUE_AGE_MS;
+      const maxAge =
+        item.kind === "message" || item.kind === "group_message"
+          ? MAX_DM_QUEUE_AGE_MS
+          : MAX_OTHER_QUEUE_AGE_MS;
       return age <= maxAge;
     });
   } catch {
@@ -168,7 +172,7 @@ if (typeof window !== "undefined") {
   });
 }
 
-const PRIVATE_MESSAGE_NOTIFY_KINDS = new Set<string>(["message"]);
+const PRIVATE_MESSAGE_NOTIFY_KINDS = new Set<string>(["message", "group_message"]);
 
 function scrubRemoteData(data: Record<string, unknown> | undefined): Record<string, unknown> {
   if (!data || typeof data !== "object") return {};
@@ -206,20 +210,25 @@ async function send(input: NotifyInput, attempts = 3): Promise<boolean> {
   const showSenderName = readAppPrefs().showMessagePreviewInPush === true;
   const cleanData = scrubRemoteData(input.data);
   const isCameraFlick = cleanData.is_camera_flick === true;
+  const isGroupMessage = input.kind === "group_message";
   const payload = {
     ...input,
-    // STRICT PRIVACY: never transmit private DM bodies or attachments to the push gateway.
+    // STRICT PRIVACY: never transmit private DM or group message bodies or attachments to the push gateway.
     title: isPrivateDm
-      ? showSenderName && input.actor?.display_name
-        ? `New message from ${input.actor.display_name}`
-        : isCameraFlick
-          ? "New Flick"
-          : "New message"
+      ? isGroupMessage
+        ? "New group message"
+        : showSenderName && input.actor?.display_name
+          ? `New message from ${input.actor.display_name}`
+          : isCameraFlick
+            ? "New Flick"
+            : "New message"
       : input.title,
     message: isPrivateDm
-      ? isCameraFlick
-        ? "You have a new Flick."
-        : "You have a new message on Flick."
+      ? isGroupMessage
+        ? "You have a new group message on Flick."
+        : isCameraFlick
+          ? "You have a new Flick."
+          : "You have a new message on Flick."
       : input.message,
     recipients: input.recipients ?? [],
     data: {
@@ -390,7 +399,9 @@ export async function notify(input: NotifyInput) {
               ? `${who} reacted to your post.`
               : sanitizedInput.kind === "message"
                 ? `${who} sent you a message.`
-                : sanitizedInput.kind === "story"
+                : sanitizedInput.kind === "group_message"
+                  ? "New group message"
+                  : sanitizedInput.kind === "story"
                   ? `${who} posted a story.`
                   : sanitizedInput.kind === "post"
                     ? `${who} just posted.`
@@ -432,7 +443,7 @@ export async function notify(input: NotifyInput) {
       shouldShowNotchLocally = false;
     } else if (
       actorId &&
-      !["system", "message", "follow", "like", "comment", "reply", "reaction", "mention"].includes(
+      !["system", "message", "group_message", "follow", "like", "comment", "reply", "reaction", "mention"].includes(
         sanitizedInput.kind,
       )
     ) {
@@ -448,12 +459,19 @@ export async function notify(input: NotifyInput) {
       }
     }
 
-    if (shouldShowNotchLocally && sanitizedInput.kind === "message" && currentUserId) {
+    if (shouldShowNotchLocally && (sanitizedInput.kind === "message" || sanitizedInput.kind === "group_message") && currentUserId) {
       try {
         const loc = typeof window !== "undefined" ? window.location.pathname : "";
-        const sender = (sanitizedInput.data as { senderId?: string } | undefined)?.senderId ?? actorId ?? null;
-        if (sender && loc && loc.startsWith(`/messages/${sender}`)) {
-          shouldShowNotchLocally = false;
+        if (sanitizedInput.kind === "group_message") {
+          const gid = (sanitizedInput.data as { group_id?: string } | undefined)?.group_id ?? null;
+          if (gid && loc && loc.startsWith(`/messages/group/${gid}`)) {
+            shouldShowNotchLocally = false;
+          }
+        } else {
+          const sender = (sanitizedInput.data as { senderId?: string } | undefined)?.senderId ?? actorId ?? null;
+          if (sender && loc && loc.startsWith(`/messages/${sender}`)) {
+            shouldShowNotchLocally = false;
+          }
         }
       } catch {
         /* noop */
@@ -498,17 +516,22 @@ export async function notify(input: NotifyInput) {
             ? "like"
             : sanitizedInput.kind === "reply"
               ? "comment"
-              : sanitizedInput.kind === "follow" ||
-                  sanitizedInput.kind === "verification" ||
-                  sanitizedInput.kind === "news" ||
-                  sanitizedInput.kind === "other"
-                ? "system"
-                : sanitizedInput.kind;
+              : sanitizedInput.kind === "group_message"
+                ? "message"
+                : sanitizedInput.kind === "follow" ||
+                    sanitizedInput.kind === "verification" ||
+                    sanitizedInput.kind === "news" ||
+                    sanitizedInput.kind === "other"
+                  ? "system"
+                  : sanitizedInput.kind;
 
         triggerNotchNotification({
           kind: notchKind,
-          title: normalizedTitle,
-          message: sanitizedInput.message,
+          title: sanitizedInput.kind === "group_message" ? "New group message" : normalizedTitle,
+          message:
+            sanitizedInput.kind === "group_message"
+              ? "You have a new group message on Flick."
+              : sanitizedInput.message,
           url: sanitizedInput.url,
           actor: sanitizedInput.actor ?? undefined,
           data: sanitizedInput.data,
@@ -524,14 +547,20 @@ export async function notify(input: NotifyInput) {
         document.hasFocus();
       if (!isNativePlatform() && !isAppVisible && isPushCategoryEnabled(sanitizedInput.kind)) {
         const isPrivateDm = PRIVATE_MESSAGE_NOTIFY_KINDS.has(sanitizedInput.kind);
+        const isGroupMsg = sanitizedInput.kind === "group_message";
         const allowPreview = readAppPrefs().showMessagePreviewInPush === true;
-        const safeLocalTitle =
-          isPrivateDm && !allowPreview ? "New message" : normalizedTitle;
-        const safeLocalBody = isPrivateDm
-          ? (sanitizedInput.data as { is_camera_flick?: boolean } | undefined)?.is_camera_flick
-            ? "You have a new Flick."
-            : "You have a new message on Flick."
-          : sanitizedInput.message ?? "";
+        const safeLocalTitle = isGroupMsg
+          ? "New group message"
+          : isPrivateDm && !allowPreview
+            ? "New message"
+            : normalizedTitle;
+        const safeLocalBody = isGroupMsg
+          ? "You have a new group message on Flick."
+          : isPrivateDm
+            ? (sanitizedInput.data as { is_camera_flick?: boolean } | undefined)?.is_camera_flick
+              ? "You have a new Flick."
+              : "You have a new message on Flick."
+            : sanitizedInput.message ?? "";
         void sendSmartNativeNotification({
           kind: sanitizedInput.kind,
           title: safeLocalTitle,
@@ -542,13 +571,17 @@ export async function notify(input: NotifyInput) {
             sanitizedInput.dedupe_id ||
             `${sanitizedInput.kind}:${sanitizedInput.data ? JSON.stringify(sanitizedInput.data).slice(0, 60) : ""}`,
           groupKey:
-            sanitizedInput.kind === "message"
-              ? `dm-${actorId || ""}`
-              : `${sanitizedInput.kind}-${sanitizedInput.url || ""}`,
+            sanitizedInput.kind === "group_message"
+              ? `grp-${(sanitizedInput.data as { group_id?: string } | undefined)?.group_id || ""}`
+              : sanitizedInput.kind === "message"
+                ? `dm-${actorId || ""}`
+                : `${sanitizedInput.kind}-${sanitizedInput.url || ""}`,
           urgency:
             (sanitizedInput.data as { urgency?: string } | undefined)?.urgency === "breaking"
               ? "critical"
-              : sanitizedInput.kind === "message" || sanitizedInput.kind === "mention"
+              : sanitizedInput.kind === "message" ||
+                  sanitizedInput.kind === "group_message" ||
+                  sanitizedInput.kind === "mention"
                 ? "normal"
                 : "low",
         });
@@ -560,13 +593,18 @@ export async function notify(input: NotifyInput) {
     const isCallControl = sanitizedInput.kind.startsWith("call_");
     if (cleanRecipients.length > 0 && !isCallControl) {
       const isPrivateDm = PRIVATE_MESSAGE_NOTIFY_KINDS.has(sanitizedInput.kind);
+      const isGroupMsg = sanitizedInput.kind === "group_message";
       const cleanInboxData = isPrivateDm ? scrubRemoteData(sanitizedInput.data) : (sanitizedInput.data ?? {});
       const rows = cleanRecipients.map((user_id) => ({
         user_id,
         actor_id: actorId,
         kind: sanitizedInput.kind === "reply" ? "comment" : sanitizedInput.kind,
-        title: isPrivateDm ? "New message" : normalizedTitle,
-        body: isPrivateDm ? "You have a new message on Flick." : sanitizedInput.message ?? null,
+        title: isGroupMsg ? "New group message" : isPrivateDm ? "New message" : normalizedTitle,
+        body: isGroupMsg
+          ? "You have a new group message on Flick."
+          : isPrivateDm
+            ? "You have a new message on Flick."
+            : sanitizedInput.message ?? null,
         url: sanitizedInput.url ?? null,
         data: { ...cleanInboxData, dedupe_id: sanitizedInput.dedupe_id ?? null } as never,
       }));

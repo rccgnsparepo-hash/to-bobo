@@ -151,7 +151,29 @@ export default function MessagesPage() {
     };
     loadGroups();
     window.addEventListener("flick:groups-changed", loadGroups);
-    return () => window.removeEventListener("flick:groups-changed", loadGroups);
+
+    if (!user?.id) {
+      return () => window.removeEventListener("flick:groups-changed", loadGroups);
+    }
+
+    const ch = supabase
+      .channel(`flick-groups-inbox:${user.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "group_members", filter: `user_id=eq.${user.id}` },
+        () => loadGroups(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "group_messages" },
+        () => loadGroups(),
+      )
+      .subscribe();
+
+    return () => {
+      window.removeEventListener("flick:groups-changed", loadGroups);
+      void supabase.removeChannel(ch);
+    };
   }, [user?.id]);
 
   const storiesContainerRef = useRef<HTMLDivElement | null>(null);
@@ -955,9 +977,19 @@ export default function MessagesPage() {
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-card border border-border hover:border-snap/50 text-xs font-semibold text-foreground shrink-0 transition cursor-pointer"
               >
-                <span>{g.avatarEmoji || "🔥"}</span>
+                {g.avatarUrl ? (
+                  <img src={g.avatarUrl} alt={g.name} className="w-4 h-4 rounded-full object-cover shrink-0" />
+                ) : (
+                  <span>{g.avatarEmoji || "🔥"}</span>
+                )}
                 <span className="truncate max-w-[120px]">{g.name}</span>
-                <span className="text-[10px] text-muted-foreground">{g.memberIds.length}</span>
+                {g.unreadCount && g.unreadCount > 0 ? (
+                  <span className="px-1.5 min-w-[16px] h-4 rounded-full bg-snap text-black text-[10px] font-bold grid place-items-center">
+                    {g.unreadCount! > 99 ? "99+" : g.unreadCount}
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-muted-foreground">{g.memberIds.length}</span>
+                )}
                 <ChevronRight className="w-3 h-3 text-muted-foreground" />
               </button>
             ))}
@@ -1148,8 +1180,67 @@ export default function MessagesPage() {
           )
         ) : (
         <ul className="divide-y divide-border/40 overflow-y-auto flex-1">
+          {localGroups
+            .filter((g) => !q.trim() || g.name.toLowerCase().includes(q.trim().toLowerCase()))
+            .map((g) => {
+              const hasUnread = Boolean(g.unreadCount && g.unreadCount > 0);
+              const ts = g.lastMessageAt || g.updatedAt || g.createdAt;
+              return (
+                <li key={`group-row-${g.id}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerLightHaptic();
+                      navigate(`/messages/group/${g.id}`);
+                    }}
+                    className="w-full flex items-center gap-3 px-4 py-3 hover:bg-secondary/50 transition text-left cursor-pointer"
+                  >
+                    {g.avatarUrl ? (
+                      <img
+                        src={g.avatarUrl}
+                        alt={g.name}
+                        className="w-12 h-12 rounded-full object-cover shrink-0 border border-border/60"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-full bg-snap/15 border border-snap/35 grid place-items-center text-xl shrink-0">
+                        {g.avatarEmoji || "🔥"}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-bold text-sm text-foreground truncate">{g.name}</span>
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-secondary text-muted-foreground shrink-0">
+                            {g.memberIds.length}
+                          </span>
+                        </div>
+                        {ts && (
+                          <span className={`text-[11px] shrink-0 ${hasUnread ? "text-snap font-bold" : "text-muted-foreground"}`}>
+                            {formatDistanceToNowStrict(new Date(ts), { addSuffix: false })}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        <p className={`text-xs truncate ${hasUnread ? "text-foreground font-semibold" : "text-muted-foreground"}`}>
+                          {g.lastMessageText
+                            ? g.lastMessageSender
+                              ? `${g.lastMessageSender}: ${g.lastMessageText}`
+                              : g.lastMessageText
+                            : `${g.memberIds.length} member${g.memberIds.length === 1 ? "" : "s"} · Tap to open chat`}
+                        </p>
+                        {hasUnread && (
+                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-snap text-black text-[10px] font-bold grid place-items-center shrink-0">
+                            {g.unreadCount! > 99 ? "99+" : g.unreadCount}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                </li>
+              );
+            })}
           <AnimatePresence initial={false}>
-            {loadingChats && filtered.length === 0 ? (
+            {loadingChats && filtered.length === 0 && localGroups.length === 0 ? (
               <ChatListSkeleton count={6} />
             ) : filtered.length > 0 ? (
               filtered.map((p) => {

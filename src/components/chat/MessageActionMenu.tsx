@@ -21,6 +21,7 @@ export interface MessageActionMenuProps {
   onEdit: (msg: ManageableMessageLike) => void;
   onDeleteForEveryone: (msg: ManageableMessageLike) => void;
   onDeleteForMe: (msg: ManageableMessageLike) => void;
+  allowForceDeleteForEveryone?: boolean;
 }
 
 function formatRemaining(ms: number): string {
@@ -41,6 +42,7 @@ export function MessageActionMenu({
   onEdit,
   onDeleteForEveryone,
   onDeleteForMe,
+  allowForceDeleteForEveryone = false,
 }: MessageActionMenuProps) {
   const [confirmEveryone, setConfirmEveryone] = useState(false);
   const [, setTick] = useState(0);
@@ -73,7 +75,9 @@ export function MessageActionMenu({
 
   const isDeleted = isMessageDeletedForEveryone(message);
   const allowEdit = message ? canEditMessage(message, currentUserId) : false;
-  const allowDeleteEveryone = message ? canDeleteForEveryone(message, currentUserId) : false;
+  const allowDeleteEveryone = message
+    ? !isDeleted && (canDeleteForEveryone(message, currentUserId) || allowForceDeleteForEveryone)
+    : false;
   const allowCopy = Boolean(message && !isDeleted && message.content && message.media_type !== "fashion_look");
   const allowReply = Boolean(message && !isDeleted);
   const remainingMs = message ? getRemainingActionWindowMs(message.created_at) : 0;
