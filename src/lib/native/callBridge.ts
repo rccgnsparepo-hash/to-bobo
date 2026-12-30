@@ -1,13 +1,13 @@
 /**
  * Typed bridge to Flick's native Android incoming-call, active-call service,
- * Picture-in-Picture (PiP), and audio-routing layer.
+ * Picture-in-Picture (PiP), permissions, preferences, and audio-routing layer.
  * No-ops gracefully on web and desktop.
  */
 
 export type NativeAudioRoute = "earpiece" | "speaker" | "bluetooth" | "wired";
 
 export interface NativeCallActionPayload {
-  action: "answer" | "decline" | "end";
+  action: "answer" | "decline" | "end" | "silence" | "open_chat" | "open_profile";
   callId: string;
   callType?: "audio" | "video";
   callerId?: string;
@@ -17,11 +17,32 @@ export interface NativeCallActionPayload {
   createdAt?: number;
 }
 
+export interface NativeCallPermissionsStatus {
+  isNativeAndroid: boolean;
+  sdkInt: number;
+  microphoneGranted: boolean;
+  cameraGranted: boolean;
+  notificationsGranted: boolean;
+  fullScreenIntentGranted: boolean;
+  bluetoothConnectGranted: boolean;
+  batteryOptimizationIgnored: boolean;
+  pipSupported: boolean;
+}
+
 interface FlickCallAndroidBridge {
   canUseFullScreenIntent?: () => boolean;
   openFullScreenIntentSettings?: () => void;
+  openNotificationSettings?: () => void;
+  openBatteryOptimizationSettings?: () => void;
+  openAppDetailsSettings?: () => void;
+  openBluetoothSettings?: () => void;
   consumePendingCallAction?: () => string;
   dismissIncomingCall?: (callId: string) => void;
+  silenceIncomingRinger?: (callId?: string) => void;
+  saveCallPrefs?: (json: string) => void;
+  getCallPrefs?: () => string;
+  getCallPermissionsStatus?: () => string;
+  isAppInForeground?: () => boolean;
   startActiveCallService?: (
     callerName: string,
     callType: string,
@@ -51,6 +72,22 @@ function getCallBridge(): FlickCallAndroidBridge | null {
   }
 }
 
+export function isNativeCallBridgeAvailable(): boolean {
+  return Boolean(getCallBridge()?.dismissIncomingCall || getCallBridge()?.startActiveCallService);
+}
+
+export function isNativeAppInForeground(): boolean {
+  const bridge = getCallBridge();
+  if (!bridge?.isAppInForeground) {
+    return typeof document !== "undefined" ? !document.hidden : true;
+  }
+  try {
+    return Boolean(bridge.isAppInForeground());
+  } catch {
+    return typeof document !== "undefined" ? !document.hidden : true;
+  }
+}
+
 export function canUseNativeFullScreenIntent(): boolean {
   const bridge = getCallBridge();
   if (!bridge?.canUseFullScreenIntent) return true;
@@ -58,6 +95,104 @@ export function canUseNativeFullScreenIntent(): boolean {
     return Boolean(bridge.canUseFullScreenIntent());
   } catch {
     return true;
+  }
+}
+
+export function openNativeFullScreenIntentSettings(): boolean {
+  const bridge = getCallBridge();
+  if (!bridge?.openFullScreenIntentSettings) return false;
+  try {
+    bridge.openFullScreenIntentSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function openNativeAppDetailsSettings(): boolean {
+  const bridge = getCallBridge();
+  if (!bridge?.openAppDetailsSettings) return false;
+  try {
+    bridge.openAppDetailsSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function openNativeBluetoothSettings(): boolean {
+  const bridge = getCallBridge();
+  if (!bridge?.openBluetoothSettings) return false;
+  try {
+    bridge.openBluetoothSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function openNativeNotificationSettingsPage(): boolean {
+  const bridge = getCallBridge();
+  if (!bridge?.openNotificationSettings) return false;
+  try {
+    bridge.openNotificationSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function openNativeBatterySettingsPage(): boolean {
+  const bridge = getCallBridge();
+  if (!bridge?.openBatteryOptimizationSettings) return false;
+  try {
+    bridge.openBatteryOptimizationSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function saveNativeCallPrefs(prefs: Record<string, unknown> | object): void {
+  const bridge = getCallBridge();
+  if (!bridge?.saveCallPrefs) return;
+  try {
+    bridge.saveCallPrefs(JSON.stringify(prefs));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function getNativeCallPermissionsStatus(): NativeCallPermissionsStatus | null {
+  const bridge = getCallBridge();
+  if (!bridge?.getCallPermissionsStatus) return null;
+  try {
+    const raw = bridge.getCallPermissionsStatus();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<NativeCallPermissionsStatus>;
+    return {
+      isNativeAndroid: true,
+      sdkInt: typeof parsed.sdkInt === "number" ? parsed.sdkInt : 0,
+      microphoneGranted: Boolean(parsed.microphoneGranted),
+      cameraGranted: Boolean(parsed.cameraGranted),
+      notificationsGranted: Boolean(parsed.notificationsGranted),
+      fullScreenIntentGranted: Boolean(parsed.fullScreenIntentGranted),
+      bluetoothConnectGranted: Boolean(parsed.bluetoothConnectGranted),
+      batteryOptimizationIgnored: Boolean(parsed.batteryOptimizationIgnored),
+      pipSupported: Boolean(parsed.pipSupported),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function silenceNativeIncomingRinger(callId?: string): void {
+  const bridge = getCallBridge();
+  if (!bridge?.silenceIncomingRinger) return;
+  try {
+    bridge.silenceIncomingRinger(callId || "");
+  } catch {
+    /* ignore */
   }
 }
 
@@ -69,6 +204,15 @@ export function consumePendingNativeCallAction(): NativeCallActionPayload | null
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<NativeCallActionPayload>;
     if (!parsed || !parsed.action || !parsed.callId) return null;
+    const allowed: NativeCallActionPayload["action"][] = [
+      "answer",
+      "decline",
+      "end",
+      "silence",
+      "open_chat",
+      "open_profile",
+    ];
+    if (!allowed.includes(parsed.action)) return null;
     return {
       action: parsed.action,
       callId: String(parsed.callId),
@@ -186,7 +330,7 @@ export function setNativeCallAudioRoute(route: NativeAudioRoute): boolean {
 
 export function getNativeAvailableAudioRoutes(): NativeAudioRoute[] {
   const bridge = getCallBridge();
-  if (!bridge?.getAvailableAudioRoutes) return ["speaker"];
+  if (!bridge?.getAvailableAudioRoutes) return ["speaker", "earpiece"];
   try {
     const raw = bridge.getAvailableAudioRoutes();
     const parsed = JSON.parse(raw);

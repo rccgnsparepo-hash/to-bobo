@@ -44,6 +44,8 @@ public class MainActivity extends BridgeActivity {
     private BroadcastReceiver syncSignalReceiver;
     private BroadcastReceiver callEventReceiver;
     private BroadcastReceiver incomingCallPopupReceiver;
+    private BroadcastReceiver audioRoutesReceiver;
+    private BroadcastReceiver callAnsweredElsewhereReceiver;
     private volatile boolean callPipEligible = false;
     private volatile boolean callPipIsVideo = false;
 
@@ -183,6 +185,37 @@ public class MainActivity extends BridgeActivity {
             ContextCompat.registerReceiver(this, incomingCallPopupReceiver, popupFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
         } catch (Throwable ignored) {}
 
+        // Live Bluetooth / wired headset plug detection during active calls
+        audioRoutesReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                dispatchJsEvent("window.dispatchEvent(new CustomEvent('flick:audio-routes-changed'));");
+            }
+        };
+        try {
+            IntentFilter routeFilter = new IntentFilter(FlickCallManager.ACTION_AUDIO_ROUTES_CHANGED);
+            ContextCompat.registerReceiver(this, audioRoutesReceiver, routeFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        } catch (Throwable ignored) {}
+
+        // Dismiss incoming call overlay immediately if answered on another device
+        callAnsweredElsewhereReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                try {
+                    String cid = intent.getStringExtra("call_id");
+                    JSONObject detail = new JSONObject();
+                    detail.put("callId", cid != null ? cid : "");
+                    dispatchJsEvent(
+                        "window.dispatchEvent(new CustomEvent('flick:call-answered-elsewhere',{detail:" + detail.toString() + "}));"
+                    );
+                } catch (Throwable ignored) {}
+            }
+        };
+        try {
+            IntentFilter ansFilter = new IntentFilter(FlickCallManager.ACTION_CALL_ANSWERED_ELSEWHERE);
+            ContextCompat.registerReceiver(this, callAnsweredElsewhereReceiver, ansFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        } catch (Throwable ignored) {}
+
         // Keep Flick warm in RAM when pressing Back at the root screen instead of closing & reloading
         try {
             getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -262,6 +295,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        FlickCallManager.setAppForeground(false);
         super.onPause();
         try {
             CookieManager.getInstance().flush();
@@ -271,6 +305,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onStop() {
+        FlickCallManager.setAppForeground(false);
         super.onStop();
         try {
             CookieManager.getInstance().flush();
@@ -280,6 +315,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        FlickCallManager.setAppForeground(true);
         FlickOneSignalManager.recheckRegistration(this);
         try {
             SharedPreferences prefs = getApplicationContext().getSharedPreferences(BG_PREFS, Context.MODE_PRIVATE);
@@ -376,6 +412,16 @@ public class MainActivity extends BridgeActivity {
         if (incomingCallPopupReceiver != null) {
             try {
                 unregisterReceiver(incomingCallPopupReceiver);
+            } catch (Throwable ignored) {}
+        }
+        if (audioRoutesReceiver != null) {
+            try {
+                unregisterReceiver(audioRoutesReceiver);
+            } catch (Throwable ignored) {}
+        }
+        if (callAnsweredElsewhereReceiver != null) {
+            try {
+                unregisterReceiver(callAnsweredElsewhereReceiver);
             } catch (Throwable ignored) {}
         }
         super.onDestroy();
@@ -642,6 +688,56 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void dismissIncomingCall(String callId) {
             FlickCallManager.dismissIncomingCall(getApplicationContext(), callId, true);
+        }
+
+        @JavascriptInterface
+        public void silenceIncomingRinger(String callId) {
+            FlickCallManager.silenceRinger(getApplicationContext(), callId);
+        }
+
+        @JavascriptInterface
+        public void saveCallPrefs(String json) {
+            FlickCallManager.saveCallPrefs(getApplicationContext(), json);
+        }
+
+        @JavascriptInterface
+        public String getCallPrefs() {
+            return FlickCallManager.getCallPrefsJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String getCallPermissionsStatus() {
+            return FlickCallManager.getCallPermissionsStatusJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public boolean isAppInForeground() {
+            return FlickCallManager.isAppForeground();
+        }
+
+        @JavascriptInterface
+        public void openAppDetailsSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                    intent.setData(android.net.Uri.parse("package:" + getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Throwable ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void openBluetoothSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Throwable ignored) {
+                    openAppDetailsSettings();
+                }
+            });
         }
 
         @JavascriptInterface

@@ -73,6 +73,7 @@ import {
 import { MediaStoragePanel } from "./MediaStoragePanel";
 import { AppUpdatesPanel } from "./AppUpdatesPanel";
 import { BackgroundActivityPanel } from "./BackgroundActivityPanel";
+import { CallSettingsPanel } from "./CallSettingsPanel";
 
 export type SettingsPanel =
   | "appearance"
@@ -86,6 +87,7 @@ export type SettingsPanel =
   | "blocked"
   | "muted"
   | "notifications"
+  | "calls"
   | "background"
   | "tablet"
   | "hideStory"
@@ -106,6 +108,7 @@ const TITLES: Record<SettingsPanel, string> = {
   blocked: "Blocked Accounts",
   muted: "Muted Chats & Accounts",
   notifications: "Notifications",
+  calls: "Calls & Permissions",
   background: "Background Activity",
   tablet: "Flick for Tablets & PC",
   hideStory: "Hide Story From",
@@ -1177,7 +1180,10 @@ export function SettingsDetail({
               </div>
             )}
 
-            {/* ===== 4B. BACKGROUND ACTIVITY ===== */}
+            {/* ===== 4B. CALLS & PERMISSIONS ===== */}
+            {panel === "calls" && <CallSettingsPanel />}
+
+            {/* ===== 4C. BACKGROUND ACTIVITY ===== */}
             {panel === "background" && <BackgroundActivityPanel />}
 
             {/* ===== 5. FLICK FOR TABLETS & PC ===== */}

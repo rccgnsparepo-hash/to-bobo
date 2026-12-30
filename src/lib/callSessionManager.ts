@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { callService, type CallSignal, type CallType } from "@/lib/callService";
+import { getCallPrefs } from "@/lib/callPrefs";
 import { soundEngine } from "@/lib/soundEngine";
 import { createLoopingAudio } from "@/lib/audioAssets";
 import {
@@ -38,9 +39,11 @@ export type CallSessionStatus =
   | "idle"
   | "initiating"
   | "ringing"
+  | "accepting"
   | "connecting"
   | "connected"
   | "reconnecting"
+  | "failed"
   | "ended";
 
 export interface CallPeerInfo {
@@ -92,6 +95,8 @@ export interface CallSessionSnapshot {
   pipSupported: boolean;
   streamVersion: number; // Increments whenever local/remote MediaStreams change so UI re-binds video elements
   endReason: string | null;
+  failureReason: string | null;
+  canRetry: boolean;
 }
 
 const INITIAL_SNAPSHOT: CallSessionSnapshot = {
@@ -124,6 +129,8 @@ const INITIAL_SNAPSHOT: CallSessionSnapshot = {
   pipSupported: false,
   streamVersion: 0,
   endReason: null,
+  failureReason: null,
+  canRetry: false,
 };
 
 export function formatCallElapsed(sec: number): string {
@@ -155,6 +162,7 @@ class CallSessionManager {
   private currentUser: CallActorInfo | null = null;
 
   private reconnectTimer: number | null = null;
+  private connectingTimeout: number | null = null;
   private ringTimeout: number | null = null;
   private hbInterval: number | null = null;
   private statsInterval: number | null = null;
@@ -162,6 +170,7 @@ class CallSessionManager {
   private offerRetryInterval: number | null = null;
   private ringbackAudio = createLoopingAudio("outgoingRingback", 0.45);
   private ringbackPlaying = false;
+  private localMediaPromise: Promise<void> | null = null;
 
   private iceRestartAttempts = 0;
   private lastPeerHeartbeat = 0;
@@ -227,6 +236,19 @@ class CallSessionManager {
     };
     window.addEventListener("online", onNetworkRecover);
     window.addEventListener("flick:connectivity-restored", onNetworkRecover);
+
+    // Live Bluetooth / wired headset plug detection during active calls
+    window.addEventListener("flick:audio-routes-changed", () => {
+      if (!this.snap.active || this.endedFlag) return;
+      const routes = getNativeAvailableAudioRoutes();
+      const patch: Partial<CallSessionSnapshot> = { availableAudioRoutes: routes };
+      if (!routes.includes(this.snap.audioRoute)) {
+        const fallback = routes.includes("speaker") ? "speaker" : routes[0] || "earpiece";
+        patch.audioRoute = fallback;
+        setNativeCallAudioRoute(fallback);
+      }
+      this.patch(patch);
+    });
 
     // When returning to foreground, sync media elements and heartbeat without ever ending the call
     window.addEventListener("flick:system-resume", () => {
@@ -311,7 +333,9 @@ class CallSessionManager {
   }
 
   private syncNativePipEligibility(): void {
+    const prefs = getCallPrefs();
     const eligible =
+      prefs.autoPipEnabled &&
       this.snap.active &&
       this.snap.callType === "video" &&
       (this.snap.status === "connected" ||
@@ -391,8 +415,10 @@ class CallSessionManager {
       return null;
     }
 
+    const callPrefs = getCallPrefs();
     const conversationId = [caller.id, peer.id].sort().join(":");
-    const defaultRoute: NativeAudioRoute = callType === "video" ? "speaker" : "earpiece";
+    const desiredRoute =
+      callType === "video" ? callPrefs.defaultVideoRoute : callPrefs.defaultVoiceRoute;
     const routes = getNativeAvailableAudioRoutes();
 
     this.patch({
@@ -406,9 +432,16 @@ class CallSessionManager {
       callType,
       isInitiator: true,
       status: "ringing",
-      videoOff: callType === "audio",
+      micMuted: callType === "video" ? !callPrefs.startVideoWithMicOn : false,
+      videoOff: callType === "audio" ? true : !callPrefs.startVideoWithCameraOn,
       peerVideoOff: callType === "audio",
-      audioRoute: routes.includes(defaultRoute) ? defaultRoute : routes[0] || "speaker",
+      audioRoute: routes.includes(desiredRoute)
+        ? desiredRoute
+        : routes.includes(callType === "video" ? "speaker" : "earpiece")
+          ? callType === "video"
+            ? "speaker"
+            : "earpiece"
+          : routes[0] || "speaker",
       availableAudioRoutes: routes,
       pipSupported: isNativePipSupported(),
     });
@@ -426,7 +459,7 @@ class CallSessionManager {
     this.startRingback();
     this.setupSignalingChannel(signal.callId);
     this.startTimersAndWatchdogs();
-    void this.initLocalMedia(callType);
+    this.localMediaPromise = this.initLocalMedia(callType);
 
     return signal;
   }
@@ -449,6 +482,7 @@ class CallSessionManager {
     this.currentUser = currentUser;
     this.resetInternalState();
 
+    const callPrefs = getCallPrefs();
     const peer: CallPeerInfo = {
       id: signal.callerId,
       display_name: signal.callerName,
@@ -456,7 +490,8 @@ class CallSessionManager {
       avatar_url: signal.callerAvatar || null,
     };
     const conversationId = [currentUser.id, peer.id].sort().join(":");
-    const defaultRoute: NativeAudioRoute = signal.callType === "video" ? "speaker" : "earpiece";
+    const desiredRoute =
+      signal.callType === "video" ? callPrefs.defaultVideoRoute : callPrefs.defaultVoiceRoute;
     const routes = getNativeAvailableAudioRoutes();
 
     this.patch({
@@ -469,10 +504,17 @@ class CallSessionManager {
       peer,
       callType: signal.callType,
       isInitiator: false,
-      status: "connecting",
-      videoOff: signal.callType === "audio",
+      status: "accepting",
+      micMuted: signal.callType === "video" ? !callPrefs.startVideoWithMicOn : false,
+      videoOff: signal.callType === "audio" ? true : !callPrefs.startVideoWithCameraOn,
       peerVideoOff: signal.callType === "audio",
-      audioRoute: routes.includes(defaultRoute) ? defaultRoute : routes[0] || "speaker",
+      audioRoute: routes.includes(desiredRoute)
+        ? desiredRoute
+        : routes.includes(signal.callType === "video" ? "speaker" : "earpiece")
+          ? signal.callType === "video"
+            ? "speaker"
+            : "earpiece"
+          : routes[0] || "speaker",
       availableAudioRoutes: routes,
       pipSupported: isNativePipSupported(),
     });
@@ -486,9 +528,12 @@ class CallSessionManager {
     });
     setNativeCallAudioRoute(this.snap.audioRoute);
 
+    // Acquire mic/camera cleanly first (bounded wait) before announcing call:ready
+    this.localMediaPromise = this.initLocalMedia(signal.callType);
+    this.patch({ status: "connecting" });
     this.setupSignalingChannel(signal.callId);
     this.startTimersAndWatchdogs();
-    void this.initLocalMedia(signal.callType);
+    this.startConnectingTimeout();
   }
 
   private resetInternalState(): void {
@@ -591,6 +636,7 @@ class CallSessionManager {
     if (this.endedFlag) return;
     this.stopRingback();
     this.stopHandshakeRetries();
+    this.clearConnectingTimeout();
     if (this.reconnectTimer) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -621,6 +667,8 @@ class CallSessionManager {
       reconnecting: false,
       connectionState: "connected",
       connectedAt: authoritativeConnectedAt,
+      failureReason: null,
+      canRetry: false,
     });
 
     updateNativeActiveCallService({
@@ -811,8 +859,93 @@ class CallSessionManager {
     }, 1400);
   }
 
+  private clearConnectingTimeout(): void {
+    if (this.connectingTimeout !== null) {
+      window.clearTimeout(this.connectingTimeout);
+      this.connectingTimeout = null;
+    }
+  }
+
+  private startConnectingTimeout(): void {
+    this.clearConnectingTimeout();
+    this.connectingTimeout = window.setTimeout(() => {
+      this.connectingTimeout = null;
+      if (this.endedFlag || !this.snap.active) return;
+      if (this.snap.status === "connecting" || this.snap.status === "accepting") {
+        // One automatic ICE restart attempt before showing failure + Retry button
+        if (this.pc && this.iceRestartAttempts < 1) {
+          this.attemptIceRestart(this.pc, true);
+          this.connectingTimeout = window.setTimeout(() => {
+            this.connectingTimeout = null;
+            if (
+              !this.endedFlag &&
+              this.snap.active &&
+              this.snap.status !== "connected" &&
+              this.snap.status !== "ended"
+            ) {
+              this.patch({
+                status: "failed",
+                reconnecting: false,
+                failureReason:
+                  "Could not establish audio/video connection. Check your internet and tap Retry.",
+                canRetry: true,
+              });
+            }
+          }, 10_000);
+          return;
+        }
+        this.patch({
+          status: "failed",
+          reconnecting: false,
+          failureReason:
+            "Connection timed out. Both devices may be on restrictive networks — tap Retry.",
+          canRetry: true,
+        });
+      }
+    }, 22_000);
+  }
+
+  private async waitForLocalMediaBounded(timeoutMs = 2500): Promise<void> {
+    if (!this.localMediaPromise) return;
+    await Promise.race([
+      this.localMediaPromise.catch(() => {}),
+      new Promise<void>((r) => window.setTimeout(r, timeoutMs)),
+    ]);
+  }
+
+  /**
+   * User-triggered recovery when a call fails to connect or stalls on Connecting.
+   */
+  public retryConnection(): void {
+    if (!this.snap.active || this.endedFlag || !this.snap.callId) return;
+    this.iceRestartAttempts = 0;
+    this.offerSent = false;
+    this.patch({
+      status: "connecting",
+      reconnecting: true,
+      failureReason: null,
+      canRetry: false,
+    });
+    if (!this.channelReady) {
+      this.setupSignalingChannel(this.snap.callId);
+    }
+    if (this.pc) {
+      this.attemptIceRestart(this.pc, true);
+    } else if (this.snap.isInitiator) {
+      void this.createAndSendOffer();
+    } else if (this.snap.peer) {
+      this.sendOnChannel("call:ready", { peerId: this.snap.peer.id });
+      this.startReadyRetry();
+    }
+    this.startConnectingTimeout();
+  }
+
   private async createAndSendOffer(): Promise<void> {
     if (this.endedFlag || this.makingOffer) return;
+    // Wait briefly for local mic/camera so the first SDP offer always includes media senders
+    await this.waitForLocalMediaBounded(2500);
+    if (this.endedFlag) return;
+    this.startConnectingTimeout();
     if (this.offerSent) {
       // Re-broadcast cached local offer if callee missed it before subscribing
       if (this.pc?.localDescription?.type === "offer" && !this.pc.remoteDescription) {
@@ -844,6 +977,7 @@ class CallSessionManager {
         toast.info("Microphone/camera not available on this device.");
         return;
       }
+      const callPrefs = getCallPrefs();
       const wantVideo = callType === "video";
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: CALL_AUDIO_CONSTRAINTS,
@@ -855,14 +989,46 @@ class CallSessionManager {
         return;
       }
 
+      // Honor start-with-mic/camera prefs on video calls
+      if (wantVideo) {
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = callPrefs.startVideoWithMicOn;
+        });
+        stream.getVideoTracks().forEach((t) => {
+          t.enabled = callPrefs.startVideoWithCameraOn;
+        });
+      }
+
       this.localStream = stream;
       this.patch({ streamVersion: this.snap.streamVersion + 1 });
 
       if (this.pc) {
+        let addedTrack = false;
         stream.getTracks().forEach((track) => {
           const exists = this.pc!.getSenders().some((s) => s.track?.kind === track.kind);
-          if (!exists) this.pc!.addTrack(track, stream);
+          if (!exists) {
+            this.pc!.addTrack(track, stream);
+            addedTrack = true;
+          }
         });
+        // Crucial fix: if offer/answer already happened BEFORE media finished loading,
+        // renegotiate immediately so the remote peer actually receives our audio/video tracks!
+        if (
+          addedTrack &&
+          this.pc.signalingState === "stable" &&
+          (this.offerSent || this.pc.remoteDescription)
+        ) {
+          this.makingOffer = true;
+          try {
+            const offer = await this.pc.createOffer();
+            await this.pc.setLocalDescription(offer);
+            this.sendOnChannel("webrtc:offer", { sdp: this.pc.localDescription });
+          } catch {
+            /* ignore */
+          } finally {
+            this.makingOffer = false;
+          }
+        }
       }
 
       if (!this.snap.isInitiator && this.channelReady && this.snap.peer) {
@@ -916,6 +1082,9 @@ class CallSessionManager {
       .on("broadcast", { event: "webrtc:offer" }, async ({ payload }) => {
         const sdp = (payload as { sdp?: RTCSessionDescriptionInit })?.sdp;
         if (!sdp) return;
+        // Wait briefly for local tracks before creating SDP answer so caller receives our audio/video
+        await this.waitForLocalMediaBounded(2500);
+        if (this.endedFlag) return;
         const pc = this.ensurePeerConnection();
         const polite = !this.snap.isInitiator;
         const offerCollision = this.makingOffer || pc.signalingState !== "stable";
@@ -1058,6 +1227,7 @@ class CallSessionManager {
 
   private stopTimers(): void {
     this.stopHandshakeRetries();
+    this.clearConnectingTimeout();
     if (this.hbInterval !== null) {
       window.clearInterval(this.hbInterval);
       this.hbInterval = null;

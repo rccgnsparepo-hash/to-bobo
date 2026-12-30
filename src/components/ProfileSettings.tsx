@@ -28,6 +28,7 @@ import {
   Sun,
   Moon,
   Zap,
+  Phone,
 } from "lucide-react";
 import { useEffect } from "react";
 import { useAuth } from "@/lib/auth";
@@ -102,6 +103,12 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
           label: "Notifications",
           sub: !soundOn && !voiceOn ? "Muted" : "Alerts on",
           onClick: () => setPanel("notifications"),
+        },
+        {
+          icon: Phone,
+          label: "Calls & Permissions",
+          sub: "Ringtone, vibration, PiP & pop-ups",
+          onClick: () => setPanel("calls"),
         },
         {
           icon: Zap,

@@ -24,6 +24,7 @@ public final class FlickNotificationChannels {
 
     public static final String CHANNEL_MESSAGES = "messages_v2";
     public static final String CHANNEL_CALLS = "calls_v2";
+    public static final String CHANNEL_CALLS_ALERT = "calls_incoming_v3";
     public static final String CHANNEL_SOCIAL = "social_v2";
     public static final String CHANNEL_ACCOUNT = "account_v2";
     public static final String CHANNEL_LIKES = "likes_v2";
@@ -98,6 +99,26 @@ public final class FlickNotificationChannels {
                 SOUND_CALL,
                 true
             );
+
+            // Dedicated high-importance silent channel for CallStyle incoming pop-ups:
+            // FlickCallManager plays a single controlled MediaPlayer ringtone + distinct
+            // voice/video vibration waveform so Android never doubles the sound or vibration.
+            if (nm.getNotificationChannel(CHANNEL_CALLS_ALERT) == null) {
+                NotificationChannel callAlert = new NotificationChannel(
+                    CHANNEL_CALLS_ALERT,
+                    "Incoming Calls (Full-Screen)",
+                    NotificationManager.IMPORTANCE_HIGH
+                );
+                callAlert.setDescription("High-priority incoming voice and video call alerts with custom ringtone and vibration controls.");
+                callAlert.setShowBadge(true);
+                callAlert.enableVibration(false);
+                callAlert.setSound(null, null);
+                callAlert.enableLights(true);
+                callAlert.setLightColor(accent);
+                callAlert.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+                callAlert.setBypassDnd(true);
+                nm.createNotificationChannel(callAlert);
+            }
 
             createIfMissing(
                 context,

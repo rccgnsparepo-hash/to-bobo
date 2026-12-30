@@ -1,11 +1,14 @@
 package com.faratech.flick;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
@@ -13,12 +16,15 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
+import androidx.core.content.ContextCompat;
 import java.util.HashSet;
 import java.util.Set;
 import org.json.JSONObject;
@@ -28,10 +34,13 @@ import org.json.JSONObject;
  *
  * Responsibilities:
  * - Validates call invite freshness (expires_at) & prevents duplicate or resurrected rings.
- * - Renders high-priority calls_v2 NotificationCompat.CallStyle.forIncomingCall with
- *   full-screen lock-screen intent and native Answer / Decline actions.
- * - Plays looping flick_call ringtone + vibration respecting device ringer mode.
- * - Persists pending Answer/Decline actions across cold start into MainActivity.
+ * - Renders high-priority CallStyle.forIncomingCall on silent calls_incoming_v3 channel
+ *   with full-screen lock-screen intent and native Answer / Decline actions.
+ * - Plays exactly ONE controlled MediaPlayer ringtone + distinct voice/video vibration
+ *   pattern honoring both device ringer mode AND Flick's user Call Settings prefs.
+ * - Supports silencing the ringer without declining or dismissing the call popup.
+ * - Launches IncomingCallActivity directly when app is backgrounded or screen is off.
+ * - Persists pending Answer/Decline/Open-Chat/Open-Profile actions across cold start.
  */
 public final class FlickCallManager {
     private static final String TAG = "FlickCallMgr";
@@ -40,20 +49,70 @@ public final class FlickCallManager {
     public static final String ACTION_DISMISS_CALL_UI = "com.faratech.flick.ACTION_DISMISS_CALL_UI";
     public static final String ACTION_NATIVE_CALL_EVENT = "com.faratech.flick.ACTION_NATIVE_CALL_EVENT";
     public static final String ACTION_INCOMING_CALL_POPUP = "com.faratech.flick.ACTION_INCOMING_CALL_POPUP";
+    public static final String ACTION_AUDIO_ROUTES_CHANGED = "com.faratech.flick.ACTION_AUDIO_ROUTES_CHANGED";
+    public static final String ACTION_CALL_ANSWERED_ELSEWHERE = "com.faratech.flick.ACTION_CALL_ANSWERED_ELSEWHERE";
 
     private static final String PREFS = "flick_call_state_v1";
+    private static final String CALL_PREFS_STORE = "flick_call_prefs_v1";
+    private static final String KEY_CALL_PREFS_JSON = "prefs_json";
     private static final String KEY_TERMINATED = "terminated_call_ids";
     private static final String KEY_ACTIVE_CALL_ID = "active_incoming_call_id";
     private static final String KEY_PENDING_ACTION = "pending_call_action_json";
     private static final long DEFAULT_RING_TIMEOUT_MS = 45_000L;
 
+    private static final long[] VOICE_VIBRATION_PATTERN = new long[] { 0, 650, 420, 650, 1100 };
+    private static final long[] VIDEO_VIBRATION_PATTERN = new long[] { 0, 320, 140, 320, 140, 560, 820 };
+
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static volatile boolean appForeground = false;
     private static MediaPlayer ringPlayer;
     private static Vibrator activeVibrator;
     private static String currentRingingCallId;
     private static Runnable timeoutRunnable;
+    private static boolean ringerSilencedForCurrent = false;
 
     private FlickCallManager() {}
+
+    public static void setAppForeground(boolean foreground) {
+        appForeground = foreground;
+    }
+
+    public static boolean isAppForeground() {
+        return appForeground;
+    }
+
+    public static void saveCallPrefs(Context context, String json) {
+        if (context == null || json == null || json.trim().isEmpty()) return;
+        try {
+            new JSONObject(json); // validate JSON
+            context.getApplicationContext()
+                .getSharedPreferences(CALL_PREFS_STORE, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_CALL_PREFS_JSON, json)
+                .apply();
+        } catch (Throwable t) {
+            Log.w(TAG, "Ignoring invalid call prefs JSON: " + t.getMessage());
+        }
+    }
+
+    public static String getCallPrefsJson(Context context) {
+        if (context == null) return "{}";
+        try {
+            return context.getApplicationContext()
+                .getSharedPreferences(CALL_PREFS_STORE, Context.MODE_PRIVATE)
+                .getString(KEY_CALL_PREFS_JSON, "{}");
+        } catch (Throwable ignored) {
+            return "{}";
+        }
+    }
+
+    private static JSONObject readCallPrefs(Context context) {
+        try {
+            return new JSONObject(getCallPrefsJson(context));
+        } catch (Throwable ignored) {
+            return new JSONObject();
+        }
+    }
 
     public static boolean canUseFullScreenIntent(Context context) {
         if (context == null) return false;
@@ -67,6 +126,45 @@ public final class FlickCallManager {
             }
         }
         return true;
+    }
+
+    public static String getCallPermissionsStatusJson(Context context) {
+        JSONObject out = new JSONObject();
+        if (context == null) return out.toString();
+        Context appCtx = context.getApplicationContext();
+        try {
+            boolean mic = ContextCompat.checkSelfPermission(appCtx, Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+            boolean cam = ContextCompat.checkSelfPermission(appCtx, Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED;
+            boolean notif = Build.VERSION.SDK_INT < 33
+                || (ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS)
+                    == PackageManager.PERMISSION_GRANTED
+                    && NotificationManagerCompat.from(appCtx).areNotificationsEnabled());
+            boolean fsi = canUseFullScreenIntent(appCtx);
+            boolean bt = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || ContextCompat.checkSelfPermission(appCtx, Manifest.permission.BLUETOOTH_CONNECT)
+                    == PackageManager.PERMISSION_GRANTED;
+            boolean batteryIgnored = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+                batteryIgnored = pm != null && pm.isIgnoringBatteryOptimizations(appCtx.getPackageName());
+            }
+            boolean pip = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                pip = appCtx.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+            }
+
+            out.put("sdkInt", Build.VERSION.SDK_INT);
+            out.put("microphoneGranted", mic);
+            out.put("cameraGranted", cam);
+            out.put("notificationsGranted", notif);
+            out.put("fullScreenIntentGranted", fsi);
+            out.put("bluetoothConnectGranted", bt);
+            out.put("batteryOptimizationIgnored", batteryIgnored);
+            out.put("pipSupported", pip);
+        } catch (Throwable ignored) {}
+        return out.toString();
     }
 
     public static synchronized boolean isCallTerminated(Context context, String callId) {
@@ -87,10 +185,9 @@ public final class FlickCallManager {
             Set<String> existing = prefs.getStringSet(KEY_TERMINATED, null);
             Set<String> next = new HashSet<>();
             if (existing != null) {
-                // Keep bounded set of recent terminal call IDs
                 int count = 0;
                 for (String id : existing) {
-                    if (count++ >= 60) break;
+                    if (count++ >= 80) break;
                     next.add(id);
                 }
             }
@@ -165,7 +262,11 @@ public final class FlickCallManager {
         String callerHandle = callObj.optString("caller_handle", "").trim();
         String callerAvatar = callObj.optString("caller_avatar_url", "").trim();
 
+        JSONObject userPrefs = readCallPrefs(appCtx);
+        boolean wantsFullscreenPopup = !"banner".equalsIgnoreCase(userPrefs.optString("incomingPopupStyle", "fullscreen"));
+
         currentRingingCallId = callId;
+        ringerSilencedForCurrent = false;
         appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_ACTIVE_CALL_ID, callId)
@@ -230,12 +331,14 @@ public final class FlickCallManager {
             .setImportant(true)
             .build();
 
+        // Use silent high-importance channel because FlickCallManager owns the single
+        // looping MediaPlayer + distinct voice/video vibration waveform.
         NotificationCompat.Builder builder = new NotificationCompat.Builder(
             appCtx,
-            FlickNotificationChannels.CHANNEL_CALLS
+            FlickNotificationChannels.CHANNEL_CALLS_ALERT
         )
             .setSmallIcon(R.drawable.ic_stat_onesignal_default)
-            .setColor(android.graphics.Color.parseColor("#C5E863"))
+            .setColor(Color.parseColor("#C5E863"))
             .setContentTitle(callerName)
             .setContentText(subtitle)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -243,11 +346,11 @@ public final class FlickCallManager {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setOnlyAlertOnce(false)
-            .setVibrate(new long[] { 0, 500, 300, 500 })
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setTimeoutAfter(remainingMs)
             .setContentIntent(fullScreenPi)
-            .setFullScreenIntent(fullScreenPi, true);
+            .setFullScreenIntent(fullScreenPi, wantsFullscreenPopup);
 
         try {
             builder.setStyle(
@@ -261,9 +364,7 @@ public final class FlickCallManager {
 
         NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
-            Notification notif = builder.build();
-            notif.flags |= Notification.FLAG_INSISTENT;
-            nm.notify(INCOMING_CALL_NOTIF_ID, notif);
+            nm.notify(INCOMING_CALL_NOTIF_ID, builder.build());
         }
 
         // Notify running MainActivity immediately so in-app GlobalIncomingCallOverlay drops down
@@ -280,18 +381,18 @@ public final class FlickCallManager {
             appCtx.sendBroadcast(popup);
         } catch (Throwable ignored) {}
 
-        // Trigger full-screen IncomingCallActivity immediately if permitted (handles locked / background screen)
-        if (canUseFullScreenIntent(appCtx)) {
+        // Trigger full-screen IncomingCallActivity when Flick is NOT visible in foreground
+        // (covers locked screen, screen off, AND backgrounded apps when full-screen intent is permitted).
+        boolean shouldLaunchNativeScreen = wantsFullscreenPopup && !appForeground;
+        if (shouldLaunchNativeScreen && canUseFullScreenIntent(appCtx)) {
             try {
-                android.os.PowerManager pm = (android.os.PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
-                boolean screenOff = pm != null && !pm.isInteractive();
-                if (screenOff) {
-                    appCtx.startActivity(fullScreenIntent);
-                }
-            } catch (Throwable ignored) {}
+                appCtx.startActivity(fullScreenIntent);
+            } catch (Throwable t) {
+                Log.w(TAG, "Direct startActivity for IncomingCallActivity blocked; relying on fullScreenIntent: " + t.getMessage());
+            }
         }
 
-        startRingtoneAndVibration(appCtx);
+        startRingtoneAndVibration(appCtx, callType, userPrefs);
 
         // Schedule strict auto-timeout so phone never rings forever
         final String scheduledCallId = callId;
@@ -304,10 +405,32 @@ public final class FlickCallManager {
         timeoutRunnable = () -> {
             if (scheduledCallId.equals(currentRingingCallId)) {
                 dismissIncomingCall(appCtx, scheduledCallId, true);
-                postMissedCallNotification(appCtx, scheduledCallerId, scheduledCallerName, scheduledCallType);
+                if (readCallPrefs(appCtx).optBoolean("missedCallAlerts", true)) {
+                    postMissedCallNotification(appCtx, scheduledCallerId, scheduledCallerName, scheduledCallType);
+                }
             }
         };
         MAIN_HANDLER.postDelayed(timeoutRunnable, remainingMs);
+    }
+
+    public static synchronized void silenceRinger(Context context, String callId) {
+        String target = callId == null ? "" : callId.trim();
+        if (!target.isEmpty() && currentRingingCallId != null && !target.equals(currentRingingCallId)) {
+            return;
+        }
+        ringerSilencedForCurrent = true;
+        stopRingtoneAndVibration();
+    }
+
+    public static synchronized void notifyAnsweredElsewhere(Context context, String callId) {
+        if (context == null) return;
+        dismissIncomingCall(context, callId, true);
+        try {
+            Intent answered = new Intent(ACTION_CALL_ANSWERED_ELSEWHERE);
+            answered.setPackage(context.getPackageName());
+            answered.putExtra("call_id", callId != null ? callId : "");
+            context.sendBroadcast(answered);
+        } catch (Throwable ignored) {}
     }
 
     public static synchronized void dismissIncomingCall(
@@ -333,6 +456,7 @@ public final class FlickCallManager {
         if (!matches) return;
 
         stopRingtoneAndVibration();
+        ringerSilencedForCurrent = false;
         if (timeoutRunnable != null) {
             MAIN_HANDLER.removeCallbacks(timeoutRunnable);
             timeoutRunnable = null;
@@ -386,7 +510,7 @@ public final class FlickCallManager {
                 FlickNotificationChannels.CHANNEL_CALLS
             )
                 .setSmallIcon(R.drawable.ic_stat_onesignal_default)
-                .setColor(android.graphics.Color.parseColor("#C5E863"))
+                .setColor(Color.parseColor("#C5E863"))
                 .setContentTitle(label)
                 .setContentText((callerName != null && !callerName.isEmpty() ? callerName : "Someone") + " tried to reach you")
                 .setAutoCancel(true)
@@ -427,13 +551,18 @@ public final class FlickCallManager {
         return PendingIntent.getBroadcast(ctx, requestCode, intent, flags);
     }
 
-    private static void startRingtoneAndVibration(Context appCtx) {
+    private static void startRingtoneAndVibration(Context appCtx, String callType, JSONObject userPrefs) {
         stopRingtoneAndVibration();
+        if (ringerSilencedForCurrent) return;
+        boolean ringtonePrefOn = userPrefs == null || userPrefs.optBoolean("ringtoneEnabled", true);
+        boolean vibrationPrefOn = userPrefs == null || userPrefs.optBoolean("vibrationEnabled", true);
+        boolean distinctVideoVib = userPrefs == null || userPrefs.optBoolean("videoVibrateDistinct", true);
+
         try {
             AudioManager am = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
             int mode = am != null ? am.getRingerMode() : AudioManager.RINGER_MODE_NORMAL;
 
-            if (mode == AudioManager.RINGER_MODE_NORMAL) {
+            if (ringtonePrefOn && mode == AudioManager.RINGER_MODE_NORMAL) {
                 Uri soundUri = Uri.parse("android.resource://" + appCtx.getPackageName() + "/" + R.raw.flick_call);
                 MediaPlayer mp = new MediaPlayer();
                 mp.setAudioAttributes(
@@ -449,7 +578,7 @@ public final class FlickCallManager {
                 ringPlayer = mp;
             }
 
-            if (mode != AudioManager.RINGER_MODE_SILENT) {
+            if (vibrationPrefOn && mode != AudioManager.RINGER_MODE_SILENT) {
                 Vibrator v;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     VibratorManager vm = (VibratorManager) appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
@@ -458,7 +587,9 @@ public final class FlickCallManager {
                     v = (Vibrator) appCtx.getSystemService(Context.VIBRATOR_SERVICE);
                 }
                 if (v != null && v.hasVibrator()) {
-                    long[] pattern = new long[] { 0, 700, 500, 700, 1200 };
+                    long[] pattern = ("video".equalsIgnoreCase(callType) && distinctVideoVib)
+                        ? VIDEO_VIBRATION_PATTERN
+                        : VOICE_VIBRATION_PATTERN;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         v.vibrate(VibrationEffect.createWaveform(pattern, 0));
                     } else {

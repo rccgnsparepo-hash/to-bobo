@@ -427,6 +427,11 @@ export function initRealtimePushEngine({
         window.dispatchEvent(new CustomEvent("flick:call-signal-accepted", { detail: evt.payload }));
       }
     })
+    .on("broadcast", { event: "call-answered" }, (evt) => {
+      if (evt.payload) {
+        window.dispatchEvent(new CustomEvent("flick:call-answered-elsewhere", { detail: evt.payload }));
+      }
+    })
     .on("broadcast", { event: "call-declined" }, (evt) => {
       if (evt.payload) {
         window.dispatchEvent(new CustomEvent("flick:call-signal-declined", { detail: evt.payload }));

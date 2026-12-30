@@ -11,9 +11,12 @@ import { soundEngine } from "@/lib/soundEngine";
 import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
 import { createLoopingAudio } from "@/lib/audioAssets";
 import { encodeCallMessage, type CallLogPayload } from "@/lib/callMessage";
+import { getCallPrefs, getCallVibrationPattern } from "@/lib/callPrefs";
 import { notify } from "@/lib/notify";
 import {
   dismissNativeIncomingCall,
+  isNativeCallBridgeAvailable,
+  silenceNativeIncomingRinger,
   startNativeActiveCallService,
   stopNativeActiveCallService,
 } from "@/lib/native/callBridge";
@@ -90,6 +93,7 @@ class CallService {
   private incomingRingAudio = createLoopingAudio("incomingCall", 0.85);
   private terminatedCallIds = new Set<string>();
   private loggedChatCallIds = new Set<string>();
+  private answeringCallIds = new Set<string>();
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -287,10 +291,14 @@ class CallService {
   }
 
   /**
-   * Recipient answers the incoming call
+   * Recipient answers the incoming call (guarded against rapid double-taps).
+   * Also notifies any other devices signed into the recipient's account to stop ringing.
    */
   public async answerCall(signal: CallSignal): Promise<void> {
     if (this.isCallTerminated(signal.callId)) return;
+    if (this.answeringCallIds.has(signal.callId)) return;
+    this.answeringCallIds.add(signal.callId);
+
     this.stopRingtone();
     dismissNativeIncomingCall(signal.callId);
     startNativeActiveCallService({
@@ -302,11 +310,36 @@ class CallService {
     const accepted: CallSignal = { ...signal, status: "accepted" };
     this.activeCall = accepted;
 
+    // Cross-device conflict protection: silence/dismiss any other device logged into recipient's account
+    if (accepted.recipientId) {
+      void notify({
+        kind: "call_answered",
+        actor: {
+          id: accepted.recipientId,
+          display_name: "Flick Call",
+        },
+        data: {
+          call_event: "answered",
+          call_id: accepted.callId,
+          call_type: accepted.callType,
+        },
+        recipients: [accepted.recipientId],
+        url: `/messages/${accepted.callerId}`,
+        dedupe_id: `call_answered:${accepted.callId}`,
+      });
+    }
+
     await Promise.all([
       sendDmBroadcast(accepted.callerId, "call-accepted", {
         callId: accepted.callId,
         peerId: accepted.recipientId,
       }),
+      accepted.recipientId
+        ? sendDmBroadcast(accepted.recipientId, "call-answered", {
+            callId: accepted.callId,
+            peerId: accepted.recipientId,
+          })
+        : Promise.resolve(),
       sendCallChannelEvent(
         accepted.callId,
         "call:accepted",
@@ -319,6 +352,14 @@ class CallService {
     ]);
 
     window.dispatchEvent(new CustomEvent("flick:call-accepted", { detail: accepted }));
+  }
+
+  /**
+   * Silence incoming ringer & vibration (native + web) without declining or dismissing the alert.
+   */
+  public silenceIncomingCall(callId?: string): void {
+    this.stopRingtone();
+    silenceNativeIncomingRinger(callId);
   }
 
   /**
@@ -605,37 +646,53 @@ class CallService {
   }
 
   /**
-   * Play looping incoming call ringtone while respecting user mute & quiet hours.
+   * Play looping incoming call ringtone while respecting Call Settings prefs & native APK ownership.
+   * On Android APK, FlickCallManager already runs a single controlled MediaPlayer + distinct
+   * voice/video VibrationEffect, so we avoid starting a second overlapping web audio/vibration loop.
    */
-  public playIncomingRingtone(options?: { muted?: boolean }): void {
+  public playIncomingRingtone(options?: { muted?: boolean; callType?: CallType }): void {
     if (typeof window === "undefined") return;
     this.stopRingtone();
 
-    if (options?.muted || !isNotificationCategoryEnabled("message")) {
+    if (options?.muted || isNativeCallBridgeAvailable()) {
+      return;
+    }
+
+    const prefs = getCallPrefs();
+    if (!prefs.ringtoneEnabled && !prefs.vibrationEnabled) {
+      return;
+    }
+    if (!isNotificationCategoryEnabled("message") && !prefs.ringtoneEnabled) {
       return;
     }
 
     this.ringingActive = true;
+    const pattern = getCallVibrationPattern(
+      options?.callType === "video" ? "video" : "audio",
+      prefs.videoVibrateDistinct,
+    );
 
     const buzz = () => {
-      if (!this.ringingActive) return;
+      if (!this.ringingActive || !prefs.vibrationEnabled) return;
       if ("vibrate" in navigator) {
         try {
-          navigator.vibrate([400, 250, 400]);
+          navigator.vibrate(pattern);
         } catch {}
       }
     };
 
-    if (soundEngine.isSoundEnabled()) {
+    if (prefs.ringtoneEnabled && soundEngine.isSoundEnabled()) {
       void this.incomingRingAudio.start(0.85).then((ok) => {
-        if (!ok && this.ringingActive && soundEngine.isSoundEnabled()) {
+        if (!ok && this.ringingActive && prefs.ringtoneEnabled && soundEngine.isSoundEnabled()) {
           soundEngine.play("message_received");
         }
       });
     }
 
-    buzz();
-    this.ringInterval = window.setInterval(buzz, 2800);
+    if (prefs.vibrationEnabled) {
+      buzz();
+      this.ringInterval = window.setInterval(buzz, 2800);
+    }
   }
 
   public stopRingtone(): void {

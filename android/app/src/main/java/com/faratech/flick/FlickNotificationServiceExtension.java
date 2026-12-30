@@ -83,12 +83,10 @@ public class FlickNotificationServiceExtension implements INotificationServiceEx
             try {
                 if ("invite".equals(callEvent)) {
                     FlickCallManager.handleIncomingCallPush(appCtx, callPayload);
-                } else if (
-                    "cancel".equals(callEvent) ||
-                    "end".equals(callEvent) ||
-                    "ended".equals(callEvent) ||
-                    "answered".equals(callEvent)
-                ) {
+                } else if ("answered".equals(callEvent)) {
+                    String callId = optNonEmpty(callPayload, "call_id", "");
+                    FlickCallManager.notifyAnsweredElsewhere(appCtx, callId);
+                } else if ("cancel".equals(callEvent) || "end".equals(callEvent) || "ended".equals(callEvent)) {
                     String callId = optNonEmpty(callPayload, "call_id", "");
                     FlickCallManager.dismissIncomingCall(appCtx, callId, true);
                 }

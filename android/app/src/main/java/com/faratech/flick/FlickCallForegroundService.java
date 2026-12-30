@@ -9,12 +9,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.graphics.Color;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
@@ -43,6 +47,7 @@ public class FlickCallForegroundService extends Service {
     private PowerManager.WakeLock wakeLock;
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
+    private AudioDeviceCallback audioDeviceCallback;
 
     public static void startSafely(
         Context context,
@@ -259,9 +264,10 @@ public class FlickCallForegroundService extends Service {
 
         NotificationCompat.Builder b = new NotificationCompat.Builder(
             ctx,
-            FlickNotificationChannels.CHANNEL_CALLS
+            FlickNotificationChannels.CHANNEL_CALLS_ALERT
         )
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_onesignal_default)
+            .setColor(Color.parseColor("#C5E863"))
             .setContentTitle(callerName)
             .setContentText(subtitle)
             .setOngoing(true)
@@ -286,6 +292,36 @@ public class FlickCallForegroundService extends Service {
         super.onCreate();
         FlickNotificationChannels.ensureAll(getApplicationContext());
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        registerAudioDeviceCallback();
+    }
+
+    private void registerAudioDeviceCallback() {
+        if (audioManager == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        try {
+            audioDeviceCallback = new AudioDeviceCallback() {
+                @Override
+                public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+                    notifyAudioRoutesChanged();
+                }
+
+                @Override
+                public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+                    notifyAudioRoutesChanged();
+                }
+            };
+            audioManager.registerAudioDeviceCallback(
+                audioDeviceCallback,
+                new Handler(Looper.getMainLooper())
+            );
+        } catch (Throwable ignored) {}
+    }
+
+    private void notifyAudioRoutesChanged() {
+        try {
+            Intent i = new Intent(FlickCallManager.ACTION_AUDIO_ROUTES_CHANGED);
+            i.setPackage(getPackageName());
+            sendBroadcast(i);
+        } catch (Throwable ignored) {}
     }
 
     @Override
@@ -397,6 +433,10 @@ public class FlickCallForegroundService extends Service {
         } catch (Throwable ignored) {}
         try {
             if (audioManager != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioDeviceCallback != null) {
+                    audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
+                    audioDeviceCallback = null;
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
                     audioManager.abandonAudioFocusRequest(audioFocusRequest);
                 }

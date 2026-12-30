@@ -15,6 +15,7 @@ export type DmBroadcastEvent =
   | "duel-tap"
   | "incoming-call"
   | "call-accepted"
+  | "call-answered"
   | "call-declined"
   | "call-ended";
 
@@ -56,6 +57,7 @@ export async function sendDmBroadcast(
   const isCriticalCallEvent =
     event === "incoming-call" ||
     event === "call-accepted" ||
+    event === "call-answered" ||
     event === "call-declined" ||
     event === "call-ended";
 
