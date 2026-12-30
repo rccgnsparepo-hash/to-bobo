@@ -9,9 +9,15 @@
  */
 
 const DB_NAME = "flick_local_db_v1";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
-export type LocalStoreName = "messages" | "conversations" | "outbox" | "feed_cache" | "groups";
+export type LocalStoreName =
+  | "messages"
+  | "conversations"
+  | "outbox"
+  | "feed_cache"
+  | "groups"
+  | "group_messages";
 
 export interface OutboxEntry {
   id: string;
@@ -36,6 +42,19 @@ export interface LocalGroupRecord {
   createdBy: string;
   createdAt: string;
   avatarEmoji?: string;
+  source?: "cloud" | "local";
+}
+
+export interface LocalGroupMessageRecord {
+  id: string;
+  groupId: string;
+  senderId: string;
+  senderName?: string;
+  senderHandle?: string;
+  senderAvatarUrl?: string | null;
+  content: string;
+  createdAt: string;
+  editedAt?: string | null;
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -64,6 +83,10 @@ function openLocalDb(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains("groups")) {
           db.createObjectStore("groups", { keyPath: "id" });
+        }
+        if (!db.objectStoreNames.contains("group_messages")) {
+          const gmStore = db.createObjectStore("group_messages", { keyPath: "id" });
+          gmStore.createIndex("by_group", "groupId", { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -269,6 +292,92 @@ export async function listLocalGroups(): Promise<LocalGroupRecord[]> {
       req.onerror = () => resolve([]);
     } catch {
       resolve([]);
+    }
+  });
+}
+
+export async function getLocalGroup(groupId: string): Promise<LocalGroupRecord | null> {
+  const db = await openLocalDb();
+  if (!db || !groupId) return null;
+  return new Promise((resolve) => {
+    try {
+      const req = db.transaction("groups", "readonly").objectStore("groups").get(groupId);
+      req.onsuccess = () => resolve((req.result as LocalGroupRecord) ?? null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function deleteLocalGroup(groupId: string): Promise<void> {
+  const db = await openLocalDb();
+  if (!db || !groupId) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(["groups", "group_messages"], "readwrite");
+      tx.objectStore("groups").delete(groupId);
+      const idx = tx.objectStore("group_messages").index("by_group");
+      const req = idx.getAllKeys(groupId);
+      req.onsuccess = () => {
+        const gmStore = tx.objectStore("group_messages");
+        for (const key of req.result || []) {
+          gmStore.delete(key);
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function saveLocalGroupMessage(msg: LocalGroupMessageRecord): Promise<void> {
+  const db = await openLocalDb();
+  if (!db || !msg.id || !msg.groupId) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction("group_messages", "readwrite");
+      tx.objectStore("group_messages").put(msg);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function listLocalGroupMessages(groupId: string): Promise<LocalGroupMessageRecord[]> {
+  const db = await openLocalDb();
+  if (!db || !groupId) return [];
+  return new Promise((resolve) => {
+    try {
+      const idx = db.transaction("group_messages", "readonly").objectStore("group_messages").index("by_group");
+      const req = idx.getAll(groupId);
+      req.onsuccess = () => {
+        const list = (req.result || []) as LocalGroupMessageRecord[];
+        list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        resolve(list);
+      };
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+export async function deleteLocalGroupMessage(messageId: string): Promise<void> {
+  const db = await openLocalDb();
+  if (!db || !messageId) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction("group_messages", "readwrite");
+      tx.objectStore("group_messages").delete(messageId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
     }
   });
 }

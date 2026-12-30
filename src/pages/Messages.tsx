@@ -50,7 +50,7 @@ import {
   isMessageDeletedForEveryone,
 } from "@/lib/messageActions";
 import { CreateGroupModal } from "@/components/chat/CreateGroupModal";
-import { listLocalGroups, type LocalGroupRecord } from "@/lib/localDb";
+import { listUserGroups, type GroupRecord } from "@/lib/groupsService";
 
 type Profile = {
   id: string;
@@ -141,13 +141,18 @@ export default function MessagesPage() {
   const [showAddFriendModal, setShowAddFriendModal] = useState(false);
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
-  const [localGroups, setLocalGroups] = useState<LocalGroupRecord[]>([]);
+  const [localGroups, setLocalGroups] = useState<GroupRecord[]>([]);
   const [newChatSearch, setNewChatSearch] = useState("");
   const [allDbProfiles, setAllDbProfiles] = useState<Profile[]>([]);
 
   useEffect(() => {
-    void listLocalGroups().then((items) => setLocalGroups(items));
-  }, []);
+    const loadGroups = () => {
+      void listUserGroups(user?.id).then((items) => setLocalGroups(items));
+    };
+    loadGroups();
+    window.addEventListener("flick:groups-changed", loadGroups);
+    return () => window.removeEventListener("flick:groups-changed", loadGroups);
+  }, [user?.id]);
 
   const storiesContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -934,7 +939,7 @@ export default function MessagesPage() {
         ) : (
         <>
 
-        {/* Local Groups Strip (Snapchat-style foundation ready for custom group UI) */}
+        {/* Groups Strip — tap any group to enter the group chat */}
         {localGroups.length > 0 && (
           <div className="px-3 py-2 border-b border-border bg-secondary/20 flex items-center gap-2 overflow-x-auto no-scrollbar">
             <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground shrink-0">
@@ -944,12 +949,16 @@ export default function MessagesPage() {
               <button
                 key={g.id}
                 type="button"
-                onClick={() => toast.info(`${g.name} · ${g.memberIds.length} members saved`)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-card border border-border hover:border-snap/50 text-xs font-semibold text-foreground shrink-0 transition"
+                onClick={() => {
+                  void triggerLightHaptic();
+                  navigate(`/messages/group/${g.id}`);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-card border border-border hover:border-snap/50 text-xs font-semibold text-foreground shrink-0 transition cursor-pointer"
               >
                 <span>{g.avatarEmoji || "🔥"}</span>
                 <span className="truncate max-w-[120px]">{g.name}</span>
                 <span className="text-[10px] text-muted-foreground">{g.memberIds.length}</span>
+                <ChevronRight className="w-3 h-3 text-muted-foreground" />
               </button>
             ))}
           </div>
@@ -1695,7 +1704,10 @@ export default function MessagesPage() {
       <CreateGroupModal
         open={showCreateGroupModal}
         onClose={() => setShowCreateGroupModal(false)}
-        onCreated={(group) => setLocalGroups((prev) => [group, ...prev])}
+        onCreated={(group) => {
+          setLocalGroups((prev) => [group, ...prev.filter((item) => item.id !== group.id)]);
+          navigate(`/messages/group/${group.id}`);
+        }}
       />
     </div>
   );

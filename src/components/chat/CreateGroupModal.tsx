@@ -5,13 +5,13 @@ import { Check, Search, Users, X } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { saveLocalGroup, type LocalGroupRecord } from "@/lib/localDb";
+import { createGroup, type GroupRecord } from "@/lib/groupsService";
 import { toast } from "sonner";
 
 interface CreateGroupModalProps {
   open: boolean;
   onClose: () => void;
-  onCreated?: (group: LocalGroupRecord) => void;
+  onCreated?: (group: GroupRecord) => void;
 }
 
 interface MemberCandidate {
@@ -80,16 +80,13 @@ export function CreateGroupModal({ open, onClose, onCreated }: CreateGroupModalP
     if (!user || !name.trim() || creating) return;
     setCreating(true);
     try {
-      const record: LocalGroupRecord = {
-        id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: name.trim().slice(0, 48),
+      const record = await createGroup({
+        name: name.trim(),
         avatarEmoji: emoji,
-        memberIds: [user.id, ...Array.from(selected)],
-        createdBy: user.id,
-        createdAt: new Date().toISOString(),
-      };
-      await saveLocalGroup(record);
-      toast.success(`Group "${record.name}" created`);
+        memberIds: Array.from(selected),
+        creatorId: user.id,
+      });
+      toast.success(`Opening "${record.name}"`);
       onCreated?.(record);
       onClose();
     } catch {

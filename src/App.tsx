@@ -18,6 +18,7 @@ const AboutCreatorPage = lazy(() => import("@/pages/AboutCreator"));
 const CameraPage = lazy(() => import("@/pages/Camera"));
 const MessagesPage = lazy(() => import("@/pages/Messages"));
 const ThreadPage = lazy(() => import("@/pages/Thread"));
+const GroupThreadPage = lazy(() => import("@/pages/GroupThread"));
 const ProfilePage = lazy(() => import("@/pages/Profile"));
 const StoryComposerPage = lazy(() => import("@/pages/StoryComposer"));
 const ChallengesPage = lazy(() => import("@/pages/Challenges"));
@@ -152,6 +153,7 @@ function AnimatedRoutes() {
               </PageTransition>
             }
           >
+            <Route path="group/:groupId" element={<GroupThreadPage />} />
             <Route path=":userId" element={<ThreadPage />} />
           </Route>
           <Route
