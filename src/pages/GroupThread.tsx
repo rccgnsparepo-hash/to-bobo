@@ -31,6 +31,7 @@ import {
 import { toast } from "sonner";
 import { Avatar } from "@/components/Avatar";
 import { FlickChatComposer } from "@/components/chat/FlickChatComposer";
+import { FlickLivePresence } from "@/components/presence/FlickLivePresence";
 import { MessageActionMenu } from "@/components/chat/MessageActionMenu";
 import { ForwardMessageModal, type ForwardTargetMessage } from "@/components/chat/ForwardMessageModal";
 import { MediaViewerModal } from "@/components/chat/MediaViewerModal";
@@ -881,8 +882,13 @@ export default function GroupThread() {
           <div className="min-w-0 flex-1">
             <div className="text-sm font-bold truncate">{group.name}</div>
             <div className="text-[11px] text-muted-foreground truncate flex items-center gap-1.5">
-              {typingText ? (
-                <span className="text-snap font-semibold">{typingText}</span>
+              {typingNames.length > 0 ? (
+                <FlickLivePresence
+                  mode="typing"
+                  name={typingNames[0]}
+                  extraNames={typingNames.slice(1)}
+                  compact
+                />
               ) : (
                 <>
                   <span>{group.memberIds.length} member{group.memberIds.length === 1 ? "" : "s"}</span>
@@ -916,16 +922,6 @@ export default function GroupThread() {
           <Info className="w-5 h-5 text-muted-foreground" />
         </button>
       </header>
-
-      {/* Honest status banner if running locally before SQL migration */}
-      {group.source !== "cloud" && (
-        <div className="shrink-0 px-3 py-1.5 bg-amber-500/10 border-b border-amber-400/20 text-[11px] text-amber-200 flex items-center gap-2">
-          <Info className="w-3.5 h-3.5 shrink-0 text-amber-300" />
-          <span className="truncate">
-            Local preview mode — run the Supabase groups migration to sync messages and media across devices.
-          </span>
-        </div>
-      )}
 
       {/* Messages area */}
       <main className="flex-1 overflow-y-auto px-3 sm:px-4 py-3 space-y-2">

@@ -1157,12 +1157,16 @@ export function SettingsDetail({
 
                 {[
                   { key: "notificationsDMs" as const, label: "Direct Messages & Chats", sub: "Notifications when flickers send you a message" },
-                  { key: "showMessagePreviewInPush" as const, label: "Show sender name in push alerts", sub: "Off by default for privacy — message text is never sent to OneSignal" },
+                  { key: "typingPushAlerts" as const, label: "Typing Activity Alerts", sub: "Get subtle real-time alerts when someone starts typing or stops without sending" },
+                  { key: "showMessagePreviewInPush" as const, label: "Show sender name in push alerts", sub: "Off by default for privacy — message text is never stored by push services" },
                   { key: "notificationsLikes" as const, label: "Likes & Reactions", sub: "Alerts when someone likes or reacts to your flick" },
                   { key: "notificationsFlickers" as const, label: "New Flickers", sub: "When new creators follow and join your audience" },
                   { key: "notificationsComments" as const, label: "Comments & Replies", sub: "Discussions and replies on your content" },
                   { key: "notificationsStories" as const, label: "Stories from Flickers", sub: "When people you follow share 24h stories" },
-                  { key: "newsPopups" as const, label: "In-App Breaking News", sub: "Non-intrusive floating headlines while browsing" },
+                  { key: "newsPopups" as const, label: "News Wire Updates", sub: "Receive headlines and alerts from News Wire" },
+                  { key: "newsBreakingAlerts" as const, label: "Breaking News Alerts", sub: "High-priority breaking updates from News Wire" },
+                  { key: "newsCreatorVideoAlerts" as const, label: "Followed Creator Videos", sub: "Alerts when creators you follow share new videos" },
+                  { key: "newsTrendingAlerts" as const, label: "Trending Video Updates", sub: "Occasional highlights from trending News Wire videos" },
                 ].map((item) => (
                   <label key={item.key} className="flex items-center gap-3 rounded-2xl border border-border bg-card/40 p-4 cursor-pointer hover:bg-card/60 transition">
                     <div className="flex-1">

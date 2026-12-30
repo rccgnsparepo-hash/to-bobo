@@ -1,5 +1,5 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { useEffect, useState, lazy, Suspense } from "react";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { lazy, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AnimatePresence } from "framer-motion";
 import { AuthProvider, useAuth } from "@/lib/auth";
@@ -50,33 +50,9 @@ import { GlobalIncomingCallOverlay } from "@/components/chat/GlobalIncomingCallO
 import { FullPageSkeleton } from "@/components/ui/flick-skeletons";
 import { useThemeMode } from "@/lib/themeMode";
 import { SeoManager } from "@/lib/seo";
+import { LaunchScreen } from "@/components/LaunchScreen";
 
 const queryClient = new QueryClient();
-
-function IntroGate() {
-  const nav = useNavigate();
-  const { pathname } = useLocation();
-  const [checked, setChecked] = useState(false);
-  useEffect(() => {
-    if (checked) return;
-    let seen: string | null = null;
-    try {
-      seen = localStorage.getItem("flick:intro");
-    } catch {
-      seen = null;
-    }
-    if (!seen && pathname !== "/intro" && !pathname.startsWith("/.lovable/")) {
-      try {
-        localStorage.setItem("flick:intro", "1");
-      } catch {
-        /* ignore */
-      }
-      nav("/intro", { replace: true });
-    }
-    setChecked(true);
-  }, [checked, pathname, nav]);
-  return null;
-}
 
 function Protected({ children }: { children: React.ReactNode }) {
   const { session, loading, sessionExpired } = useAuth();
@@ -343,7 +319,7 @@ export default function App() {
           <Auth3DToastProvider>
             <TenantProvider>
               <InstitutionalNewsProvider>
-                <IntroGate />
+                <LaunchScreen />
                 <SeoManager />
                 <ScrollToTop />
                 <SystemLifeCycle />

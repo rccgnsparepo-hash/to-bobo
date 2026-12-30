@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   BellRing,
   Building2,
   ChevronLeft,
   ChevronRight,
+  Film,
   Newspaper,
   RefreshCw,
   Users,
 } from "lucide-react";
+import { NewsWireVideoFeed } from "@/components/news/NewsWireVideoFeed";
 import { format, formatDistanceToNowStrict } from "date-fns";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -106,6 +108,9 @@ function WireImage({
 export default function NewsWirePage() {
   const { user, profile } = useAuth();
   const { parseNewsPost } = useInstitutionalNews();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialMode = searchParams.get("tab") === "headlines" ? "headlines" : "videos";
+  const [wireMode, setWireMode] = useState<"videos" | "headlines">(initialMode);
 
   const [activeTab, setActiveTab] = useState<WireCategory>("for_you");
   const [stories, setStories] = useState<NewsItem[]>([]);
@@ -361,45 +366,88 @@ export default function NewsWirePage() {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="w-10 h-10 rounded-xl bg-snap/15 text-snap grid place-items-center shrink-0">
-              <Newspaper className="w-5 h-5" />
+              {wireMode === "videos" ? <Film className="w-5 h-5" /> : <Newspaper className="w-5 h-5" />}
             </span>
             <div>
               <h1 className="font-display text-3xl sm:text-4xl leading-none tracking-tight text-foreground">
                 Flick News Wire
               </h1>
               <p className="text-xs sm:text-sm text-muted-foreground mt-1">
-                Live sports, local dispatches, technology, world news, and official bulletins.
+                {wireMode === "videos"
+                  ? "Vertical video discovery, live creators, news, sports, and culture."
+                  : "Live sports, local dispatches, technology, world news, and official bulletins."}
               </p>
             </div>
           </div>
+
+          <div className="inline-flex items-center rounded-xl bg-secondary p-1 border border-border self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => {
+                setWireMode("videos");
+                const next = new URLSearchParams(searchParams);
+                next.set("tab", "videos");
+                setSearchParams(next, { replace: true });
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                wireMode === "videos"
+                  ? "bg-snap text-snap-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>Videos</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWireMode("headlines");
+                const next = new URLSearchParams(searchParams);
+                next.set("tab", "headlines");
+                setSearchParams(next, { replace: true });
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                wireMode === "headlines"
+                  ? "bg-snap text-snap-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Newspaper className="w-3.5 h-3.5" />
+              <span>Headlines</span>
+            </button>
+          </div>
         </div>
 
-        {/* Category Filter Tabs */}
-        <nav
-          aria-label="News Wire sections"
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 border-b border-border"
-        >
-          {WIRE_TABS.map((t) => {
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setActiveTab(t.id)}
-                className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg whitespace-nowrap shrink-0 transition cursor-pointer ${
-                  active
-                    ? "bg-foreground text-background"
-                    : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-        </nav>
+        {/* Category Filter Tabs (Headlines mode only) */}
+        {wireMode === "headlines" && (
+          <nav
+            aria-label="News Wire sections"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 border-b border-border"
+          >
+            {WIRE_TABS.map((t) => {
+              const active = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg whitespace-nowrap shrink-0 transition cursor-pointer ${
+                    active
+                      ? "bg-foreground text-background"
+                      : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </nav>
+        )}
       </header>
 
-      {loading && uniqueStories.length === 0 ? (
+      {wireMode === "videos" ? (
+        <NewsWireVideoFeed />
+      ) : loading && uniqueStories.length === 0 ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-pulse">
           <div className="lg:col-span-8 h-[380px] rounded-2xl bg-card border border-border" />
           <div className="lg:col-span-4 h-[380px] rounded-2xl bg-card border border-border" />

@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Camera, Check, Info, Search, Users, X } from "lucide-react";
+import { Camera, Check, Search, Users, X } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import {
   createGroup,
-  getCloudGroupsStatus,
-  probeCloudGroupsSchema,
   type GroupRecord,
 } from "@/lib/groupsService";
 import { toast } from "sonner";
@@ -39,7 +37,6 @@ export function CreateGroupModal({ open, onClose, onCreated }: CreateGroupModalP
   const [members, setMembers] = useState<MemberCandidate[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [creating, setCreating] = useState(false);
-  const [schemaStatus, setSchemaStatus] = useState(getCloudGroupsStatus());
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -54,17 +51,13 @@ export function CreateGroupModal({ open, onClose, onCreated }: CreateGroupModalP
     let alive = true;
     const load = async () => {
       try {
-        const [{ data }, status] = await Promise.all([
-          supabase
-            .from("profiles")
-            .select("id, display_name, handle, avatar_url")
-            .neq("id", user.id)
-            .limit(80),
-          probeCloudGroupsSchema(),
-        ]);
+        const { data } = await supabase
+          .from("profiles")
+          .select("id, display_name, handle, avatar_url")
+          .neq("id", user.id)
+          .limit(80);
         if (!alive) return;
         if (data) setMembers(data as MemberCandidate[]);
-        setSchemaStatus(status);
       } catch {
         /* ignore */
       }
@@ -166,15 +159,6 @@ export function CreateGroupModal({ open, onClose, onCreated }: CreateGroupModalP
             </div>
 
             <div className="p-4 space-y-3 border-b border-white/[0.06]">
-              {schemaStatus === "migration_required" && (
-                <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 text-[11px] text-amber-200 leading-snug">
-                  <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
-                  <span>
-                    Group chat opens immediately on this device. Run the groups SQL migration in Supabase to enable multi-device cloud sync.
-                  </span>
-                </div>
-              )}
-
               <div className="flex items-center gap-3">
                 <button
                   type="button"

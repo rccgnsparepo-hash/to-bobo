@@ -98,10 +98,12 @@ import { ChatPresencePeek } from "@/components/chat/ChatPresencePeek";
 import { triggerLightHaptic } from "@/lib/haptics";
 import {
   typingPresenceService,
-  formatTypersLabel,
   type ActiveTyper,
   type ActivePresenceUser,
 } from "@/lib/chat/typingPresenceService";
+import { TypingPushLifecycle } from "@/lib/chat/typingLifecycle";
+import { FlickLivePresence } from "@/components/presence/FlickLivePresence";
+import { readAppPrefs } from "@/lib/appPrefs";
 import { CAMERA_FLICK_PREFIX, getDisplayMediaCaption } from "@/lib/chat/messageKind";
 import { extractImagesFromDataTransfer, formatBytesShort } from "@/lib/chat/clipboardImages";
 import {
@@ -546,6 +548,43 @@ export default function ThreadPage() {
     connectionState !== "offline" &&
     (isPeerLive || isAnyPeerTyping || isPeerInChat || isOnline || hasRecentMessage);
   const typingRoomId = useMemo(() => (user && userId ? [user.id, userId].sort().join(":") : null), [user, userId]);
+  const typingPushLifecycleRef = useRef<TypingPushLifecycle | null>(null);
+
+  useEffect(() => {
+    if (!user || !userId || !typingRoomId) return;
+    const senderName = profile?.display_name || (profile?.handle ? `@${profile.handle}` : "Someone");
+    const lifecycle = new TypingPushLifecycle({
+      idleStopMs: 4500,
+      startCooldownMs: 25000,
+      isEnabled: () => typingPresenceService.isTypingEnabled() && readAppPrefs().typingPushAlerts,
+      onDispatch: ({ kind, conversationId, sessionId, recipientIds, timestamp }) => {
+        void notify({
+          kind,
+          actor: {
+            id: user.id,
+            display_name: senderName,
+            handle: profile?.handle || "user",
+            avatar_url: profile?.avatar_url,
+          },
+          data: {
+            recipient_id: userId,
+            senderId: user.id,
+            conversation_id: conversationId,
+            typing_session_id: sessionId,
+            created_at: timestamp,
+          },
+          recipients: recipientIds,
+          url: `/messages/${user.id}`,
+          dedupe_id: `typing:${kind}:${sessionId}`,
+        });
+      },
+    });
+    typingPushLifecycleRef.current = lifecycle;
+    return () => {
+      lifecycle.dispose();
+      typingPushLifecycleRef.current = null;
+    };
+  }, [user, userId, typingRoomId, profile?.display_name, profile?.handle, profile?.avatar_url]);
 
   useEffect(() => {
     if (!user || !typingRoomId) return;
@@ -596,40 +635,10 @@ export default function ThreadPage() {
       at: typingAt,
     });
 
-    // Native remote push for typing when recipient is outside the app (strict 30s cooldown, zero spam, 12s TTL)
-    if (isTyping && typingPresenceService.isTypingEnabled()) {
-      const storageKey = `flick:typing_push:${user.id}:${userId}`;
-      let lastPush = lastTypingPushAtRef.current[userId] || 0;
-      try {
-        const stored = Number(localStorage.getItem(storageKey) || "0");
-        if (stored > lastPush) lastPush = stored;
-      } catch {}
-      if (typingAt - lastPush >= 30_000) {
-        lastTypingPushAtRef.current[userId] = typingAt;
-        try {
-          localStorage.setItem(storageKey, String(typingAt));
-        } catch {}
-        const senderLabel = profile?.display_name || (profile?.handle ? `@${profile.handle}` : "Someone");
-        void notify({
-          kind: "typing",
-          title: `${senderLabel} is typing…`,
-          message: "Tap to open chat",
-          actor: {
-            id: user.id,
-            display_name: profile?.display_name || "User",
-            handle: profile?.handle || "user",
-            avatar_url: profile?.avatar_url,
-          },
-          data: {
-            recipient_id: userId,
-            senderId: user.id,
-            created_at: typingAt,
-          },
-          recipients: [userId],
-          url: `/messages/${user.id}`,
-          dedupe_id: `typing:${user.id}:${userId}:${Math.floor(typingAt / 30_000)}`,
-        });
-      }
+    // Smart typing push lifecycle (start -> stop-without-sending OR replaced by message-sent).
+    // Strictly zero draft content or characters ever leave the composer.
+    if (typingRoomId) {
+      typingPushLifecycleRef.current?.onTypingActivity(typingRoomId, [userId], isTyping, typingAt);
     }
   };
 
@@ -1341,6 +1350,7 @@ export default function ThreadPage() {
       }
       if (typingRoomId) {
         typingPresenceService.onMessageSent(typingRoomId);
+        typingPushLifecycleRef.current?.markMessageSent(typingRoomId);
       }
 
       try {
@@ -1380,6 +1390,7 @@ export default function ThreadPage() {
     }
     if (typingRoomId) {
       typingPresenceService.onMessageSent(typingRoomId);
+      typingPushLifecycleRef.current?.markMessageSent(typingRoomId);
     }
     if (typingInactivityTimerRef.current) {
       window.clearTimeout(typingInactivityTimerRef.current);
@@ -2326,24 +2337,13 @@ export default function ThreadPage() {
                 <span className="text-[10px] text-muted-foreground font-normal">@{other?.handle}</span>
               </div>
               <div className="text-[11px] flex items-center gap-1.5 leading-none mt-0.5">
-                {activeTypers.length > 0 ? (
-                  <span className="text-snap font-semibold flex items-center gap-1">
-                    <span className="flex gap-0.5">
-                      <span className="w-1 h-1 bg-snap rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-                      <span className="w-1 h-1 bg-snap rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-                      <span className="w-1 h-1 bg-snap rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
-                    </span>
-                    <span>{formatTypersLabel(activeTypers)}</span>
-                  </span>
-                ) : peerTyping ? (
-                  <span className="text-snap font-semibold flex items-center gap-1">
-                    <span className="flex gap-0.5">
-                      <span className="w-1 h-1 bg-snap rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-                      <span className="w-1 h-1 bg-snap rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-                      <span className="w-1 h-1 bg-snap rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
-                    </span>
-                    typing…
-                  </span>
+                {activeTypers.length > 0 || peerTyping ? (
+                  <FlickLivePresence
+                    mode="typing"
+                    name={activeTypers[0]?.display_name || other?.display_name || "Someone"}
+                    avatarUrl={activeTypers[0]?.avatar_url ?? other?.avatar_url}
+                    compact
+                  />
                 ) : isPeerLive ? (
                   <span className="text-rose-500 font-bold flex items-center gap-1 animate-pulse">
                     <Radio className="w-2.5 h-2.5" />
@@ -2359,11 +2359,15 @@ export default function ThreadPage() {
                     <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
                     No internet
                   </span>
+                ) : isPeerInChat ? (
+                  <FlickLivePresence
+                    mode="reading"
+                    name={other?.display_name || "Someone"}
+                    avatarUrl={other?.avatar_url}
+                    compact
+                  />
                 ) : effectiveOnline ? (
-                  <span className="text-emerald-400 font-medium flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    {isPeerInChat ? "Active in chat" : "Online"}
-                  </span>
+                  <FlickLivePresence mode="online" compact />
                 ) : (
                   <span className="text-muted-foreground/75 font-normal flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/30" />

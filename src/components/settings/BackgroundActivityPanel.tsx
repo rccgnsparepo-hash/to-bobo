@@ -166,9 +166,9 @@ export function BackgroundActivityPanel() {
             : "";
         setTestResult({
           ok: true,
-          text: `Sent to OneSignal${count} · ${json?.android_channel || "push"}`,
+          text: `Test notification sent${count}.`,
         });
-        toast.success(`Test push sent${count}!`);
+        toast.success(`Test notification sent${count}!`);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Network error";
@@ -276,16 +276,12 @@ export function BackgroundActivityPanel() {
         </div>
       </div>
 
-      {/* Missing FCM diagnostic on native Android builds without google-services.json */}
       {status.nativeSupported && native && native.hasFirebase === false && (
         <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs">
           <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
           <div className="leading-relaxed text-amber-950 dark:text-amber-100">
-            <span className="font-bold">Push wakeups not configured in this APK build.</span>{" "}
-            Firebase Cloud Messaging (<code className="font-mono text-[11px]">google-services.json</code>) is missing from{" "}
-            <code className="font-mono text-[11px]">android/app/</code>, so Android cannot wake Flick when closed, locked, or restarted. Add{" "}
-            <code className="font-mono text-[11px]">google-services.json</code> (or set the{" "}
-            <code className="font-mono text-[11px]">GOOGLE_SERVICES_JSON</code> GitHub secret) and rebuild the APK.
+            <span className="font-bold">Background alerts unavailable in this version.</span>{" "}
+            Please install the latest official Flick release to receive notifications when the app is closed or your screen is locked.
           </div>
         </div>
       )}
@@ -388,9 +384,9 @@ export function BackgroundActivityPanel() {
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {native.oneSignalRegistered
                     ? native.oneSignalOptedIn
-                      ? "Device is registered with OneSignal and opted in for background push."
-                      : "Device is registered — enable notification permission to receive alerts."
-                    : "Waiting for a server-assigned OneSignal subscription ID (requires internet and FCM setup)."}
+                      ? "Your device is ready to receive instant notifications even when Flick is closed."
+                      : "Almost ready — enable notification permission above to receive alerts."
+                    : "Connecting your device for instant alerts (requires an active internet connection)."}
                 </p>
               </div>
             </div>
@@ -490,7 +486,7 @@ export function BackgroundActivityPanel() {
                 >
                   {testResult
                     ? testResult.text
-                    : "Sends a real alert through /api/notify and OneSignal to your account."}
+                    : "Sends a quick test notification to confirm alerts reach this device."}
                 </p>
               </div>
             </div>
@@ -507,7 +503,7 @@ export function BackgroundActivityPanel() {
         )}
       </div>
 
-      {/* Honest Architecture & Privacy Note */}
+      {/* Honest Consumer Note */}
       <div className="rounded-2xl border border-border/70 bg-secondary/30 p-3.5 flex items-start gap-2.5 text-xs text-muted-foreground">
         {status.connectionState === "offline" ? (
           <WifiOff className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
@@ -515,9 +511,9 @@ export function BackgroundActivityPanel() {
           <ShieldCheck className="w-4 h-4 text-snap shrink-0 mt-0.5" />
         )}
         <p className="leading-relaxed">
-          Push notifications wake FLICK when new events arrive, and deferred WorkManager sync retries
-          queued messages after connectivity returns. Background sync never records audio, uses your
-          microphone, or runs continuous polling.
+          Flick notifications arrive even when the app is closed — no ongoing background bar is
+          required. Android pauses alerts only if you explicitly force-stop Flick in system
+          settings or turn off notifications.
         </p>
       </div>
     </div>

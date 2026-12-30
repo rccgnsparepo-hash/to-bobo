@@ -83,10 +83,10 @@ export const PUSH_CATEGORY_CONFIG: Readonly<
     description: "New followers and friend requests",
   },
   TYPING: {
-    enabled: false,
+    enabled: true,
     androidChannelId: "typing",
-    priority: 3,
-    description: "Live in-app typing indicators only (never sent as remote push)",
+    priority: 4,
+    description: "Smart real-time typing activity alerts updated in place per chat",
   },
   CALL: {
     enabled: true,
@@ -107,7 +107,10 @@ export function normalizePushCategory(rawKind: string | null | undefined): PushC
   switch (k) {
     case "news":
     case "news_wire":
+    case "news_video":
+    case "creator_video":
     case "breaking":
+    case "breaking_news":
     case "institutional_news":
       return "NEWS_WIRE";
     case "message":
@@ -140,6 +143,9 @@ export function normalizePushCategory(rawKind: string | null | undefined): PushC
     case "friend_request":
       return "FRIEND_REQUEST";
     case "typing":
+    case "typing_start":
+    case "typing_stop":
+    case "typing_sent":
       return "TYPING";
     case "call":
     case "call_invite":

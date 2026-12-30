@@ -19,9 +19,11 @@
         document.documentElement.classList.add(savedTheme);
         document.documentElement.setAttribute("data-ui-theme", savedUiTheme);
         document.documentElement.style.colorScheme = savedTheme;
+        document.documentElement.style.backgroundColor = savedTheme === "light" ? "#ffffff" : "#0a0a0a";
       } catch (e) {
         document.documentElement.classList.add("dark");
         document.documentElement.setAttribute("data-ui-theme", "classic");
+        document.documentElement.style.backgroundColor = "#0a0a0a";
       }
       // Gracefully suppress Vite HMR / WebSocket transport warnings in sandboxed iframe environment
       window.addEventListener(
@@ -160,7 +162,7 @@
       }
     </script>
 </head>
-  <body>
+  <body class="bg-[#0a0a0a]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

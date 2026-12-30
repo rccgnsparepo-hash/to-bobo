@@ -47,6 +47,10 @@ public class FlickNotificationServiceExtension implements INotificationServiceEx
     private static final long ACTIVITY_TIMEOUT_MS = 4L * 60L * 60L * 1000L; // 4h safety backstop
     private static final int LIVE_ID_FALLBACK_BASE = 52100;
     private static final int LIVE_ID_FALLBACK_SPAN = 8000;
+    private static final int TYPING_ID_BASE = 61000;
+    private static final int TYPING_ID_SPAN = 5000;
+    private static final long TYPING_START_TIMEOUT_MS = 25_000L;
+    private static final long TYPING_STOP_TIMEOUT_MS = 120_000L;
     private static final int COLOR_ACCENT = Color.parseColor("#C5E863");
     private static final int COLOR_TRACK = Color.parseColor("#3A3A3A");
 
@@ -101,6 +105,15 @@ public class FlickNotificationServiceExtension implements INotificationServiceEx
             : null;
 
         if (livePayload == null) {
+            String notifKind = optNonEmpty(additionalData, "kind", optNonEmpty(additionalData, "type", "")).toLowerCase();
+            if (isTypingKind(notifKind)) {
+                handleTypingNotification(event, notifKind, notification, additionalData, appCtx);
+                return;
+            }
+            // Cancel any lingering typing notification for this conversation as soon as a real message arrives.
+            if (isRealMessageKind(notifKind)) {
+                cancelTypingForConversation(appCtx, additionalData);
+            }
             // Standard Flick push — enforce monochrome Flick small icon & accent color on-device,
             // and enrich private DM notifications locally from non-PII metadata (sender_handle / media_type).
             applyStandardFlickBrandingAndDmMetadata(notification, additionalData);
@@ -188,6 +201,101 @@ public class FlickNotificationServiceExtension implements INotificationServiceEx
             });
         } catch (Throwable t) {
             Log.w(TAG, "Failed to apply Flick notification extender: " + t.getMessage());
+        }
+    }
+
+    private static boolean isTypingKind(String kind) {
+        return "typing".equals(kind) ||
+            "typing_start".equals(kind) ||
+            "typing_stop".equals(kind) ||
+            "typing_sent".equals(kind);
+    }
+
+    private static boolean isRealMessageKind(String kind) {
+        return "message".equals(kind) ||
+            "dm".equals(kind) ||
+            "direct_message".equals(kind) ||
+            "group_message".equals(kind) ||
+            "message_reply".equals(kind) ||
+            "story_reply".equals(kind);
+    }
+
+    private static int resolveTypingNotificationId(String convKey) {
+        String k = convKey != null && !convKey.isEmpty() ? convKey : "default";
+        int hash = ("typing:" + k).hashCode();
+        if (hash == Integer.MIN_VALUE) hash = 0;
+        return TYPING_ID_BASE + (Math.abs(hash) % TYPING_ID_SPAN);
+    }
+
+    private static void cancelTypingForConversation(Context appCtx, JSONObject additionalData) {
+        try {
+            NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String convKey = optNonEmpty(
+                additionalData,
+                "conversation_id",
+                optNonEmpty(additionalData, "group_id", optNonEmpty(additionalData, "senderId", ""))
+            );
+            if (!convKey.isEmpty()) {
+                nm.cancel(resolveTypingNotificationId(convKey));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void handleTypingNotification(
+        INotificationReceivedEvent event,
+        String kind,
+        IDisplayableMutableNotification notification,
+        JSONObject additionalData,
+        Context appCtx
+    ) {
+        if ("typing_sent".equals(kind)) {
+            // Message sent replaces the typing card immediately with a normal message alert.
+            cancelTypingForConversation(appCtx, additionalData);
+            applyStandardFlickBrandingAndDmMetadata(notification, additionalData);
+            return;
+        }
+
+        event.preventDefault(true);
+        try {
+            NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            FlickNotificationChannels.ensureAll(appCtx);
+
+            String convKey = optNonEmpty(
+                additionalData,
+                "conversation_id",
+                optNonEmpty(additionalData, "group_id", optNonEmpty(additionalData, "senderId", "chat"))
+            );
+            int notifId = resolveTypingNotificationId(convKey);
+            String title = notification.getTitle() != null && !notification.getTitle().trim().isEmpty()
+                ? notification.getTitle().trim()
+                : ("typing_stop".equals(kind) ? "Stopped typing" : "Someone is typing…");
+            String body = notification.getBody() != null && !notification.getBody().trim().isEmpty()
+                ? notification.getBody().trim()
+                : "Tap to open chat";
+            String route = optNonEmpty(additionalData, "deepLink", optNonEmpty(additionalData, "route", "/messages"));
+            PendingIntent tapIntent = buildTapPendingIntent(appCtx, notifId, route);
+            long timeoutMs = "typing_stop".equals(kind) ? TYPING_STOP_TIMEOUT_MS : TYPING_START_TIMEOUT_MS;
+
+            Notification built = new NotificationCompat.Builder(appCtx, FlickNotificationChannels.CHANNEL_TYPING)
+                .setSmallIcon(R.drawable.ic_stat_onesignal_default)
+                .setColor(COLOR_ACCENT)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setContentIntent(tapIntent)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setTimeoutAfter(timeoutMs)
+                .build();
+
+            nm.notify(notifId, built);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to update typing notification: " + t.getMessage());
         }
     }
 

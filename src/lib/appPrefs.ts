@@ -59,6 +59,14 @@ export type AppPrefs = {
   dataSavingMode: boolean;
   /** Show sender display name in remote push alerts (off by default; message text is never sent to OneSignal) */
   showMessagePreviewInPush: boolean;
+  /** Send and receive real-time typing push alerts outside open chat */
+  typingPushAlerts: boolean;
+  /** News Wire breaking news push alerts */
+  newsBreakingAlerts: boolean;
+  /** News Wire alerts when followed creators publish new videos */
+  newsCreatorVideoAlerts: boolean;
+  /** News Wire trending video & story digests */
+  newsTrendingAlerts: boolean;
 };
 
 export const DEFAULT_APP_PREFS: AppPrefs = {
@@ -90,6 +98,10 @@ export const DEFAULT_APP_PREFS: AppPrefs = {
   socialNotificationsEnabled: true,
   dataSavingMode: false,
   showMessagePreviewInPush: false,
+  typingPushAlerts: true,
+  newsBreakingAlerts: true,
+  newsCreatorVideoAlerts: true,
+  newsTrendingAlerts: true,
 };
 
 const KEY = "flick:app-prefs";
@@ -273,8 +285,12 @@ export function isNotificationCategoryEnabled(kind: string): boolean {
     case "message":
     case "chat":
     case "dm":
-    case "typing":
       return p.notificationsDMs;
+    case "typing":
+    case "typing_start":
+    case "typing_stop":
+    case "typing_sent":
+      return p.notificationsDMs && p.typingPushAlerts;
     case "like":
     case "reaction":
       return p.socialNotificationsEnabled && p.notificationsLikes;
@@ -289,9 +305,15 @@ export function isNotificationCategoryEnabled(kind: string): boolean {
     case "tag":
     case "mention":
       return p.socialNotificationsEnabled && p.allowTags;
+    case "breaking":
+    case "breaking_news":
+      return p.newsPopups && p.newsBreakingAlerts;
+    case "creator_video":
+      return p.newsPopups && p.newsCreatorVideoAlerts;
+    case "news_video":
+      return p.newsPopups && p.newsTrendingAlerts;
     case "news":
     case "news_wire":
-    case "breaking":
     case "institutional_news":
       return p.newsPopups;
     default:

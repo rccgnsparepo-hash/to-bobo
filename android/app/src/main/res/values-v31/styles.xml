@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <item name="android:windowSplashScreenBackground">#0a0a0a</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/flick_splash_icon</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#0a0a0a</item>
+        <item name="windowSplashScreenBackground">#0a0a0a</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/flick_splash_icon</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+        <item name="android:windowBackground">#0a0a0a</item>
+        <item name="android:statusBarColor">#0a0a0a</item>
+        <item name="android:navigationBarColor">#0a0a0a</item>
+    </style>
+</resources>

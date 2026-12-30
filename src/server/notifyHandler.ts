@@ -32,7 +32,14 @@ type NotifyBody = {
   dedupe_id?: string | null;
 };
 
-const DISABLED_REMOTE_CATEGORIES = new Set<string>(["typing"]);
+const DISABLED_REMOTE_CATEGORIES = new Set<string>();
+
+const TYPING_EVENT_KINDS = new Set<string>([
+  "typing",
+  "typing_start",
+  "typing_stop",
+  "typing_sent",
+]);
 
 const PRIVATE_MESSAGE_KINDS = new Set<string>([
   "message",
@@ -72,6 +79,12 @@ const ALLOWED_DATA_KEYS = new Set<string>([
   "actorId",
   "conversation_id",
   "group_id",
+  "typing_session_id",
+  "typing_state",
+  "video_id",
+  "video_category",
+  "creator_id",
+  "source_label",
   "reaction",
   "app_origin",
 ]);
@@ -80,6 +93,34 @@ const DM_TTL_SECONDS = 259200; // 72h pending delivery window when device is off
 const SOCIAL_TTL_SECONDS = 172800; // 48h
 const CALL_INVITE_TTL_SECONDS = 45; // Short expiry so stale invites never ring later
 const CALL_SIGNAL_TTL_SECONDS = 30;
+const TYPING_START_TTL_SECONDS = 35;
+const TYPING_STOP_TTL_SECONDS = 90;
+
+export function buildTypingNotificationCopy(
+  kind: string,
+  actorName: string,
+): { title: string; body: string; state: "TYPING" | "STOPPED_WITHOUT_SENDING" | "MESSAGE_SENT" } {
+  const safeName = (actorName || "Someone").trim().slice(0, 48) || "Someone";
+  if (kind === "typing_stop") {
+    return {
+      title: `${safeName} was typing but didn't send a message`,
+      body: "Tap to open chat",
+      state: "STOPPED_WITHOUT_SENDING",
+    };
+  }
+  if (kind === "typing_sent") {
+    return {
+      title: `${safeName} sent you a message`,
+      body: "Tap to read your message",
+      state: "MESSAGE_SENT",
+    };
+  }
+  return {
+    title: `${safeName} is typing…`,
+    body: "Tap to open chat",
+    state: "TYPING",
+  };
+}
 
 const CHANNEL_AND_PRIORITY: Record<
   string,
@@ -91,6 +132,10 @@ const CHANNEL_AND_PRIORITY: Record<
   group_message: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: DM_TTL_SECONDS },
   message_reply: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: DM_TTL_SECONDS },
   message_reaction: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
+  typing: { channel: "typing", sound: "flick_notify", soundExt: "wav", priority: 5, ttl: TYPING_START_TTL_SECONDS },
+  typing_start: { channel: "typing", sound: "flick_notify", soundExt: "wav", priority: 5, ttl: TYPING_START_TTL_SECONDS },
+  typing_stop: { channel: "typing", sound: "flick_notify", soundExt: "wav", priority: 4, ttl: TYPING_STOP_TTL_SECONDS },
+  typing_sent: { channel: "messages_v2", sound: "flick_message", soundExt: "wav", priority: 10, ttl: DM_TTL_SECONDS },
   call: { channel: "calls_v2", sound: "flick_call", soundExt: "mp3", priority: 10, ttl: CALL_INVITE_TTL_SECONDS },
   call_invite: { channel: "calls_v2", sound: "flick_call", soundExt: "mp3", priority: 10, ttl: CALL_INVITE_TTL_SECONDS },
   call_cancel: { channel: "calls_v2", sound: "flick_call", soundExt: "mp3", priority: 10, ttl: CALL_SIGNAL_TTL_SECONDS },
@@ -114,6 +159,9 @@ const CHANNEL_AND_PRIORITY: Record<
   like_story: { channel: "stories_v2", sound: "flick_social", soundExt: "wav", priority: 7, ttl: 43200 },
   news: { channel: "news_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: 86400 },
   news_wire: { channel: "news_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: 86400 },
+  news_video: { channel: "news_v2", sound: "flick_notify", soundExt: "wav", priority: 8, ttl: 86400 },
+  creator_video: { channel: "news_v2", sound: "flick_notify", soundExt: "wav", priority: 9, ttl: 86400 },
+  breaking_news: { channel: "news_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: 43200 },
   live_update: { channel: "live_updates_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: 120 },
   verification: { channel: "account_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
   system: { channel: "account_v2", sound: "flick_notify", soundExt: "wav", priority: 10, ttl: SOCIAL_TTL_SECONDS },
@@ -381,6 +429,8 @@ export async function handleNotifyMiddleware(
       fcmPriorityMode: "high",
       dmTtlSeconds: DM_TTL_SECONDS,
       dmPrivacyEnforced: true,
+      typingLifecycleSupported: true,
+      newsVideoAlertsSupported: true,
       nativeCallSignallingSupported: true,
       liveNotificationsSupported: true,
       liveChannel: "live_updates_v2",
@@ -445,7 +495,11 @@ export async function handleNotifyMiddleware(
       ),
     ).slice(0, 500);
 
-    const isBroadcastNews = normalizedKind === "news" || normalizedKind === "news_wire";
+    const isBroadcastNews =
+      normalizedKind === "news" ||
+      normalizedKind === "news_wire" ||
+      normalizedKind === "breaking_news" ||
+      normalizedKind === "news_video";
 
     if ((!isBroadcastNews || !isTrustedServer) && targetIds.length === 0) {
       sendJson(res, 200, {
@@ -525,46 +579,67 @@ export async function handleNotifyMiddleware(
         ? body.actor.avatar_url.slice(0, 500)
         : "";
 
-    // STRICT PRIVACY: Never forward raw private message bodies, attachments, tokens,
-    // or user-authored titles into OneSignal (which stores headings/contents/name in its dashboard).
-    // OneSignal always records "New message alert"; the Android NotificationServiceExtension
-    // enriches the local on-device tray alert using safe metadata (sender_handle, senderId, media_type).
-    const title = isPrivateMessage
-      ? normalizedKind === "group_message"
-        ? "New group message"
-        : "New message alert"
-      : isCallSignal
-        ? callEvent === "invite"
-          ? `Incoming ${callType} call`
-          : callEvent === "missed"
-            ? "Missed call"
-            : "Flick Call"
-        : String(body.title || buildFallbackTitle(normalizedKind, actorName)).slice(0, 90);
+    const isTypingSignal = TYPING_EVENT_KINDS.has(normalizedKind);
+    const typingCopy = isTypingSignal ? buildTypingNotificationCopy(normalizedKind, actorName) : null;
+    const typingConvKey = isTypingSignal || isPrivateMessage
+      ? String(dataObj.conversation_id || dataObj.group_id || actorId || "chat").trim().slice(0, 48)
+      : "";
 
-    const message = isPrivateMessage
-      ? buildGenericMessageBody(normalizedKind, dataObj)
-      : isCallSignal
-        ? callEvent === "invite"
-          ? `${actorName} is calling you on Flick`
-          : callEvent === "missed"
-            ? `Missed ${callType} call from ${actorName}`
-            : `Call ${callEvent}`
-        : String(body.message || "Tap to view on Flick").slice(0, 220);
+    // STRICT PRIVACY: Never forward raw private message bodies, attachments, drafts, tokens,
+    // or user-authored titles into OneSignal (which stores headings/contents/name in its dashboard).
+    // OneSignal always records "New message alert" for DMs and safe typing state copy for typing events.
+    const title = isTypingSignal && typingCopy
+      ? typingCopy.title
+      : isPrivateMessage
+        ? normalizedKind === "group_message"
+          ? "New group message"
+          : "New message alert"
+        : isCallSignal
+          ? callEvent === "invite"
+            ? `Incoming ${callType} call`
+            : callEvent === "missed"
+              ? "Missed call"
+              : "Flick Call"
+          : String(body.title || buildFallbackTitle(normalizedKind, actorName)).slice(0, 90);
+
+    const message = isTypingSignal && typingCopy
+      ? typingCopy.body
+      : isPrivateMessage
+        ? buildGenericMessageBody(normalizedKind, dataObj)
+        : isCallSignal
+          ? callEvent === "invite"
+            ? `${actorName} is calling you on Flick`
+            : callEvent === "missed"
+              ? `Missed ${callType} call from ${actorName}`
+              : `Call ${callEvent}`
+          : String(body.message || "Tap to view on Flick").slice(0, 220);
 
     // Explicit non-PII notification `name` so OneSignal Dashboard never displays private text.
-    const oneSignalDashboardName = isPrivateMessage
-      ? normalizedKind === "group_message"
-        ? "flick-group-message-alert"
-        : "flick-message-alert"
-      : isCallSignal
-        ? `flick-call-${callEvent}`
-        : `flick-${normalizedKind}`.slice(0, 48);
+    const oneSignalDashboardName = isTypingSignal
+      ? `flick-${normalizedKind}`
+      : isPrivateMessage
+        ? normalizedKind === "group_message"
+          ? "flick-group-message-alert"
+          : "flick-message-alert"
+        : isCallSignal
+          ? `flick-call-${callEvent}`
+          : `flick-${normalizedKind}`.slice(0, 48);
+
+    const videoCollapseKey =
+      (normalizedKind === "news_video" || normalizedKind === "breaking_news" || normalizedKind === "creator_video") &&
+      typeof dataObj.video_id === "string" && dataObj.video_id.trim()
+        ? `news-${dataObj.video_id.trim()}`.slice(0, 64)
+        : undefined;
 
     const collapseId = isCallSignal && callId
       ? `call-${callId}`.slice(0, 64)
-      : dedupeId
-        ? dedupeId.slice(0, 64)
-        : undefined;
+      : isTypingSignal && typingConvKey
+        ? `typing-${typingConvKey}`.slice(0, 64)
+        : videoCollapseKey
+          ? videoCollapseKey
+          : dedupeId
+            ? dedupeId.slice(0, 64)
+            : undefined;
 
     const rawLiveObj =
       !isCallSignal &&
@@ -650,10 +725,17 @@ export async function handleNotifyMiddleware(
       app_url: deepLinkUrl,
       ...(isLiveUpdate || (isCallSignal && callEvent !== "missed") ? { isAndroid: true } : {}),
       existing_android_channel_id: isLiveUpdate ? "live_updates_v2" : policy.channel,
-      // Keep Live Updates silent; incoming calls ring via native FlickCallManager.
+      // Keep Live Updates and typing_start/stop silent; incoming calls ring via native FlickCallManager.
       android_sound:
-        isLiveUpdate || (isCallSignal && callEvent !== "missed") ? undefined : policy.sound,
-      ios_sound: isLiveUpdate ? undefined : `${policy.sound}.${policy.soundExt}`,
+        isLiveUpdate ||
+        (isCallSignal && callEvent !== "missed") ||
+        (isTypingSignal && normalizedKind !== "typing_sent")
+          ? undefined
+          : policy.sound,
+      ios_sound:
+        isLiveUpdate || (isTypingSignal && normalizedKind !== "typing_sent")
+          ? undefined
+          : `${policy.sound}.${policy.soundExt}`,
       small_icon: "ic_stat_onesignal_default",
       large_icon:
         !isLiveUpdate && !isPrivateMessage && safeCallerAvatar ? safeCallerAvatar : undefined,
@@ -734,9 +816,10 @@ export async function handleNotifyMiddleware(
               conversation_id:
                 typeof safeDataExtras.conversation_id === "string"
                   ? safeDataExtras.conversation_id
-                  : isDm
-                    ? actorId
+                  : isDm || isTypingSignal
+                    ? typingConvKey || actorId
                     : null,
+              ...(isTypingSignal && typingCopy ? { typing_state: typingCopy.state } : {}),
               route: relPath,
               deepLink: relPath,
               url: relPath,

@@ -229,7 +229,7 @@ export function MediaStoragePanel() {
               </div>
               <div>
                 <div className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">
-                  Backend Cloud Server Storage
+                  Flick Cloud Storage
                 </div>
                 <div className="text-xl font-black font-display text-foreground mt-0.5">
                   188 GB Available <span className="text-xs text-snap font-normal">(99% Free)</span>

@@ -18,6 +18,12 @@ export type NotifyKind =
   | "like"
   | "mention"
   | "typing"
+  | "typing_start"
+  | "typing_stop"
+  | "typing_sent"
+  | "news_video"
+  | "breaking_news"
+  | "creator_video"
   | "reaction"
   | "follow"
   | "call"
@@ -211,25 +217,46 @@ async function send(input: NotifyInput, attempts = 3): Promise<boolean> {
   const cleanData = scrubRemoteData(input.data);
   const isCameraFlick = cleanData.is_camera_flick === true;
   const isGroupMessage = input.kind === "group_message";
+  const isTypingEvent =
+    input.kind === "typing" ||
+    input.kind === "typing_start" ||
+    input.kind === "typing_stop" ||
+    input.kind === "typing_sent";
+  const actorLabel =
+    input.actor?.display_name?.trim() ||
+    (input.actor?.handle ? `@${input.actor.handle.replace(/^@+/, "")}` : "") ||
+    "Someone";
+  const typingTitle =
+    input.kind === "typing_stop"
+      ? `${actorLabel} was typing but didn't send a message`
+      : input.kind === "typing_sent"
+        ? `${actorLabel} sent you a message`
+        : `${actorLabel} is typing…`;
   const payload = {
     ...input,
-    // STRICT PRIVACY: never transmit private DM or group message bodies or attachments to the push gateway.
-    title: isPrivateDm
-      ? isGroupMessage
-        ? "New group message"
-        : showSenderName && input.actor?.display_name
-          ? `New message from ${input.actor.display_name}`
+    // STRICT PRIVACY: never transmit private DM bodies, attachments, or typing drafts to the push gateway.
+    title: isTypingEvent
+      ? typingTitle
+      : isPrivateDm
+        ? isGroupMessage
+          ? "New group message"
+          : showSenderName && input.actor?.display_name
+            ? `New message from ${input.actor.display_name}`
+            : isCameraFlick
+              ? "New Flick"
+              : "New message"
+        : input.title,
+    message: isTypingEvent
+      ? input.kind === "typing_sent"
+        ? "Tap to read your message"
+        : "Tap to open chat"
+      : isPrivateDm
+        ? isGroupMessage
+          ? "You have a new group message on Flick."
           : isCameraFlick
-            ? "New Flick"
-            : "New message"
-      : input.title,
-    message: isPrivateDm
-      ? isGroupMessage
-        ? "You have a new group message on Flick."
-        : isCameraFlick
-          ? "You have a new Flick."
-          : "You have a new message on Flick."
-      : input.message,
+            ? "You have a new Flick."
+            : "You have a new message on Flick."
+        : input.message,
     recipients: input.recipients ?? [],
     data: {
       ...cleanData,
@@ -338,16 +365,24 @@ async function insertInboxRowsIfNeeded(rows: any[]) {
 const recentLocalNotifications = new Map<string, number>();
 
 export async function notify(input: NotifyInput) {
-  // Typing events never dispatch remote OS pushes when push policy disables TYPING.
-  if (input.kind === "typing") {
-    if (!isPushCategoryEnabled("typing")) return;
+  // Smart typing lifecycle alerts update in place per conversation (no draft leak, no inbox row spam).
+  const isTypingLifecycle =
+    input.kind === "typing" ||
+    input.kind === "typing_start" ||
+    input.kind === "typing_stop" ||
+    input.kind === "typing_sent";
+  if (isTypingLifecycle) {
+    if (!isPushCategoryEnabled(input.kind)) return;
+    if (!readAppPrefs().typingPushAlerts) return;
     const actorId = input.actor?.id ?? null;
     const clean = (input.recipients ?? []).filter((r) => Boolean(r) && r !== actorId);
     if (clean.length === 0) return;
-    if (input.dedupe_id) {
+    const now = Date.now();
+    // Rate-limit only typing_start to prevent keystroke spam; stop/sent always pass through
+    // to cleanly update or replace the active typing notification in place.
+    if ((input.kind === "typing" || input.kind === "typing_start") && input.dedupe_id) {
       const last = recentLocalNotifications.get(input.dedupe_id);
-      const now = Date.now();
-      if (last && now - last < 25_000) return;
+      if (last && now - last < 20_000) return;
       recentLocalNotifications.set(input.dedupe_id, now);
     }
     void send({ ...input, recipients: clean }, 1);
@@ -504,6 +539,9 @@ export async function notify(input: NotifyInput) {
         );
       } else if (
         sanitizedInput.kind !== "typing" &&
+        sanitizedInput.kind !== "typing_start" &&
+        sanitizedInput.kind !== "typing_stop" &&
+        sanitizedInput.kind !== "typing_sent" &&
         sanitizedInput.kind !== "call" &&
         sanitizedInput.kind !== "call_invite" &&
         sanitizedInput.kind !== "call_cancel" &&
@@ -518,12 +556,16 @@ export async function notify(input: NotifyInput) {
               ? "comment"
               : sanitizedInput.kind === "group_message"
                 ? "message"
-                : sanitizedInput.kind === "follow" ||
-                    sanitizedInput.kind === "verification" ||
-                    sanitizedInput.kind === "news" ||
-                    sanitizedInput.kind === "other"
-                  ? "system"
-                  : sanitizedInput.kind;
+                : sanitizedInput.kind === "news_video" ||
+                    sanitizedInput.kind === "breaking_news" ||
+                    sanitizedInput.kind === "creator_video"
+                  ? "news"
+                  : sanitizedInput.kind === "follow" ||
+                      sanitizedInput.kind === "verification" ||
+                      sanitizedInput.kind === "news" ||
+                      sanitizedInput.kind === "other"
+                    ? "system"
+                    : sanitizedInput.kind;
 
         triggerNotchNotification({
           kind: notchKind,
