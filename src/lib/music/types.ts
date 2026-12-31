@@ -1,19 +1,10 @@
 /**
- * Provider-agnostic music domain models for Flick Music.
- * Audius and Audiomack operate as independent providers behind adapter modules
- * so UI and player components remain decoupled from provider quirks.
+ * Core music domain models for Flick Music (powered by Audius).
  */
 
-export type MusicProviderId = "audius" | "audiomack" | "jamendo" | "navidrome";
+export type MusicProviderId = "audius" | "jamendo" | "navidrome";
 
-export type MusicProviderFilter = "all" | "audius" | "audiomack";
-
-export type PlaybackAuthStatus =
-  | "playable"
-  | "credentials_required"
-  | "playback_not_authorized"
-  | "gated"
-  | "unavailable";
+export type PlaybackAuthStatus = "playable" | "gated" | "unavailable";
 
 export interface MusicArtist {
   id: string;
@@ -62,8 +53,6 @@ export interface MusicTrack {
   playbackStatus?: PlaybackAuthStatus;
   permalink?: string | null;
   streamUrl?: string | null;
-  /** Additional providers that matched the same recording during conservative deduplication. */
-  alternateProviders?: MusicProviderId[];
 }
 
 export interface MusicPlaylist {
@@ -94,22 +83,6 @@ export interface MusicSearchResults {
   tracks: MusicTrack[];
   artists: MusicArtist[];
   playlists: MusicPlaylist[];
-}
-
-export interface ProviderSearchOutcome {
-  provider: "audius" | "audiomack";
-  ok: boolean;
-  status: number;
-  authorizationStatus: "authorized" | "open" | "credentials_required" | "playback_not_authorized" | "error";
-  latencyMs: number;
-  trackCount: number;
-  artistCount: number;
-  playlistCount: number;
-  error?: string;
-}
-
-export interface UnifiedSearchResponse extends MusicSearchResults {
-  outcomes: ProviderSearchOutcome[];
 }
 
 export type RepeatMode = "off" | "all" | "one";

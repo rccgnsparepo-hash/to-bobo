@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom";
-import { Headphones, Play } from "lucide-react";
+import { Headphones, Link2, Play } from "lucide-react";
 import { MusicArtwork } from "@/components/music/MusicArtwork";
 import { fetchTrackById, formatTrackDuration } from "@/lib/music/audiusClient";
 import { playTrack } from "@/lib/music/musicPlayerEngine";
@@ -72,6 +72,31 @@ export function MusicShareCard({
           {payload.durationSec ? ` · ${formatTrackDuration(payload.durationSec)}` : ""}
         </div>
       </div>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          const path =
+            payload.kind === "artist"
+              ? `/music/artist/${payload.id}`
+              : payload.kind === "playlist"
+                ? `/music/playlist/${payload.id}`
+                : `/music/track/${payload.id}`;
+          const origin =
+            typeof window !== "undefined" && window.location.origin.startsWith("http")
+              ? window.location.origin
+              : "https://itzflick.vercel.app";
+          void navigator.clipboard
+            ?.writeText(`${origin}${path}`)
+            .then(() => toast.success("Music link copied!"))
+            .catch(() => toast.error("Could not copy link."));
+        }}
+        aria-label={`Copy link to ${payload.title}`}
+        title="Copy link"
+        className="w-8 h-8 rounded-full bg-white/10 text-zinc-300 hover:text-white hover:bg-white/20 flex items-center justify-center shrink-0 transition"
+      >
+        <Link2 className="w-3.5 h-3.5" />
+      </button>
       <button
         type="button"
         onClick={(e) => void handlePlay(e)}

@@ -83,7 +83,7 @@ export default function HomePage() {
       return {};
     }
   });
-  const [viewer, setViewer] = useState<{ groups: StoryGroup[]; index: number } | null>(null);
+  const [viewer, setViewer] = useState<{ groups: StoryGroup[]; index: number; segmentId?: string } | null>(null);
   const [watchingLiveSession, setWatchingLiveSession] = useState<LiveBroadcastSession | null>(null);
   const [showNewsTopicPicker, setShowNewsTopicPicker] = useState(false);
   const [chip, setChip] = useState<typeof CHIPS[number]>(() => {
@@ -159,24 +159,50 @@ export default function HomePage() {
           display_name: "Flick User",
           avatar_url: null,
         };
-        setViewer({
-          groups: [
-            {
-              author,
-              segments: [
+        const nowIso = new Date().toISOString();
+        const { data: siblings } = await supabase
+          .from("stories")
+          .select("id, author_id, image_url, media_type, caption, created_at, expires_at")
+          .eq("author_id", row.author_id)
+          .gt("expires_at", nowIso)
+          .order("created_at", { ascending: true });
+
+        if (!alive) return;
+        const segments =
+          siblings && siblings.length > 0
+            ? (siblings as Array<{
+                id: string;
+                author_id: string;
+                image_url: string;
+                media_type: string | null;
+                caption: string | null;
+                created_at: string;
+                expires_at: string;
+              }>).map((s) => ({
+                id: s.id,
+                author_id: s.author_id,
+                image_url: s.image_url,
+                media_type: (s.media_type === "video" ? "video" : "image") as "video" | "image",
+                caption: s.caption,
+                created_at: s.created_at,
+                expires_at: s.expires_at,
+              }))
+            : [
                 {
                   id: row.id,
                   author_id: row.author_id,
                   image_url: row.image_url,
-                  media_type: row.media_type === "video" ? "video" : "image",
+                  media_type: (row.media_type === "video" ? "video" : "image") as "video" | "image",
                   caption: row.caption,
                   created_at: row.created_at,
                   expires_at: row.expires_at,
                 },
-              ],
-            },
-          ],
+              ];
+
+        setViewer({
+          groups: [{ author, segments }],
           index: 0,
+          segmentId: row.id,
         });
         setSearchParams((prev) => {
           const next = new URLSearchParams(prev);
@@ -1368,7 +1394,12 @@ export default function HomePage() {
         </div>
       </section>
 
-      <StoryViewer groups={viewer?.groups ?? null} startIndex={viewer?.index ?? 0} onClose={() => setViewer(null)} />
+      <StoryViewer
+        groups={viewer?.groups ?? null}
+        startIndex={viewer?.index ?? 0}
+        startSegmentId={viewer?.segmentId}
+        onClose={() => setViewer(null)}
+      />
 
       {watchingLiveSession && (
         <LiveWatchView

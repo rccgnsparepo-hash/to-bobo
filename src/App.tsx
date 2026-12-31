@@ -42,9 +42,6 @@ const MusicRoomsPage = lazy(() => import("@/pages/music/MusicRooms"));
 const MusicArtistPage = lazy(() => import("@/pages/music/MusicArtist"));
 const MusicTrackPage = lazy(() => import("@/pages/music/MusicTrack"));
 const MusicPlaylistPage = lazy(() => import("@/pages/music/MusicPlaylist"));
-const MusicDevComparePage = import.meta.env.DEV
-  ? lazy(() => import("@/pages/music/MusicDevCompare"))
-  : null;
 import HomePage from "@/pages/Home";
 import AuthPage from "@/pages/Auth";
 import IntroPage from "@/pages/Intro";
@@ -61,6 +58,7 @@ import { InteractiveMorphToast } from "@/components/ui/InteractiveMorphToast";
 import { DuelChallengeReceiver } from "@/components/duel/DuelChallengeReceiver";
 import { NotificationSoundPrompt } from "@/components/notifications/NotificationSoundPrompt";
 import { GlobalIncomingCallOverlay } from "@/components/chat/GlobalIncomingCallOverlay";
+import { GlobalMusicPlayerHost } from "@/components/music/GlobalMusicPlayerHost";
 import { FullPageSkeleton } from "@/components/ui/flick-skeletons";
 import { useThemeMode } from "@/lib/themeMode";
 import { SeoManager } from "@/lib/seo";
@@ -325,9 +323,6 @@ function AnimatedRoutes() {
           <Route path="artist/:artistId" element={<MusicArtistPage />} />
           <Route path="track/:trackId" element={<MusicTrackPage />} />
           <Route path="playlist/:playlistId" element={<MusicPlaylistPage />} />
-          {import.meta.env.DEV && MusicDevComparePage && (
-            <Route path="dev-compare" element={<MusicDevComparePage />} />
-          )}
         </Route>
         <Route
           path="*"
@@ -362,6 +357,7 @@ export default function App() {
                 <DuelChallengeReceiver />
                 <NotificationSoundPrompt />
                 <GlobalIncomingCallOverlay />
+                <GlobalMusicPlayerHost />
                 <AnimatedRoutes />
                 <Toaster theme={mode} />
               </InstitutionalNewsProvider>

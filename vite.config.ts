@@ -13,7 +13,6 @@ import { handleNotifyMiddleware } from "./src/server/notifyHandler";
 import { handleNewsWireVideosMiddleware } from "./src/server/newsWireVideosHandler";
 import { handleLiveKitTokenMiddleware } from "./src/server/livekitTokenHandler";
 import { handleAudiusMiddleware } from "./src/server/audiusProxyHandler";
-import { handleAudiomackMiddleware } from "./src/server/audiomackProxyHandler";
 
 function wallpaperApiProxyPlugin() {
   return {
@@ -327,29 +326,6 @@ function audiusApiPlugin() {
   };
 }
 
-function audiomackApiPlugin() {
-  const handler = async (req: any, res: any, next: any) => {
-    try {
-      const handled = await handleAudiomackMiddleware(req, res);
-      if (!handled) {
-        next();
-      }
-    } catch (err) {
-      next(err);
-    }
-  };
-
-  return {
-    name: "flick-audiomack-api",
-    configureServer(server: any) {
-      server.middlewares.use(handler);
-    },
-    configurePreviewServer(server: any) {
-      server.middlewares.use(handler);
-    },
-  };
-}
-
 function readBaseVersionManifest(): {
   version: string;
   build: number;
@@ -457,7 +433,6 @@ export default defineConfig({
     newsWireVideosApiPlugin(),
     livekitTokenApiPlugin(),
     audiusApiPlugin(),
-    audiomackApiPlugin(),
     fyopOsintApiPlugin(),
     wallpaperApiProxyPlugin(),
     react(),

@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { getProviderLabel, resolveAuthorizedStreamUrl } from "@/lib/music/providerAdapters";
+import { buildAudiusStreamUrl } from "@/lib/music/audiusClient";
 import { recordTrackPlayed } from "@/lib/music/musicLibraryStore";
 import { closeGlobalAudio } from "@/lib/globalAudio";
 import { videoPlaybackManager } from "@/lib/videoPlaybackManager";
@@ -78,7 +78,7 @@ function syncMediaSession(track: MusicTrack | null): void {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.title,
       artist: track.artist.name,
-      album: track.genre || `Flick Music · ${getProviderLabel(track.provider)}`,
+      album: track.genre || "Flick Music",
       artwork,
     });
   } catch {
@@ -244,20 +244,21 @@ async function startTrackAudio(track: MusicTrack, startAtSec = 0): Promise<void>
   closeGlobalAudio();
   videoPlaybackManager.pauseAll();
 
-  const resolution = await resolveAuthorizedStreamUrl(track);
-  if (!resolution.url) {
+  if (!track.streamable) {
     patch({
       currentTrack: track,
       isPlaying: false,
       isBuffering: false,
       currentTime: 0,
       duration: track.durationSec || 0,
-      error: resolution.error || "This track is currently unavailable for streaming.",
+      error: track.isGated
+        ? "This track is gated on Audius and cannot be streamed directly."
+        : "This track is currently unavailable for streaming.",
     });
     return;
   }
 
-  const streamUrl = resolution.url;
+  const streamUrl = track.streamUrl || buildAudiusStreamUrl(track.id);
 
   const el = ensureAudio();
   el.src = streamUrl;

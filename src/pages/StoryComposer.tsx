@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Bookmark,
   Trash2,
+  Type,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { supabase } from "@/integrations/supabase/client";
@@ -43,6 +44,8 @@ export default function StoryComposerPage() {
   const nav = useNavigate();
   const [tab, setTab] = useState<"photos" | "video" | "record">("photos");
   const [files, setFiles] = useState<File[]>([]);
+  const [caption, setCaption] = useState("");
+  const [fileCaptions, setFileCaptions] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
   const [stages, setStages] = useState<UploadStage[]>([]);
 
@@ -89,6 +92,9 @@ export default function StoryComposerPage() {
       setTab(res.metadata.tab);
       setFacing(res.metadata.facing);
       setRecordDuration(res.metadata.recordDuration);
+      if (typeof res.metadata.caption === "string") {
+        setCaption(res.metadata.caption);
+      }
       if (res.videoBlob && res.videoUrl) {
         const ext = res.metadata.mimeType?.includes("mp4") ? "mp4" : "webm";
         const file = new File(
@@ -135,6 +141,7 @@ export default function StoryComposerPage() {
         facing,
         videoBlob: videoBlobToSave,
         fileName: files[0]?.name,
+        caption,
       });
 
       setDraftSavedToast(true);
@@ -158,6 +165,7 @@ export default function StoryComposerPage() {
           facing,
           videoBlob: blob,
           fileName: files[0]?.name,
+          caption,
         });
       }
     };
@@ -167,7 +175,7 @@ export default function StoryComposerPage() {
       window.removeEventListener("beforeunload", onLeave);
       onLeave();
     };
-  }, [tab, recordDuration, facing, files]);
+  }, [tab, recordDuration, facing, files, caption]);
 
   // Start/Stop Camera Stream when in "record" tab
   useEffect(() => {
@@ -335,6 +343,7 @@ export default function StoryComposerPage() {
     setStages(initial);
 
     try {
+      let firstStoryId: string | null = null;
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
         if (f.size > 50 * 1024 * 1024) {
@@ -368,14 +377,21 @@ export default function StoryComposerPage() {
 
         const url = supabase.storage.from("media").getPublicUrl(path).data.publicUrl;
         const isVideo = f.type.startsWith("video/") || f.name.endsWith(".webm") || f.name.endsWith(".mp4");
+        const storyCaption = ((files.length > 1 ? fileCaptions[i] : undefined) ?? caption).trim() || null;
 
-        const { error } = await supabase.from("stories").insert({
-          author_id: user.id,
-          image_url: url,
-          media_type: isVideo ? "video" : "image",
-        });
+        const { data: inserted, error } = await supabase
+          .from("stories")
+          .insert({
+            author_id: user.id,
+            image_url: url,
+            media_type: isVideo ? "video" : "image",
+            caption: storyCaption,
+          })
+          .select("id")
+          .single();
 
         if (error) throw error;
+        if (!firstStoryId && inserted?.id) firstStoryId = String(inserted.id);
 
         setStages((s) =>
           s.map((x, idx) =>
@@ -390,15 +406,19 @@ export default function StoryComposerPage() {
         .neq("id", user.id)
         .limit(500);
 
+      const storyUrl = firstStoryId ? `/?story=${encodeURIComponent(firstStoryId)}` : "/";
       notify({
         kind: "story",
         message: `${files.length} new ${files.length === 1 ? "story" : "stories"}`,
         actor: { id: user.id, handle: profile?.handle, display_name: profile?.display_name },
         recipients: (recipients ?? []).map((r) => r.id),
-        url: "/",
-        dedupe_id: `story:${user.id}:${Date.now()}`,
+        url: storyUrl,
+        data: firstStoryId ? { story_id: firstStoryId, resourceId: firstStoryId } : undefined,
+        dedupe_id: `story:${user.id}:${firstStoryId || Date.now()}`,
       });
 
+      setCaption("");
+      setFileCaptions({});
       await clearStoryDraft();
 
       setTimeout(() => {
@@ -698,72 +718,131 @@ export default function StoryComposerPage() {
                 )}
               </button>
             ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={retakeRecording}
-                  className="px-3.5 py-2 rounded-full bg-black/70 backdrop-blur border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 hover:bg-black/90 transition"
-                  title="Retake recording"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Retake</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={saveCurrentDraft}
-                  className="px-3.5 py-2 rounded-full bg-black/70 backdrop-blur border border-snap/40 text-snap text-xs font-bold flex items-center gap-1.5 hover:bg-black/90 transition"
-                  title="Save clip as draft"
-                >
-                  <Bookmark className="w-3.5 h-3.5" />
-                  <span>Save Draft</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={submit}
-                  disabled={busy}
-                  className="px-4 py-2 rounded-full bg-snap text-snap-foreground text-xs font-extrabold flex items-center gap-1.5 shadow-lg hover:opacity-95 transition"
-                >
-                  <Sparkles className="w-3.5 h-3.5 fill-current" />
-                  <span>Post Clip</span>
-                </button>
+              <div className="w-full space-y-2.5">
+                {/* Caption preview & input right on the recorded clip */}
+                <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-black/75 backdrop-blur-xl border border-white/20">
+                  <Type className="w-4 h-4 text-snap shrink-0" />
+                  <input
+                    type="text"
+                    value={caption}
+                    onChange={(e) => setCaption(e.target.value)}
+                    placeholder="Add a caption to your clip..."
+                    maxLength={220}
+                    className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-white placeholder:text-white/60 focus:outline-none select-text"
+                  />
+                  <span className="text-[10px] font-mono text-white/50 tabular-nums shrink-0">
+                    {caption.length}/220
+                  </span>
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={retakeRecording}
+                    className="px-3.5 py-2 rounded-full bg-black/70 backdrop-blur border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 hover:bg-black/90 transition"
+                    title="Retake recording"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Retake</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={saveCurrentDraft}
+                    className="px-3.5 py-2 rounded-full bg-black/70 backdrop-blur border border-snap/40 text-snap text-xs font-bold flex items-center gap-1.5 hover:bg-black/90 transition"
+                    title="Save clip as draft"
+                  >
+                    <Bookmark className="w-3.5 h-3.5" />
+                    <span>Save Draft</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={submit}
+                    disabled={busy}
+                    className="px-4 py-2 rounded-full bg-snap text-snap-foreground text-xs font-extrabold flex items-center gap-1.5 shadow-lg hover:opacity-95 transition"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 fill-current" />
+                    <span>Post Clip</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* Selected media preview grid */}
+      {/* Selected media preview grid + pre-upload caption editor */}
       {files.length > 0 && tab !== "record" && (
-        <div className="mt-4 space-y-2">
+        <div className="mt-4 space-y-4">
+          {/* Shared caption input */}
+          <div className="rounded-2xl bg-card/80 border border-border/80 p-3.5 space-y-2">
+            <label
+              htmlFor="story-caption-input"
+              className="flex items-center justify-between text-xs font-semibold text-foreground"
+            >
+              <span className="flex items-center gap-1.5">
+                <Type className="w-3.5 h-3.5 text-snap" />
+                <span>{files.length > 1 ? "Default caption (applies to all)" : "Caption"}</span>
+              </span>
+              <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
+                {caption.length}/220
+              </span>
+            </label>
+            <textarea
+              id="story-caption-input"
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+              placeholder="Write a caption before posting..."
+              maxLength={220}
+              rows={2}
+              className="w-full rounded-xl bg-secondary/60 border border-border/70 px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-snap resize-none select-text"
+            />
+          </div>
+
           <div className="flex items-center justify-between text-xs font-semibold px-1">
             <span className="text-muted-foreground">{files.length} item(s) selected</span>
             <button
-              onClick={() => setFiles([])}
+              onClick={() => {
+                setFiles([]);
+                setFileCaptions({});
+              }}
               className="text-muted-foreground hover:text-foreground"
             >
               Clear
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             {files.map((f, i) => (
               <div
                 key={i}
-                className="aspect-square rounded-2xl overflow-hidden bg-secondary border border-border/80 relative shadow-md"
+                className="rounded-2xl overflow-hidden bg-secondary border border-border/80 relative shadow-md flex flex-col"
               >
-                {f.type.startsWith("image/") ? (
-                  <img
-                    src={URL.createObjectURL(f)}
-                    alt=""
-                    className="w-full h-full object-cover"
+                <div className="aspect-square relative overflow-hidden">
+                  {f.type.startsWith("image/") ? (
+                    <img
+                      src={URL.createObjectURL(f)}
+                      alt=""
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full p-2 flex flex-col items-center justify-center text-center text-xs">
+                      <Video className="w-6 h-6 text-snap mb-1" />
+                      <span className="break-all text-[10px] line-clamp-2 text-foreground font-semibold">
+                        {f.name}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                {files.length > 1 && (
+                  <input
+                    type="text"
+                    value={fileCaptions[i] ?? ""}
+                    onChange={(e) =>
+                      setFileCaptions((prev) => ({ ...prev, [i]: e.target.value }))
+                    }
+                    placeholder="Optional caption…"
+                    maxLength={220}
+                    className="w-full px-2.5 py-2 text-xs bg-card/90 border-t border-border/70 text-foreground placeholder:text-muted-foreground focus:outline-none focus:bg-card select-text"
                   />
-                ) : (
-                  <div className="w-full h-full p-2 flex flex-col items-center justify-center text-center text-xs">
-                    <Video className="w-6 h-6 text-snap mb-1" />
-                    <span className="break-all text-[10px] line-clamp-2 text-foreground font-semibold">
-                      {f.name}
-                    </span>
-                  </div>
                 )}
               </div>
             ))}

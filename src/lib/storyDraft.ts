@@ -8,6 +8,7 @@ export interface StoryDraftMetadata {
   savedAt: number;
   fileName?: string;
   mimeType?: string;
+  caption?: string;
 }
 
 const STORY_DRAFT_KEY = "flick:story_composer_draft_meta";
@@ -34,9 +35,10 @@ export async function saveStoryDraft(params: {
   facing: "user" | "environment";
   videoBlob?: Blob | null;
   fileName?: string;
+  caption?: string;
 }): Promise<void> {
   try {
-    const { tab, recordDuration, facing, videoBlob, fileName } = params;
+    const { tab, recordDuration, facing, videoBlob, fileName, caption } = params;
 
     let hasRecordedVideo = false;
     let mimeType = "";
@@ -57,6 +59,7 @@ export async function saveStoryDraft(params: {
       savedAt: Date.now(),
       fileName: fileName || `draft-recording-${Date.now()}.webm`,
       mimeType: mimeType || "video/webm",
+      caption: caption?.trim() || undefined,
     };
 
     localStorage.setItem(STORY_DRAFT_KEY, JSON.stringify(metadata));

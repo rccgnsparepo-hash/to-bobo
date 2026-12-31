@@ -1,7 +1,5 @@
-import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  Activity,
   ArrowLeft,
   Compass,
   Headphones,
@@ -11,20 +9,16 @@ import {
   Radio,
   Search,
 } from "lucide-react";
+import { MusicMiniPlayer } from "@/components/music/MusicOverlays";
 import {
-  AddToPlaylistModal,
-  MusicFullPlayer,
-  MusicMiniPlayer,
-  MusicQueueDrawer,
-  ShareMusicModal,
-} from "@/components/music/MusicOverlays";
+  openGlobalAddToPlaylist,
+  openGlobalShareMusic,
+} from "@/components/music/GlobalMusicPlayerHost";
 import {
   createUserPlaylist,
-  syncMusicLibraryFromCloud,
   useMusicLibrary,
 } from "@/lib/music/musicLibraryStore";
 import type { MusicSharePayload, MusicTrack } from "@/lib/music/types";
-import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 
 export interface MusicOutletContext {
@@ -43,17 +37,7 @@ const MUSIC_NAV = [
 export function MusicShell() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { user } = useAuth();
   const library = useMusicLibrary();
-
-  const [playlistModalTrack, setPlaylistModalTrack] = useState<MusicTrack | null>(null);
-  const [sharePayload, setSharePayload] = useState<MusicSharePayload | null>(null);
-
-  useEffect(() => {
-    if (user?.id) {
-      void syncMusicLibraryFromCloud(user.id);
-    }
-  }, [user?.id]);
 
   const isActive = (item: (typeof MUSIC_NAV)[number]) =>
     "exact" in item && item.exact ? pathname === item.to : pathname.startsWith(item.to);
@@ -65,8 +49,8 @@ export function MusicShell() {
   };
 
   const outletCtx: MusicOutletContext = {
-    openAddToPlaylist: (track) => setPlaylistModalTrack(track),
-    openShare: (payload) => setSharePayload(payload),
+    openAddToPlaylist: openGlobalAddToPlaylist,
+    openShare: openGlobalShareMusic,
   };
 
   return (
@@ -138,19 +122,6 @@ export function MusicShell() {
         </div>
 
         <div className="p-4 border-t border-white/[0.06] space-y-1">
-          {import.meta.env.DEV && (
-            <Link
-              to="/music/dev-compare"
-              className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition ${
-                pathname === "/music/dev-compare"
-                  ? "bg-amber-400/20 text-amber-200 font-semibold"
-                  : "text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]"
-              }`}
-            >
-              <Activity className="w-3.5 h-3.5" />
-              <span>Compare (Dev)</span>
-            </Link>
-          )}
           <Link
             to="/"
             className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm text-zinc-400 hover:text-white hover:bg-white/[0.06] transition"
@@ -187,7 +158,7 @@ export function MusicShell() {
           </div>
         </main>
 
-        {/* Persistent Mini-Player across all Music routes */}
+        {/* Docked Mini-Player across all Music routes */}
         <MusicMiniPlayer />
 
         {/* Mobile Music Bottom Navigation */}
@@ -212,31 +183,6 @@ export function MusicShell() {
           })}
         </nav>
       </div>
-
-      {/* Global Music Overlays */}
-      <MusicFullPlayer
-        onAddToPlaylist={(track) => setPlaylistModalTrack(track)}
-        onShare={(track) =>
-          setSharePayload({
-            kind: "track",
-            id: track.id,
-            provider: track.provider,
-            title: track.title,
-            subtitle: track.artist.name,
-            artworkUrl: track.artworkUrl,
-            durationSec: track.durationSec,
-          })
-        }
-      />
-      <MusicQueueDrawer />
-      <AddToPlaylistModal
-        track={playlistModalTrack}
-        onClose={() => setPlaylistModalTrack(null)}
-      />
-      <ShareMusicModal
-        payload={sharePayload}
-        onClose={() => setSharePayload(null)}
-      />
     </div>
   );
 }

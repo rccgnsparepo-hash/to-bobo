@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
+import { useNavigate } from "react-router-dom";
 import {
   X,
   ArrowLeft,
@@ -17,6 +18,9 @@ import {
   Heart,
   Send,
   Loader2,
+  Pencil,
+  Link2,
+  Check,
 } from "lucide-react";
 import type { StoryGroup } from "./StoriesBar";
 import { Avatar } from "./Avatar";
@@ -43,15 +47,27 @@ const TRAY_EMOJIS = ["🔥", "❤️", "😂", "😍", "😮", "👏", "🙌", "
 export function StoryViewer({
   groups,
   startIndex,
+  startSegmentId,
   onClose,
 }: {
   groups: StoryGroup[] | null;
   startIndex: number;
+  startSegmentId?: string;
   onClose: () => void;
 }) {
+  const navigate = useNavigate();
   const { user, profile } = useAuth();
+  const resolveInitialSegIndex = useCallback(
+    (gs: StoryGroup[] | null, gIdx: number, segId?: string) => {
+      if (!gs || !segId) return 0;
+      const idx = gs[gIdx]?.segments.findIndex((s) => s.id === segId) ?? -1;
+      return idx >= 0 ? idx : 0;
+    },
+    [],
+  );
+
   const [gi, setGi] = useState(startIndex);
-  const [si, setSi] = useState(0);
+  const [si, setSi] = useState(() => resolveInitialSegIndex(groups, startIndex, startSegmentId));
   const [progress, setProgress] = useState(0); // 0 to 1
   const [isPaused, setIsPaused] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -64,7 +80,12 @@ export function StoryViewer({
   const [replyFocused, setReplyFocused] = useState(false);
   const [showEmojiTray, setShowEmojiTray] = useState(false);
   const [likedIds, setLikedIds] = useState<Set<string>>(() => new Set());
+  const [captionOverrides, setCaptionOverrides] = useState<Record<string, string | null>>({});
+  const [editingCaption, setEditingCaption] = useState(false);
+  const [captionDraft, setCaptionDraft] = useState("");
+  const [savingCaption, setSavingCaption] = useState(false);
   const replyInputRef = useRef<HTMLInputElement | null>(null);
+  const captionInputRef = useRef<HTMLInputElement | null>(null);
 
   const cycleFitMode = () => {
     setFitMode((prev) => {
@@ -85,17 +106,23 @@ export function StoryViewer({
 
   useEffect(() => {
     setGi(startIndex);
-    setSi(0);
+    setSi(resolveInitialSegIndex(groups, startIndex, startSegmentId));
     setProgress(0);
     pausedAtProgressRef.current = 0;
     setShowViewersOverlay(false);
-  }, [startIndex, groups]);
+    setEditingCaption(false);
+  }, [startIndex, startSegmentId, groups, resolveInitialSegIndex]);
 
   const group = groups?.[gi];
   const seg = group?.segments[si];
   const isVideo = seg?.media_type === "video";
   const authorId = seg?.author_id || group?.author?.id;
   const isOwner = Boolean(user?.id && authorId && user.id === authorId);
+  const currentCaption = seg
+    ? Object.prototype.hasOwnProperty.call(captionOverrides, seg.id)
+      ? captionOverrides[seg.id]
+      : seg.caption
+    : null;
 
   // Story views data for the active segment (real viewers only, never includes author or stale decoy views)
   const [viewsData, setViewsData] = useState<StoryViewsData>(() =>
@@ -154,8 +181,8 @@ export function StoryViewer({
     return () => unsub();
   }, [seg?.id, seg?.author_id, seg?.created_at, group?.author?.id, isOwner, user?.id, profile]);
 
-  // Pause when viewers overlay, reply input, or emoji tray is active
-  const interactionPaused = showViewersOverlay || replyFocused || showEmojiTray;
+  // Pause when viewers overlay, reply input, caption editor, or emoji tray is active
+  const interactionPaused = showViewersOverlay || replyFocused || showEmojiTray || editingCaption;
   useEffect(() => {
     if (interactionPaused) {
       setIsPaused(true);
@@ -166,10 +193,11 @@ export function StoryViewer({
     }
   }, [interactionPaused]);
 
-  // Reset inline reply draft when switching segments
+  // Reset inline reply draft & caption editor when switching segments
   useEffect(() => {
     setReplyText("");
     setShowEmojiTray(false);
+    setEditingCaption(false);
   }, [seg?.id]);
 
   // Navigation handlers
@@ -276,7 +304,8 @@ export function StoryViewer({
         target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
 
       if (e.key === "Escape") {
-        if (showEmojiTray) setShowEmojiTray(false);
+        if (editingCaption) setEditingCaption(false);
+        else if (showEmojiTray) setShowEmojiTray(false);
         else if (showViewersOverlay) setShowViewersOverlay(false);
         else if (replyFocused) replyInputRef.current?.blur();
         else onClose();
@@ -300,7 +329,7 @@ export function StoryViewer({
     };
     if (groups) window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [groups, advance, back, onClose, showViewersOverlay, showEmojiTray, replyFocused]);
+  }, [groups, advance, back, onClose, showViewersOverlay, showEmojiTray, replyFocused, editingCaption]);
 
   const showTapFeedback = (side: "left" | "right") => {
     setTapEffect(side);
@@ -392,17 +421,69 @@ export function StoryViewer({
     }, 1400);
   };
 
+  const handleCopyStoryLink = () => {
+    if (!seg) return;
+    const origin =
+      typeof window !== "undefined" && window.location.origin.startsWith("http")
+        ? window.location.origin
+        : "https://itzflick.vercel.app";
+    const url = `${origin}/?story=${encodeURIComponent(seg.id)}`;
+    void navigator.clipboard
+      ?.writeText(url)
+      .then(() => toast.success("Story link copied!"))
+      .catch(() => toast.error("Could not copy link"));
+  };
+
+  const handleOpenCaptionEditor = () => {
+    if (!seg || !isOwner) return;
+    setCaptionDraft(currentCaption || "");
+    setEditingCaption(true);
+    window.setTimeout(() => captionInputRef.current?.focus(), 60);
+  };
+
+  const handleSaveCaption = async (e?: React.FormEvent, clear = false) => {
+    e?.preventDefault();
+    if (!seg || !user || !isOwner || savingCaption) return;
+    const nextCaption = clear ? null : captionDraft.trim() || null;
+    setSavingCaption(true);
+    try {
+      const { error } = await supabase
+        .from("stories")
+        .update({ caption: nextCaption })
+        .eq("id", seg.id)
+        .eq("author_id", user.id);
+
+      if (error) {
+        toast.error(error.message || "Couldn't update story caption");
+        return;
+      }
+
+      setCaptionOverrides((prev) => ({ ...prev, [seg.id]: nextCaption }));
+      setEditingCaption(false);
+      window.dispatchEvent(new Event("flick:feed-refresh"));
+      toast.success(nextCaption ? "Caption updated" : "Caption removed");
+    } catch (err) {
+      toast.error((err as Error)?.message || "Couldn't update story caption");
+    } finally {
+      setSavingCaption(false);
+    }
+  };
+
   const handleSendStoryReply = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = replyText.trim();
-    if (!trimmed || !seg || !user || !authorId || isOwner || sendingReply) return;
+    if (!trimmed || !seg || !authorId || isOwner || sendingReply) return;
+    if (!user) {
+      toast.error("Please sign in to reply to stories");
+      return;
+    }
     setSendingReply(true);
     try {
       const replySnippet = encodeStoryReplySnippet({
         storyId: seg.id,
         authorHandle: group?.author.handle || "",
         thumbUrl: seg.image_url || null,
-        caption: seg.caption || "Story",
+        caption: currentCaption || "Story",
       });
 
       const { data, error } = await supabase
@@ -417,7 +498,7 @@ export function StoryViewer({
         .single();
 
       if (error) {
-        toast.error("Couldn't send reply");
+        toast.error(error.message || "Couldn't send reply. Please try again.");
         return;
       }
 
@@ -434,7 +515,7 @@ export function StoryViewer({
         },
         data: { recipient_id: authorId, senderId: user.id, story_id: seg.id },
         recipients: [authorId],
-        url: `/messages/${user.id}`,
+        url: `/messages/${user.id}?story=${encodeURIComponent(seg.id)}`,
         dedupe_id: `story-reply:${user.id}:${data.id}`,
       });
 
@@ -454,9 +535,17 @@ export function StoryViewer({
       setReplyText("");
       setShowEmojiTray(false);
       replyInputRef.current?.blur();
-      toast.success(`Reply sent to @${group?.author.handle}`);
-    } catch {
-      toast.error("Couldn't send reply");
+      toast.success(`Reply sent to @${group?.author.handle}`, {
+        action: {
+          label: "Open chat",
+          onClick: () => {
+            onClose();
+            navigate(`/messages/${authorId}`);
+          },
+        },
+      });
+    } catch (err) {
+      toast.error((err as Error)?.message || "Couldn't send reply");
     } finally {
       setSendingReply(false);
     }
@@ -574,6 +663,17 @@ export function StoryViewer({
                 </span>
               </button>
 
+              {/* Copy deep link */}
+              <button
+                type="button"
+                onClick={handleCopyStoryLink}
+                title="Copy story link"
+                aria-label="Copy story link"
+                className="w-9 h-9 rounded-full bg-black/40 backdrop-blur-md text-white/90 hover:text-snap flex items-center justify-center transition border border-white/15 cursor-pointer"
+              >
+                <Link2 className="w-4 h-4" />
+              </button>
+
               {/* Pause indicator / button */}
               <button
                 type="button"
@@ -644,10 +744,10 @@ export function StoryViewer({
             )}
 
             {/* Story Caption Overlay */}
-            {seg.caption && (
+            {currentCaption && !editingCaption && (
               <div className="absolute bottom-24 inset-x-0 text-center text-white text-base md:text-lg font-semibold px-6 drop-shadow-xl z-20 pointer-events-none">
-                <span className="inline-block px-4 py-2 rounded-2xl bg-black/60 backdrop-blur-md border border-white/15">
-                  {seg.caption}
+                <span className="inline-block max-w-[92%] px-4 py-2 rounded-2xl bg-black/60 backdrop-blur-md border border-white/15 break-words">
+                  {currentCaption}
                 </span>
               </div>
             )}
@@ -723,33 +823,95 @@ export function StoryViewer({
             onClick={(e) => e.stopPropagation()}
           >
             {isOwner ? (
-              <motion.button
-                whileHover={{ scale: 1.03 }}
-                whileTap={{ scale: 0.96 }}
-                type="button"
-                onClick={() => setShowViewersOverlay(true)}
-                className="bg-black/65 hover:bg-black/85 backdrop-blur-xl border border-white/20 rounded-full py-2 px-4 flex items-center gap-2.5 shadow-xl group transition-colors cursor-pointer"
-                title="View story viewers and analytics"
-              >
-                <div className="flex -space-x-2 shrink-0">
-                  {viewsData.viewers.slice(0, 3).map((v, idx) => (
-                    <div
-                      key={v.id || idx}
-                      className="w-7 h-7 rounded-full border-2 border-black overflow-hidden bg-secondary relative"
+              editingCaption ? (
+                <form
+                  onSubmit={(e) => void handleSaveCaption(e)}
+                  className="w-full max-w-lg rounded-2xl bg-black/85 backdrop-blur-2xl border border-white/25 p-2.5 flex items-center gap-2 shadow-2xl"
+                >
+                  <input
+                    ref={captionInputRef}
+                    type="text"
+                    value={captionDraft}
+                    onChange={(e) => setCaptionDraft(e.target.value)}
+                    placeholder="Add or edit caption..."
+                    maxLength={220}
+                    className="flex-1 min-w-0 bg-transparent px-2 text-sm text-white placeholder:text-white/60 focus:outline-none select-text"
+                  />
+                  {currentCaption && (
+                    <button
+                      type="button"
+                      disabled={savingCaption}
+                      onClick={() => void handleSaveCaption(undefined, true)}
+                      className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20 transition shrink-0"
                     >
-                      <Avatar url={v.avatar_url} name={v.display_name} size={28} />
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={savingCaption}
+                    onClick={() => setEditingCaption(false)}
+                    className="w-8 h-8 rounded-full text-white/75 hover:text-white hover:bg-white/10 flex items-center justify-center shrink-0"
+                    aria-label="Cancel editing caption"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingCaption}
+                    className="px-3.5 py-1.5 rounded-full bg-snap text-snap-foreground text-xs font-extrabold flex items-center gap-1 shrink-0 disabled:opacity-60"
+                  >
+                    {savingCaption ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                    )}
+                    <span>Save</span>
+                  </button>
+                </form>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <motion.button
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.96 }}
+                    type="button"
+                    onClick={() => setShowViewersOverlay(true)}
+                    className="bg-black/65 hover:bg-black/85 backdrop-blur-xl border border-white/20 rounded-full py-2 px-4 flex items-center gap-2.5 shadow-xl group transition-colors cursor-pointer"
+                    title="View story viewers and analytics"
+                  >
+                    <div className="flex -space-x-2 shrink-0">
+                      {viewsData.viewers.slice(0, 3).map((v, idx) => (
+                        <div
+                          key={v.id || idx}
+                          className="w-7 h-7 rounded-full border-2 border-black overflow-hidden bg-secondary relative"
+                        >
+                          <Avatar url={v.avatar_url} name={v.display_name} size={28} />
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
 
-                <div className="flex items-center gap-1.5 text-white">
-                  <Eye className="w-4 h-4 text-snap" />
-                  <span className="text-[14px] font-bold leading-none">
-                    {viewsData.totalCount} {viewsData.totalCount === 1 ? "view" : "views"}
-                  </span>
-                  <ChevronUp className="w-4 h-4 text-white/70 group-hover:text-white transition-transform group-hover:-translate-y-0.5" />
+                    <div className="flex items-center gap-1.5 text-white">
+                      <Eye className="w-4 h-4 text-snap" />
+                      <span className="text-[14px] font-bold leading-none">
+                        {viewsData.totalCount} {viewsData.totalCount === 1 ? "view" : "views"}
+                      </span>
+                      <ChevronUp className="w-4 h-4 text-white/70 group-hover:text-white transition-transform group-hover:-translate-y-0.5" />
+                    </div>
+                  </motion.button>
+
+                  <motion.button
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.95 }}
+                    type="button"
+                    onClick={handleOpenCaptionEditor}
+                    className="h-11 px-4 rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-xl border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 shadow-xl transition cursor-pointer"
+                    title="Edit story caption"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-snap" />
+                    <span>{currentCaption ? "Edit caption" : "Add caption"}</span>
+                  </motion.button>
                 </div>
-              </motion.button>
+              )
             ) : (
               <div className="w-full max-w-2xl flex flex-col gap-2">
                 {/* Mobile quick emoji reactions strip */}
@@ -923,7 +1085,7 @@ export function StoryViewer({
             open={showViewersOverlay}
             onClose={() => setShowViewersOverlay(false)}
             viewsData={viewsData}
-            storyCaption={seg.caption}
+            storyCaption={currentCaption}
             storyMediaUrl={seg.image_url}
             storyCreatedAt={seg.created_at}
             storyAuthorId={group?.author?.id}

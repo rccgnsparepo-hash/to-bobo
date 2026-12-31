@@ -9,6 +9,7 @@ export type NotifKind =
   | "comment" | "reaction" | "follow" | "verification"
   | "post" | "trending" | "mention" | "tag"
   | "story" | "story_mention" | "story_reply"
+  | "music" | "music_track" | "music_artist" | "music_playlist"
   | "news" | "system";
 
 export type NotifPayload = {
@@ -82,11 +83,35 @@ export function payloadToPath(data: NotifPayload | null | undefined): string | n
     case "tag":
     case "like_comment":
       return id ? `/post/${encodeURIComponent(id)}` : "/";
+    case "story_reply": {
+      const sender = String(data.senderId ?? data.actorId ?? "");
+      const storyId = String(data.story_id ?? data.resourceId ?? "");
+      if (sender) {
+        return storyId
+          ? `/messages/${encodeURIComponent(sender)}?story=${encodeURIComponent(storyId)}`
+          : `/messages/${encodeURIComponent(sender)}`;
+      }
+      return storyId ? `/?story=${encodeURIComponent(storyId)}` : "/";
+    }
     case "story":
     case "story_mention":
-    case "story_reply":
-    case "like_story":
-      return id ? `/?story=${encodeURIComponent(id)}` : "/";
+    case "like_story": {
+      const storyId = String(data.story_id ?? data.resourceId ?? id);
+      return storyId ? `/?story=${encodeURIComponent(storyId)}` : "/";
+    }
+    case "music":
+    case "music_track": {
+      const trackId = String(data.trackId ?? data.track_id ?? data.resourceId ?? id);
+      return trackId ? `/music/track/${encodeURIComponent(trackId)}` : "/music";
+    }
+    case "music_artist": {
+      const artistId = String(data.artistId ?? data.artist_id ?? data.resourceId ?? id);
+      return artistId ? `/music/artist/${encodeURIComponent(artistId)}` : "/music";
+    }
+    case "music_playlist": {
+      const playlistId = String(data.playlistId ?? data.playlist_id ?? data.resourceId ?? id);
+      return playlistId ? `/music/playlist/${encodeURIComponent(playlistId)}` : "/music";
+    }
     case "news":
     case "news_wire":
     case "NEWS_WIRE": {

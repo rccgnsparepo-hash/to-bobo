@@ -5,8 +5,10 @@ import {
   AlignLeft,
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   Check,
   ChevronDown,
+  Copy,
   Heart,
   ListMusic,
   ListPlus,
@@ -46,13 +48,13 @@ import {
   setFullPlayerOpen,
   setMusicVolume,
   setQueueDrawerOpen,
+  stopAndCloseMusicPlayer,
   toggleMusicMute,
   togglePlayPause,
   toggleShuffle,
   useMusicPlayer,
 } from "@/lib/music/musicPlayerEngine";
 import { encodeMusicShareMessage } from "@/lib/music/musicShare";
-import { getProviderLabel } from "@/lib/music/providerAdapters";
 import type { MusicSharePayload, MusicTrack } from "@/lib/music/types";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -94,8 +96,6 @@ export function MusicMiniPlayer() {
               <div className="text-sm font-semibold text-white truncate">{track.title}</div>
               <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
                 <span className="truncate">{track.artist.name}</span>
-                <span aria-hidden="true">·</span>
-                <span className="shrink-0 text-zinc-500">{getProviderLabel(track.provider)}</span>
                 {player.error && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -140,6 +140,14 @@ export function MusicMiniPlayer() {
             >
               <ListMusic className="w-5 h-5" />
             </button>
+            <button
+              type="button"
+              onClick={() => stopAndCloseMusicPlayer()}
+              aria-label="Stop and close player"
+              className="w-9 h-9 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 flex items-center justify-center transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </div>
@@ -168,7 +176,6 @@ export function MusicFullPlayer({
 
   const liked = library.likedTracks.some((t) => t.id === track.id);
   const dur = player.duration > 0 ? player.duration : track.durationSec || 0;
-  const providerLabel = getProviderLabel(track.provider);
 
   return (
     <AnimatePresence>
@@ -207,8 +214,8 @@ export function MusicFullPlayer({
           </button>
 
           <div className="text-center min-w-0 px-3">
-            <div className="text-xs text-zinc-400">Playing from {providerLabel}</div>
-            <div className="text-sm font-semibold truncate">{track.genre || `${providerLabel} Catalog`}</div>
+            <div className="text-xs text-zinc-400">Now Playing</div>
+            <div className="text-sm font-semibold truncate">{track.genre || "Flick Music"}</div>
           </div>
 
           <button
@@ -248,7 +255,7 @@ export function MusicFullPlayer({
                     Lyrics aren&apos;t provided for this track
                   </p>
                   <p className="text-xs text-zinc-400 max-w-[260px]">
-                    {providerLabel} did not include licensed lyrics metadata with this song.
+                    No licensed lyrics metadata was included with this song.
                   </p>
                 </div>
               )}
@@ -273,9 +280,19 @@ export function MusicFullPlayer({
             {/* Title + Artist + Like */}
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0 flex-1">
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight truncate">
-                  {track.title}
-                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFullPlayerOpen(false);
+                    navigate(`/music/track/${track.id}`);
+                  }}
+                  className="text-left max-w-full flex items-center gap-1.5 group"
+                >
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight truncate group-hover:text-[#C5E863] transition">
+                    {track.title}
+                  </h2>
+                  <ArrowUpRight className="w-4 h-4 shrink-0 text-zinc-500 group-hover:text-[#C5E863] transition" />
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -781,6 +798,31 @@ export function ShareMusicModal({
             <div className="text-sm font-semibold truncate">{payload.title}</div>
             <div className="text-xs text-zinc-400 truncate">{payload.subtitle}</div>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              const path =
+                payload.kind === "artist"
+                  ? `/music/artist/${payload.id}`
+                  : payload.kind === "playlist"
+                    ? `/music/playlist/${payload.id}`
+                    : `/music/track/${payload.id}`;
+              const origin =
+                typeof window !== "undefined" && window.location.origin.startsWith("http")
+                  ? window.location.origin
+                  : "https://itzflick.vercel.app";
+              const url = `${origin}${path}`;
+              void navigator.clipboard
+                ?.writeText(url)
+                .then(() => toast.success("Deep link copied!"))
+                .catch(() => toast.error("Could not copy link."));
+            }}
+            aria-label="Copy deep link"
+            className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 shrink-0 transition"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Copy link</span>
+          </button>
         </div>
 
         <div className="flex-1 overflow-y-auto space-y-4">
