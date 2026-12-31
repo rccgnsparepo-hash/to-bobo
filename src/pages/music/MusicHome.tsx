@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import {
   ArrowRight,
+  CheckCircle2,
   Disc3,
+  Download,
   Heart,
   History,
   Pause,
@@ -15,6 +17,7 @@ import {
 import { MusicArtwork } from "@/components/music/MusicArtwork";
 import { MusicTrackRow } from "@/components/music/MusicTrackRow";
 import type { MusicOutletContext } from "@/components/music/MusicShell";
+import { useAppPrefs } from "@/lib/appPrefs";
 import {
   MUSIC_GENRES,
   deriveTopArtistsFromTracks,
@@ -24,6 +27,7 @@ import {
   formatTrackDuration,
 } from "@/lib/music/audiusClient";
 import { useMusicLibrary } from "@/lib/music/musicLibraryStore";
+import { isPlaylistCachedOffline, useMusicOfflineCache } from "@/lib/music/musicOfflineCache";
 import { playTrack, togglePlayPause, useMusicPlayer } from "@/lib/music/musicPlayerEngine";
 import type { MusicPlaylist, MusicTrack } from "@/lib/music/types";
 
@@ -39,6 +43,9 @@ export default function MusicHome() {
   const { openAddToPlaylist, openShare } = useOutletContext<MusicOutletContext>();
   const player = useMusicPlayer();
   const library = useMusicLibrary();
+  const offline = useMusicOfflineCache();
+  const { prefs } = useAppPrefs();
+  const offlineCount = Object.keys(offline.tracks).length;
 
   const [selectedGenre, setSelectedGenre] = useState<string>("All");
   const [tracks, setTracks] = useState<MusicTrack[]>([]);
@@ -100,7 +107,20 @@ export default function MusicHome() {
             {getGreeting()}
           </h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/music/library?tab=offline"
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-full backdrop-blur-xl border text-sm font-medium transition whitespace-nowrap ${
+              prefs.dataSavingMode
+                ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30"
+                : "bg-white/[0.08] hover:bg-white/[0.14] border-white/[0.12] text-zinc-100"
+            }`}
+          >
+            <Download className="w-4 h-4 text-emerald-400" />
+            <span>
+              Offline{offlineCount > 0 ? ` (${offlineCount})` : ""}
+            </span>
+          </Link>
           <Link
             to="/music/search"
             className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl border border-white/[0.12] text-sm font-medium text-zinc-100 transition whitespace-nowrap"
@@ -248,21 +268,30 @@ export default function MusicHome() {
         })}
       </div>
 
-      {/* Error state */}
+      {/* Error / Offline state */}
       {error && (
         <div className="rounded-2xl bg-red-500/10 border border-red-500/20 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <p className="font-semibold text-red-200">Unable to load music right now</p>
             <p className="text-sm text-red-300/80 mt-0.5">{error}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => setReloadTick((t) => t + 1)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-red-500/20 hover:bg-red-500/30 text-sm font-semibold text-red-100 whitespace-nowrap"
-          >
-            <RefreshCw className="w-4 h-4" />
-            <span>Retry</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/music/library?tab=offline"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-sm font-semibold text-emerald-100 whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              <span>Play Offline Library</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setReloadTick((t) => t + 1)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-red-500/20 hover:bg-red-500/30 text-sm font-semibold text-red-100 whitespace-nowrap"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Retry</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -389,27 +418,38 @@ export default function MusicHome() {
         <section className="space-y-3">
           <h2 className="text-xl font-extrabold text-white">Popular Playlists</h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-            {playlists.slice(0, 10).map((pl) => (
-              <Link
-                key={pl.id}
-                to={`/music/playlist/${pl.id}`}
-                className="group rounded-3xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] p-3 transition"
-              >
-                <div className="aspect-square w-full rounded-2xl overflow-hidden bg-white/[0.06]">
-                  <MusicArtwork
-                    src={pl.artworkUrl}
-                    alt={pl.name}
-                    variant="playlist"
-                    className="w-full h-full group-hover:scale-105 transition-transform duration-300"
-                  />
-                </div>
-                <p className="mt-3 text-sm font-semibold text-white truncate">{pl.name}</p>
-                <p className="text-xs text-zinc-400 truncate mt-0.5">
-                  {pl.owner.name}
-                  {pl.trackCount > 0 ? ` · ${pl.trackCount} tracks` : ""}
-                </p>
-              </Link>
-            ))}
+            {playlists.slice(0, 10).map((pl) => {
+              const cachedPl = isPlaylistCachedOffline(pl);
+              return (
+                <Link
+                  key={pl.id}
+                  to={`/music/playlist/${pl.id}`}
+                  className="group relative rounded-3xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] p-3 transition"
+                >
+                  <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-white/[0.06]">
+                    <MusicArtwork
+                      src={pl.artworkUrl}
+                      alt={pl.name}
+                      variant="playlist"
+                      className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                    />
+                    {cachedPl && (
+                      <span
+                        title="Available offline"
+                        className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/70 backdrop-blur-md flex items-center justify-center text-emerald-400"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-3 text-sm font-semibold text-white truncate">{pl.name}</p>
+                  <p className="text-xs text-zinc-400 truncate mt-0.5">
+                    {pl.owner.name}
+                    {pl.trackCount > 0 ? ` · ${pl.trackCount} tracks` : ""}
+                  </p>
+                </Link>
+              );
+            })}
           </div>
         </section>
       )}

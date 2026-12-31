@@ -3,6 +3,8 @@
  * - "New Flick" is strictly reserved for media captured directly from the in-app camera.
  * - Text messages, gallery uploads, voice notes, and files are always "New Chat" (never "New Flick").
  */
+import { formatMusicSharePreview, stripMusicShareToken } from "@/lib/music/musicShare";
+import { parseStoryReplySnippet } from "@/lib/storyReply";
 
 export const CAMERA_FLICK_PREFIX = "flick-snap-";
 
@@ -51,6 +53,17 @@ export function getInboundChatSnippet(msg: MessageKindInput | null | undefined):
 
   if (isCam) {
     return mediaType === "video" ? "🎥 Sent you a Flick" : "📸 Sent you a Flick";
+  }
+
+  const musicLabel = formatMusicSharePreview(rawContent);
+  if (musicLabel) {
+    const rest = stripMusicShareToken(rawContent);
+    return rest ? `${musicLabel} · ${rest}` : musicLabel;
+  }
+
+  const storyReply = parseStoryReplySnippet(rawContent);
+  if (storyReply) {
+    return "Replied to a story";
   }
 
   // Hide raw auto-generated camera filenames if ever present

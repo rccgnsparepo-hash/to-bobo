@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Disc3, User } from "lucide-react";
+import { resolveOfflineArtworkUrl } from "@/lib/music/musicOfflineCache";
 
 export function MusicArtwork({
   src,
@@ -13,8 +14,31 @@ export function MusicArtwork({
   variant?: "track" | "artist" | "playlist";
 }) {
   const [failed, setFailed] = useState(false);
+  const [cachedSrc, setCachedSrc] = useState<string | null>(null);
 
-  if (!src || failed) {
+  useEffect(() => {
+    setFailed(false);
+    setCachedSrc((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }, [src]);
+
+  useEffect(() => {
+    return () => {
+      if (cachedSrc) {
+        try {
+          URL.revokeObjectURL(cachedSrc);
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+  }, [cachedSrc]);
+
+  const activeSrc = cachedSrc || src;
+
+  if (!activeSrc || failed) {
     return (
       <div
         className={`flex items-center justify-center bg-gradient-to-br from-[#1f242c] via-[#171b21] to-[#101318] text-zinc-500 select-none ${className}`}
@@ -31,11 +55,23 @@ export function MusicArtwork({
 
   return (
     <img
-      src={src}
+      src={activeSrc}
       alt={alt}
       loading="lazy"
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => {
+        if (!cachedSrc && src) {
+          void resolveOfflineArtworkUrl(src).then((resolved) => {
+            if (resolved) {
+              setCachedSrc(resolved);
+            } else {
+              setFailed(true);
+            }
+          });
+        } else {
+          setFailed(true);
+        }
+      }}
       className={`object-cover bg-[#171b21] ${className}`}
     />
   );

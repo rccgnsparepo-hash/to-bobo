@@ -21,8 +21,10 @@ import { triggerLightHaptic, triggerMediumHaptic } from "@/lib/haptics";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Avatar } from "@/components/Avatar";
+import { Room, RoomEvent, Track, type RemoteTrack } from "livekit-client";
 import { SpaceService } from "@/lib/space/spaceService";
-import type { AudioRoom, RoomParticipant, RoomRole } from "@/lib/space/types";
+import { fetchLiveKitToken } from "@/lib/livekit/livekitCallEngine";
+import type { AudioRoom, RoomParticipant } from "@/lib/space/types";
 
 export function AudioRoomsView() {
   const { user, profile } = useAuth();
@@ -41,6 +43,8 @@ export function AudioRoomsView() {
 
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const audioStreamRef = useRef<MediaStream | null>(null);
+  const livekitRoomRef = useRef<Room | null>(null);
+  const livekitAudioElsRef = useRef<Set<HTMLMediaElement>>(new Set());
 
   useEffect(() => {
     const sync = () => setRooms(SpaceService.getAudioRooms());
@@ -98,16 +102,91 @@ export function AudioRoomsView() {
 
     channelRef.current = ch;
 
+    let cancelled = false;
+    const myInitialRole = activeRoom.hostId === user.id ? "host" : "listener";
+
+    void (async () => {
+      try {
+        const tokenRes = await fetchLiveKitToken({
+          roomName: `space_audio_${activeRoom.id}`,
+          displayName: profile?.display_name || "Flick Listener",
+          callType: "audio",
+        });
+        if (cancelled || !tokenRes.available || !tokenRes.token || !tokenRes.url) return;
+
+        const lkRoom = new Room({
+          adaptiveStream: true,
+          dynacast: true,
+          audioCaptureDefaults: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          disconnectOnPageLeave: false,
+        });
+
+        lkRoom.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+          if (track.kind === Track.Kind.Audio) {
+            const el = track.attach();
+            el.autoplay = true;
+            el.style.display = "none";
+            document.body.appendChild(el);
+            livekitAudioElsRef.current.add(el);
+          }
+        });
+
+        lkRoom.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+          if (track.kind === Track.Kind.Audio) {
+            track.detach().forEach((el) => {
+              el.remove();
+              livekitAudioElsRef.current.delete(el);
+            });
+          }
+        });
+
+        livekitRoomRef.current = lkRoom;
+        await lkRoom.connect(tokenRes.url, tokenRes.token);
+        if (myInitialRole === "host") {
+          await lkRoom.localParticipant.setMicrophoneEnabled(!isMuted);
+        }
+      } catch {
+        /* fallback gracefully if LiveKit is offline */
+      }
+    })();
+
     const streamToClean = audioStreamRef.current;
     return () => {
+      cancelled = true;
       if (channelRef.current) {
         supabase.removeChannel(channelRef.current);
       }
       if (streamToClean) {
         streamToClean.getTracks().forEach((t) => t.stop());
       }
+      livekitAudioElsRef.current.forEach((el) => {
+        try {
+          el.remove();
+        } catch {
+          /* ignore */
+        }
+      });
+      livekitAudioElsRef.current.clear();
+      if (livekitRoomRef.current) {
+        const r = livekitRoomRef.current;
+        livekitRoomRef.current = null;
+        void r.disconnect();
+      }
     };
   }, [activeRoom?.id, user?.id]);
+
+  // Sync mic enable state with LiveKit whenever speaker status or mute changes
+  const activeRole = activeRoom?.participants.find((p) => p.userId === user?.id)?.role;
+  const canSpeakNow = activeRole === "host" || activeRole === "co-host" || activeRole === "speaker";
+  useEffect(() => {
+    const lkRoom = livekitRoomRef.current;
+    if (!lkRoom || !activeRoom) return;
+    void lkRoom.localParticipant.setMicrophoneEnabled(canSpeakNow && !isMuted).catch(() => {});
+  }, [canSpeakNow, isMuted, activeRoom?.id]);
 
   const handleCreateRoom = async () => {
     if (!user) {

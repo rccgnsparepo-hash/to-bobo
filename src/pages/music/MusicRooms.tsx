@@ -7,13 +7,16 @@ import {
   Pause,
   Play,
   Radio,
+  RefreshCw,
   Search,
   Send,
+  Share2,
   SkipForward,
   Users,
   AlertCircle,
 } from "lucide-react";
 import { MusicArtwork } from "@/components/music/MusicArtwork";
+import { openGlobalShareMusic } from "@/components/music/GlobalMusicPlayerHost";
 import { useAuth } from "@/lib/auth";
 import { formatTrackDuration, searchAudiusCatalog } from "@/lib/music/audiusClient";
 import {
@@ -21,7 +24,9 @@ import {
   connectListeningRoom,
   generateRoomCode,
   loadRecentListeningRooms,
+  normalizeRoomCode,
   rememberListeningRoom,
+  subscribeActiveRooms,
   type ListeningRoomChatMsg,
   type ListeningRoomConnection,
   type ListeningRoomParticipant,
@@ -30,8 +35,10 @@ import {
   type SavedRoomSummary,
 } from "@/lib/music/listeningRoomsService";
 import {
+  getMusicPlayerSnapshot,
   pauseMusic,
   playTrack,
+  resumeMusic,
   seekMusic,
   useMusicPlayer,
 } from "@/lib/music/musicPlayerEngine";
@@ -48,12 +55,22 @@ export default function MusicRooms() {
   const [recentRooms, setRecentRooms] = useState<SavedRoomSummary[]>(() =>
     loadRecentListeningRooms(),
   );
-  const [roomId, setRoomId] = useState<string | null>(searchParams.get("room"));
+
+  const [roomId, setRoomId] = useState<string | null>(() =>
+    normalizeRoomCode(searchParams.get("room")),
+  );
+
+  useEffect(() => {
+    if (roomId) return;
+    const unsubscribe = subscribeActiveRooms(setRecentRooms);
+    return unsubscribe;
+  }, [roomId]);
   const [roomNameInput, setRoomNameInput] = useState(
     searchParams.get("name") || "Late Night Listening",
   );
   const [joinCodeInput, setJoinCodeInput] = useState("");
   const [isHost, setIsHost] = useState(searchParams.get("create") === "1");
+  const [reconnectNonce, setReconnectNonce] = useState(0);
 
   const [connectionStatus, setConnectionStatus] = useState<string>("idle");
   const [roomState, setRoomState] = useState<ListeningRoomPlaybackState | null>(null);
@@ -69,20 +86,22 @@ export default function MusicRooms() {
   const roomStateRef = useRef<ListeningRoomPlaybackState | null>(null);
   roomStateRef.current = roomState;
 
-  const myUserId = user?.id || `guest_${Math.random().toString(36).slice(2, 8)}`;
+  const guestIdRef = useRef<string>(`guest_${Math.random().toString(36).slice(2, 8)}`);
+  const myUserId = user?.id || guestIdRef.current;
   const myName =
-    (profile as { full_name?: string; username?: string } | null)?.full_name ||
-    (profile as { username?: string } | null)?.username ||
+    profile?.display_name ||
+    profile?.handle ||
     user?.email?.split("@")[0] ||
     "Flick Listener";
-  const myHandle =
-    (profile as { username?: string } | null)?.username ||
-    user?.email?.split("@")[0] ||
-    "listener";
+  const myHandle = profile?.handle || user?.email?.split("@")[0] || "listener";
 
-  // Auto-create when arriving with ?create=1 from a Group Chat
+  // Keep roomId reactive when navigating via ?room=... or ?create=1 links
   useEffect(() => {
-    if (searchParams.get("create") === "1" && !roomId) {
+    const createParam = searchParams.get("create");
+    const rawRoom = searchParams.get("room");
+    const parsedRoom = normalizeRoomCode(rawRoom);
+
+    if (createParam === "1" && !parsedRoom) {
       const code = generateRoomCode();
       const name = searchParams.get("name") || "Group Listening Room";
       setRoomNameInput(name);
@@ -97,9 +116,19 @@ export default function MusicRooms() {
         updatedAtMs: Date.now(),
       });
       setRecentRooms(loadRecentListeningRooms());
+      return;
+    }
+
+    if (parsedRoom && parsedRoom !== roomId) {
+      setRoomId(parsedRoom);
+      const saved = loadRecentListeningRooms().find((r) => r.roomId === parsedRoom);
+      if (saved) {
+        setRoomNameInput(saved.roomName);
+        if (saved.hostId === myUserId) setIsHost(true);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [searchParams]);
 
   // Connect to Supabase Realtime Listening Room channel
   useEffect(() => {
@@ -109,31 +138,57 @@ export default function MusicRooms() {
       userId: myUserId,
       name: myName,
       handle: myHandle,
-      avatarUrl: (profile as { avatar_url?: string } | null)?.avatar_url || null,
+      avatarUrl: profile?.avatar_url || null,
       isHost,
       joinedAtMs: Date.now(),
     };
 
-    if (isHost && !roomStateRef.current) {
-      const initial: ListeningRoomPlaybackState = {
-        track: player.currentTrack,
-        queue: player.currentTrack ? [player.currentTrack] : [],
-        isPlaying: false,
-        positionSec: player.currentTrack ? player.currentTime : 0,
+    const playerSnap = getMusicPlayerSnapshot();
+    let initialHostState = roomStateRef.current;
+    if (isHost && !initialHostState) {
+      initialHostState = {
+        track: playerSnap.currentTrack,
+        queue: playerSnap.queue.length
+          ? playerSnap.queue
+          : playerSnap.currentTrack
+            ? [playerSnap.currentTrack]
+            : [],
+        isPlaying: Boolean(playerSnap.currentTrack && playerSnap.isPlaying),
+        positionSec: playerSnap.currentTrack ? playerSnap.currentTime : 0,
         updatedAtMs: Date.now(),
         hostId: myUserId,
         roomName: roomNameInput || "Listening Room",
       };
-      setRoomState(initial);
+      setRoomState(initialHostState);
     }
+
+    const pushFreshHostSnapshot = () => {
+      if (!isHost || !roomStateRef.current) return;
+      const snap = getMusicPlayerSnapshot();
+      const current = roomStateRef.current;
+      const livePosition =
+        current.track && snap.currentTrack?.id === current.track.id
+          ? snap.currentTime
+          : current.positionSec;
+      const refreshed: ListeningRoomPlaybackState = {
+        ...current,
+        positionSec: livePosition,
+        updatedAtMs: Date.now(),
+      };
+      connRef.current?.sendPlaybackState(refreshed);
+    };
 
     const conn = connectListeningRoom({
       roomId,
       user: me,
+      initialHostPlaybackState: isHost ? initialHostState : null,
       onStatus: setConnectionStatus,
       onParticipants: setParticipants,
       onChat: (msg) => {
-        setMessages((prev) => [...prev.slice(-80), msg]);
+        setMessages((prev) => {
+          if (prev.some((existing) => existing.id === msg.id)) return prev;
+          return [...prev.slice(-80), msg];
+        });
       },
       onReaction: (reaction) => {
         setFloatingReactions((prev) => [...prev.slice(-10), reaction]);
@@ -141,13 +196,13 @@ export default function MusicRooms() {
           setFloatingReactions((prev) => prev.filter((r) => r.id !== reaction.id));
         }, 2400);
       },
-      onSyncRequested: () => {
-        if (isHost && roomStateRef.current) {
-          conn.sendPlaybackState(roomStateRef.current);
-        }
-      },
+      onSyncRequested: pushFreshHostSnapshot,
+      onPeerJoined: pushFreshHostSnapshot,
       onPlaybackState: (incoming) => {
         setRoomState(incoming);
+        if (incoming.hostId === myUserId && !isHost) {
+          setIsHost(true);
+        }
         rememberListeningRoom({
           roomId,
           roomName: incoming.roomName,
@@ -159,32 +214,59 @@ export default function MusicRooms() {
         });
         setRecentRooms(loadRecentListeningRooms());
 
+        if (incoming.hostId === myUserId) return;
+
         if (!incoming.track) {
           pauseMusic();
           return;
         }
         const expected = computeExpectedPosition(incoming);
+        const snap = getMusicPlayerSnapshot();
+        const sameTrack = snap.currentTrack?.id === incoming.track.id;
+
         if (incoming.isPlaying) {
-          void playTrack(incoming.track, {
-            queue: incoming.queue.length ? incoming.queue : [incoming.track],
-            startAtSec: expected,
-          });
+          if (sameTrack) {
+            const drift = Math.abs((snap.currentTime || 0) - expected);
+            if (!snap.isPlaying) {
+              if (drift > 2) seekMusic(expected);
+              void resumeMusic();
+            } else if (drift > 3.5) {
+              seekMusic(expected);
+            }
+          } else {
+            void playTrack(incoming.track, {
+              queue: incoming.queue.length ? incoming.queue : [incoming.track],
+              startAtSec: expected,
+            });
+          }
         } else {
-          if (player.currentTrack?.id === incoming.track.id) {
+          if (sameTrack) {
+            if (snap.isPlaying) pauseMusic();
+            if (Math.abs((snap.currentTime || 0) - expected) > 2) {
+              seekMusic(expected);
+            }
+          } else {
             pauseMusic();
-            seekMusic(expected);
           }
         }
       },
     });
 
     connRef.current = conn;
+
+    // Periodic drift check heartbeat from host every 10s while playing
+    const heartbeatId = window.setInterval(() => {
+      if (!isHost || !roomStateRef.current?.isPlaying || !roomStateRef.current.track) return;
+      pushFreshHostSnapshot();
+    }, 10_000);
+
     return () => {
+      window.clearInterval(heartbeatId);
       conn.leave();
       connRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomId, isHost, myUserId]);
+  }, [roomId, isHost, myUserId, myName, reconnectNonce]);
 
   // Search Audius tracks to queue inside the room
   useEffect(() => {
@@ -233,6 +315,7 @@ export default function MusicRooms() {
   const handleCreateRoom = () => {
     const code = generateRoomCode();
     const name = roomNameInput.trim() || "Flick Listening Room";
+    setRoomState(null);
     setIsHost(true);
     setRoomId(code);
     setSearchParams({ room: code }, { replace: true });
@@ -241,6 +324,8 @@ export default function MusicRooms() {
       roomName: name,
       hostId: myUserId,
       hostName: myName,
+      currentTrackTitle: player.currentTrack?.title,
+      currentTrackArtwork: player.currentTrack?.artworkUrl,
       updatedAtMs: Date.now(),
     });
     setRecentRooms(loadRecentListeningRooms());
@@ -248,13 +333,17 @@ export default function MusicRooms() {
   };
 
   const handleJoinRoom = (codeRaw: string) => {
-    const code = codeRaw.trim().toUpperCase();
+    const code = normalizeRoomCode(codeRaw);
     if (!code) {
-      toast.error("Enter a room code");
+      toast.error("Enter a valid Flick room code or invite link");
       return;
     }
-    setIsHost(false);
+    const saved = loadRecentListeningRooms().find((r) => r.roomId === code);
+    setRoomState(null);
+    setIsHost(Boolean(saved && saved.hostId === myUserId));
+    if (saved?.roomName) setRoomNameInput(saved.roomName);
     setRoomId(code);
+    setJoinCodeInput(code);
     setSearchParams({ room: code }, { replace: true });
   };
 
@@ -263,6 +352,7 @@ export default function MusicRooms() {
     connRef.current = null;
     setRoomId(null);
     setRoomState(null);
+    setIsHost(false);
     setParticipants([]);
     setMessages([]);
     setSearchParams({}, { replace: true });
@@ -288,12 +378,33 @@ export default function MusicRooms() {
     setTrackResults([]);
   };
 
+  const handleHostSyncCurrentPlaying = () => {
+    if (!player.currentTrack) return;
+    const next: ListeningRoomPlaybackState = {
+      track: player.currentTrack,
+      queue: player.queue.length ? player.queue : [player.currentTrack],
+      isPlaying: player.isPlaying,
+      positionSec: player.currentTime,
+      updatedAtMs: Date.now(),
+      hostId: myUserId,
+      roomName: roomState?.roomName || roomNameInput || "Listening Room",
+    };
+    broadcastState(next);
+    toast.success(`Synced "${player.currentTrack.title}" to room`);
+  };
+
   const handleHostTogglePlay = () => {
     if (!roomState?.track) return;
     const nextPlaying = !roomState.isPlaying;
-    const pos = player.currentTrack?.id === roomState.track.id ? player.currentTime : roomState.positionSec;
+    const snap = getMusicPlayerSnapshot();
+    const pos =
+      snap.currentTrack?.id === roomState.track.id ? snap.currentTime : roomState.positionSec;
     if (nextPlaying) {
-      void playTrack(roomState.track, { startAtSec: pos });
+      if (snap.currentTrack?.id === roomState.track.id) {
+        void resumeMusic();
+      } else {
+        void playTrack(roomState.track, { startAtSec: pos });
+      }
     } else {
       pauseMusic();
     }
@@ -356,9 +467,27 @@ export default function MusicRooms() {
 
   const copyInvite = () => {
     if (!roomId) return;
-    const link = `${window.location.origin}/music/rooms?room=${roomId}`;
-    void navigator.clipboard.writeText(link);
-    toast.success(`Room link copied (${roomId})`);
+    const origin =
+      typeof window !== "undefined" && window.location.origin.startsWith("http")
+        ? window.location.origin
+        : "https://itzflick.vercel.app";
+    const link = `${origin}/music/rooms?room=${encodeURIComponent(roomId)}`;
+    void navigator.clipboard
+      ?.writeText(link)
+      .then(() => toast.success(`Room code ${roomId} & invite link copied`))
+      .catch(() => toast.error("Could not copy invite link"));
+  };
+
+  const shareInFlick = () => {
+    if (!roomId) return;
+    openGlobalShareMusic({
+      kind: "room",
+      id: roomId,
+      provider: "flick",
+      title: roomState?.roomName || roomNameInput || "Listening Room",
+      subtitle: `${roomId}${roomState?.track ? ` · ${roomState.track.title}` : " · Live Room"}`,
+      artworkUrl: roomState?.track?.artworkUrl ?? null,
+    });
   };
 
   // Lobby view when not inside a room
@@ -408,32 +537,37 @@ export default function MusicRooms() {
           </div>
 
           {/* Join Room */}
-          <div className="rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-white/[0.12] p-6 space-y-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleJoinRoom(joinCodeInput);
+            }}
+            className="rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-white/[0.12] p-6 space-y-4"
+          >
             <div className="w-11 h-11 rounded-2xl bg-white/[0.1] text-white flex items-center justify-center">
               <Users className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-xl font-bold text-white">Join with a code</h2>
               <p className="text-sm text-zinc-400 mt-1">
-                Paste a Flick room code (like FLK-8A4M2P) to tune in live.
+                Paste a Flick room code (like FLK-8A4M2P) or full invite link to tune in live.
               </p>
             </div>
             <input
               type="text"
               value={joinCodeInput}
-              onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-              placeholder="FLK-XXXXXX"
-              maxLength={14}
-              className="w-full h-11 px-4 rounded-xl bg-white/[0.06] border border-white/10 focus:border-[#ff375f] focus:outline-none text-sm text-white tracking-wider uppercase"
+              onChange={(e) => setJoinCodeInput(e.target.value)}
+              placeholder="FLK-XXXXXX or paste invite link"
+              maxLength={220}
+              className="w-full h-11 px-4 rounded-xl bg-white/[0.06] border border-white/10 focus:border-[#ff375f] focus:outline-none text-sm text-white tracking-wide"
             />
             <button
-              type="button"
-              onClick={() => handleJoinRoom(joinCodeInput)}
+              type="submit"
               className="w-full h-11 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold text-sm transition"
             >
               Join Room
             </button>
-          </div>
+          </form>
         </div>
 
         {/* Recent rooms */}
@@ -446,6 +580,7 @@ export default function MusicRooms() {
                   key={r.roomId}
                   type="button"
                   onClick={() => {
+                    setRoomState(null);
                     setIsHost(r.hostId === myUserId);
                     setRoomNameInput(r.roomName);
                     setRoomId(r.roomId);
@@ -476,31 +611,55 @@ export default function MusicRooms() {
     );
   }
 
+  const connectionLabel =
+    connectionStatus === "SUBSCRIBED"
+      ? "Live"
+      : connectionStatus === "CHANNEL_ERROR" || connectionStatus === "TIMED_OUT"
+        ? "Reconnecting…"
+        : "Connecting…";
+
   // Active Listening Room
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/[0.08]">
         <div>
-          <p className="text-xs text-[#ff375f] font-semibold flex items-center gap-1.5">
+          <p className="text-xs text-[#ff375f] font-semibold flex items-center gap-1.5 flex-wrap">
             <Radio className="w-3.5 h-3.5" />
             <span>
-              {roomId} · {isHost ? "You are hosting" : "Synced listener"} ·{" "}
-              {connectionStatus === "SUBSCRIBED" ? "Live" : "Connecting…"}
+              {roomId} · {isHost ? "You are hosting" : "Synced listener"} · {connectionLabel}
             </span>
           </p>
           <h1 className="text-2xl font-extrabold text-white mt-0.5">
             {roomState?.roomName || roomNameInput}
           </h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center flex-wrap gap-2">
+          {(connectionStatus === "CHANNEL_ERROR" || connectionStatus === "TIMED_OUT") && (
+            <button
+              type="button"
+              onClick={() => setReconnectNonce((n) => n + 1)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-amber-500/20 hover:bg-amber-500/30 text-xs font-semibold text-amber-200 whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Retry</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={shareInFlick}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff375f]/20 hover:bg-[#ff375f]/30 border border-[#ff375f]/40 text-xs sm:text-sm font-semibold text-white whitespace-nowrap"
+          >
+            <Share2 className="w-4 h-4 text-[#ff375f]" />
+            <span>Invite in Flick</span>
+          </button>
           <button
             type="button"
             onClick={copyInvite}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 backdrop-blur-xl text-xs sm:text-sm font-semibold text-white whitespace-nowrap"
           >
             <Copy className="w-4 h-4" />
-            <span>Copy invite</span>
+            <span>Copy code</span>
           </button>
           <button
             type="button"
@@ -522,11 +681,7 @@ export default function MusicRooms() {
             {floatingReactions.length > 0 && (
               <div className="absolute right-5 top-4 flex gap-1.5 pointer-events-none">
                 {floatingReactions.map((r) => (
-                  <span
-                    key={r.id}
-                    className="text-2xl animate-bounce"
-                    title={r.name}
-                  >
+                  <span key={r.id} className="text-2xl animate-bounce" title={r.name}>
                     {r.emoji}
                   </span>
                 ))}
@@ -563,7 +718,7 @@ export default function MusicRooms() {
                     </div>
                   )}
 
-                  <div className="mt-4 flex items-center gap-2.5">
+                  <div className="mt-4 flex items-center flex-wrap gap-2.5">
                     {isHost ? (
                       <>
                         <button
@@ -591,11 +746,24 @@ export default function MusicRooms() {
                         >
                           <SkipForward className="w-4 h-4" />
                         </button>
+                        {player.currentTrack &&
+                          player.currentTrack.id !== roomState.track.id && (
+                            <button
+                              type="button"
+                              onClick={handleHostSyncCurrentPlaying}
+                              className="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white"
+                            >
+                              Switch to: {player.currentTrack.title.slice(0, 20)}
+                            </button>
+                          )}
                       </>
                     ) : (
                       <button
                         type="button"
-                        onClick={() => connRef.current?.requestSync()}
+                        onClick={() => {
+                          connRef.current?.requestSync();
+                          toast("Syncing with host…");
+                        }}
                         className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-xs font-semibold text-white"
                       >
                         Re-sync with host
@@ -605,7 +773,7 @@ export default function MusicRooms() {
                 </div>
               </div>
             ) : (
-              <div className="py-6 text-center space-y-2">
+              <div className="py-6 text-center space-y-2.5">
                 <Headphones className="w-8 h-8 mx-auto text-zinc-600" />
                 <p className="text-base font-bold text-white">No track playing yet</p>
                 <p className="text-sm text-zinc-400">
@@ -613,6 +781,16 @@ export default function MusicRooms() {
                     ? "Search below to pick a track for the room."
                     : "Waiting for the host to start the music."}
                 </p>
+                {isHost && player.currentTrack && (
+                  <button
+                    type="button"
+                    onClick={handleHostSyncCurrentPlaying}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff375f] text-white text-xs font-bold"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Play “{player.currentTrack.title}” in room</span>
+                  </button>
+                )}
               </div>
             )}
 

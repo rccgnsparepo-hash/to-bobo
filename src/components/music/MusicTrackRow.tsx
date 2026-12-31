@@ -1,12 +1,16 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  CheckCircle2,
+  Download,
   Heart,
   ListPlus,
+  Loader2,
   MoreHorizontal,
   Pause,
   Play,
   Share2,
+  Trash2,
   UserRound,
   ListEnd,
   Info,
@@ -14,6 +18,11 @@ import {
 import { MusicArtwork } from "@/components/music/MusicArtwork";
 import { formatCompactCount, formatTrackDuration } from "@/lib/music/audiusClient";
 import { toggleLikeTrack, useMusicLibrary } from "@/lib/music/musicLibraryStore";
+import {
+  downloadTrackOffline,
+  removeOfflineTrack,
+  useMusicOfflineCache,
+} from "@/lib/music/musicOfflineCache";
 import {
   addToQueue,
   playTrack,
@@ -42,11 +51,33 @@ export function MusicTrackRow({
   const navigate = useNavigate();
   const player = useMusicPlayer();
   const library = useMusicLibrary();
+  const offline = useMusicOfflineCache();
   const [menuOpen, setMenuOpen] = useState(false);
 
   const isCurrent = player.currentTrack?.id === track.id;
   const isPlayingCurrent = isCurrent && player.isPlaying;
   const liked = library.likedTracks.some((t) => t.id === track.id);
+  const isCachedOffline = Boolean(offline.tracks[track.id]);
+  const isDownloadingOffline = Boolean(offline.downloadingTrackIds[track.id]);
+
+  const handleToggleOffline = async () => {
+    if (!track.streamable) {
+      toast.error("This track cannot be downloaded for offline listening.");
+      return;
+    }
+    if (isDownloadingOffline) return;
+    if (isCachedOffline) {
+      await removeOfflineTrack(track.id);
+      toast.success("Removed from offline cache");
+      return;
+    }
+    const ok = await downloadTrackOffline(track);
+    if (ok) {
+      toast.success(`Downloaded "${track.title}" for Cache Mode & offline play`);
+    } else {
+      toast.error("Could not download song. Check your connection and try again.");
+    }
+  };
 
   const handlePlay = () => {
     if (isCurrent) {
@@ -160,6 +191,41 @@ export function MusicTrackRow({
         {formatTrackDuration(track.durationSec)}
       </span>
 
+      {/* Offline Download */}
+      {track.streamable && (
+        <button
+          type="button"
+          onClick={() => void handleToggleOffline()}
+          aria-label={
+            isDownloadingOffline
+              ? `Downloading ${track.title}`
+              : isCachedOffline
+                ? `Remove offline download for ${track.title}`
+                : `Download ${track.title} for offline listening`
+          }
+          title={
+            isCachedOffline
+              ? "Downloaded for offline / Cache Mode (tap to remove)"
+              : "Download for offline / Cache Mode"
+          }
+          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition ${
+            isCachedOffline
+              ? "text-emerald-400 hover:bg-emerald-500/10"
+              : isDownloadingOffline
+                ? "text-[#ff375f]"
+                : "text-zinc-500 hover:text-white"
+          }`}
+        >
+          {isDownloadingOffline ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : isCachedOffline ? (
+            <CheckCircle2 className="w-4 h-4" />
+          ) : (
+            <Download className="w-4 h-4" />
+          )}
+        </button>
+      )}
+
       {/* Like */}
       <button
         type="button"
@@ -229,6 +295,28 @@ export function MusicTrackRow({
                 >
                   <ListPlus className="w-4 h-4 text-[#C5E863]" />
                   <span>Add to playlist</span>
+                </button>
+              )}
+              {track.streamable && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void handleToggleOffline();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left"
+                >
+                  {isCachedOffline ? (
+                    <>
+                      <Trash2 className="w-4 h-4 text-emerald-400" />
+                      <span>Remove offline copy</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4 text-zinc-400" />
+                      <span>{isDownloadingOffline ? "Downloading…" : "Download offline"}</span>
+                    </>
+                  )}
                 </button>
               )}
               {onShare && (

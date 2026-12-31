@@ -5,6 +5,8 @@ import {
   ArrowLeft,
   ArrowUp,
   Check,
+  CheckCircle2,
+  Download,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -27,6 +29,13 @@ import {
   toggleSavePlaylist,
   useMusicLibrary,
 } from "@/lib/music/musicLibraryStore";
+import {
+  downloadPlaylistOffline,
+  getOfflinePlaylist,
+  isPlaylistCachedOffline,
+  removeOfflinePlaylist,
+  useMusicOfflineCache,
+} from "@/lib/music/musicOfflineCache";
 import { playTrack, toggleShuffle, useMusicPlayer } from "@/lib/music/musicPlayerEngine";
 import type { MusicPlaylist } from "@/lib/music/types";
 import { toast } from "sonner";
@@ -36,6 +45,7 @@ export default function MusicPlaylist() {
   const navigate = useNavigate();
   const { openAddToPlaylist, openShare } = useOutletContext<MusicOutletContext>();
   const library = useMusicLibrary();
+  const offline = useMusicOfflineCache();
   const player = useMusicPlayer();
 
   const isLocal = playlistId.startsWith("flpl_");
@@ -43,7 +53,9 @@ export default function MusicPlaylist() {
     ? library.userPlaylists.find((p) => p.id === playlistId) ?? null
     : null;
 
-  const [remotePlaylist, setRemotePlaylist] = useState<MusicPlaylist | null>(null);
+  const [remotePlaylist, setRemotePlaylist] = useState<MusicPlaylist | null>(() =>
+    !isLocal && playlistId ? getOfflinePlaylist(playlistId) : null,
+  );
   const [loading, setLoading] = useState(!isLocal);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -56,7 +68,11 @@ export default function MusicPlaylist() {
       return;
     }
     const controller = new AbortController();
-    setLoading(true);
+    const cached = getOfflinePlaylist(playlistId);
+    if (cached) {
+      setRemotePlaylist(cached);
+    }
+    setLoading(!cached);
     setError(null);
 
     fetchPlaylistById(playlistId, controller.signal)
@@ -67,7 +83,13 @@ export default function MusicPlaylist() {
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : "Could not load playlist.");
+        const fallback = getOfflinePlaylist(playlistId);
+        if (fallback) {
+          setRemotePlaylist(fallback);
+          setError(null);
+        } else {
+          setError(err instanceof Error ? err.message : "Could not load playlist.");
+        }
         setLoading(false);
       });
 
@@ -120,6 +142,32 @@ export default function MusicPlaylist() {
 
   const tracks = playlist.tracks || [];
   const saved = !isLocal && library.savedPlaylists.some((p) => p.id === playlist.id);
+  const downloadProgress = offline.downloadingPlaylists[playlist.id];
+  const isPlaylistOffline = isPlaylistCachedOffline(playlist);
+
+  const handleToggleOfflinePlaylist = async () => {
+    if (downloadProgress) return;
+    if (isPlaylistOffline) {
+      await removeOfflinePlaylist(playlist.id);
+      toast.success("Removed playlist from offline downloads");
+      return;
+    }
+    if (tracks.length === 0) {
+      toast.error("Add songs to this playlist before downloading.");
+      return;
+    }
+    toast(`Downloading "${playlist.name}" for offline & Cache Mode…`);
+    const res = await downloadPlaylistOffline(playlist);
+    if (res.downloaded > 0) {
+      toast.success(
+        res.failed > 0
+          ? `Downloaded ${res.downloaded} songs (${res.failed} unavailable)`
+          : `Playlist "${playlist.name}" ready for offline listening`,
+      );
+    } else {
+      toast.error("Could not download tracks. Check your connection and try again.");
+    }
+  };
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,6 +209,51 @@ export default function MusicPlaylist() {
         </Link>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleToggleOfflinePlaylist()}
+            aria-label={
+              downloadProgress
+                ? `Downloading playlist ${downloadProgress.completed}/${downloadProgress.total}`
+                : isPlaylistOffline
+                  ? "Remove offline download"
+                  : "Download playlist for offline listening"
+            }
+            title={
+              downloadProgress
+                ? `Downloading ${downloadProgress.completed}/${downloadProgress.total}`
+                : isPlaylistOffline
+                  ? "Downloaded for offline / Cache Mode (tap to remove)"
+                  : "Download playlist for offline / Cache Mode"
+            }
+            className={`h-10 px-3 rounded-full backdrop-blur-2xl border flex items-center justify-center gap-1.5 text-xs font-semibold transition ${
+              isPlaylistOffline
+                ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
+                : downloadProgress
+                  ? "bg-[#ff375f]/20 border-[#ff375f]/40 text-[#ff6482]"
+                  : "bg-white/[0.1] hover:bg-white/[0.18] border-white/15 text-white"
+            }`}
+          >
+            {downloadProgress ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span className="tabular-nums">
+                  {downloadProgress.completed}/{downloadProgress.total}
+                </span>
+              </>
+            ) : isPlaylistOffline ? (
+              <>
+                <CheckCircle2 className="w-4 h-4" />
+                <span className="hidden sm:inline">Offline</span>
+              </>
+            ) : (
+              <>
+                <Download className="w-4 h-4" />
+                <span className="hidden sm:inline">Download</span>
+              </>
+            )}
+          </button>
+
           {!isLocal && (
             <button
               type="button"
@@ -312,23 +405,54 @@ export default function MusicPlaylist() {
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() =>
-            openShare({
-              kind: "playlist",
-              id: playlist.id,
-              provider: playlist.provider,
-              title: playlist.name,
-              subtitle: `${playlist.owner.name} · ${tracks.length} tracks`,
-              artworkUrl: playlist.artworkUrl,
-            })
-          }
-          className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white transition"
-        >
-          <Share2 className="w-3.5 h-3.5" />
-          <span>Share in Flick</span>
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-4">
+          <button
+            type="button"
+            onClick={() => void handleToggleOfflinePlaylist()}
+            className={`inline-flex items-center gap-1.5 text-xs font-medium transition ${
+              isPlaylistOffline
+                ? "text-emerald-400 hover:text-emerald-300"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            {downloadProgress ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff375f]" />
+                <span>
+                  Caching {downloadProgress.completed}/{downloadProgress.total}…
+                </span>
+              </>
+            ) : isPlaylistOffline ? (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Saved for Cache Mode</span>
+              </>
+            ) : (
+              <>
+                <Download className="w-3.5 h-3.5" />
+                <span>Download offline</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              openShare({
+                kind: "playlist",
+                id: playlist.id,
+                provider: playlist.provider,
+                title: playlist.name,
+                subtitle: `${playlist.owner.name} · ${tracks.length} tracks`,
+                artworkUrl: playlist.artworkUrl,
+              })
+            }
+            className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white transition"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span>Share in Flick</span>
+          </button>
+        </div>
       </div>
 
       {/* Tracks list */}

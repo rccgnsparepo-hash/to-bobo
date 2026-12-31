@@ -55,6 +55,8 @@ import { CreateGroupModal } from "@/components/chat/CreateGroupModal";
 import { listUserGroups, type GroupRecord } from "@/lib/groupsService";
 import { cacheConversations, readCachedConversations } from "@/lib/localDb";
 import { InlineChatMusicBar } from "@/components/music/InlineChatMusicBar";
+import { formatMusicSharePreview, stripMusicShareToken } from "@/lib/music/musicShare";
+import { parseStoryReplySnippet } from "@/lib/storyReply";
 
 type Profile = {
   id: string;
@@ -258,13 +260,18 @@ export default function MessagesPage() {
           created_at: string;
         }[])
           .filter((m) => Boolean(m.content) && !m.content?.startsWith(CALL_MSG_PREFIX))
-          .map((m) => ({
-            id: m.id,
-            partnerId: m.sender_id === user.id ? m.recipient_id : m.sender_id,
-            content: m.content || "",
-            created_at: m.created_at,
-            sender_id: m.sender_id,
-          }));
+          .map((m) => {
+            const rawText = m.content || "";
+            const musicLabel = formatMusicSharePreview(rawText);
+            const rest = musicLabel ? stripMusicShareToken(rawText) : "";
+            return {
+              id: m.id,
+              partnerId: m.sender_id === user.id ? m.recipient_id : m.sender_id,
+              content: musicLabel ? (rest ? `${musicLabel} · ${rest}` : musicLabel) : rawText,
+              created_at: m.created_at,
+              sender_id: m.sender_id,
+            };
+          });
         setMsgHits(hits);
       } catch {
         if (alive) setMsgHits([]);
@@ -582,18 +589,24 @@ export default function MessagesPage() {
 
           if (!metas[partnerId]) {
             const callEvt = deletedForAll ? null : parseCallMessage(m.content);
+            const musicLabel = deletedForAll || callEvt ? null : formatMusicSharePreview(m.content);
+            const musicRest = musicLabel ? stripMusicShareToken(m.content) : "";
             let snippet = deletedForAll
               ? DELETED_MESSAGE_PLACEHOLDER
               : callEvt
                 ? formatCallSnippet(callEvt, user.id)
-                : m.content || "";
+                : musicLabel
+                  ? musicRest
+                    ? `${musicLabel} · ${musicRest}`
+                    : musicLabel
+                  : m.content || "";
             const isCallEvent = Boolean(callEvt);
             const isMissedCall = Boolean(
               callEvt &&
                 (callEvt.status === "missed" || callEvt.status === "cancelled") &&
                 callEvt.callerId !== user.id
             );
-            if (!isCallEvent && !deletedForAll) {
+            if (!isCallEvent && !deletedForAll && !musicLabel) {
               if (isCamFlick) {
                 snippet = m.media_type === "video" ? "New Flick video" : "New Flick";
               } else if (m.media_type === "fashion_look") {
@@ -605,10 +618,18 @@ export default function MessagesPage() {
                 else snippet = "New Chat";
               }
             }
+            const rawReply = isCallEvent || deletedForAll ? null : m.reply_snippet || null;
+            const parsedStoryReply = rawReply ? parseStoryReplySnippet(rawReply) : null;
+            const replyMusicLabel = rawReply ? formatMusicSharePreview(rawReply) : null;
+            const cleanReplySnippet = parsedStoryReply
+              ? "Replied to your story"
+              : replyMusicLabel
+                ? replyMusicLabel
+                : rawReply;
             metas[partnerId] = {
               lastTime: msgTime,
               snippet,
-              replySnippet: isCallEvent || deletedForAll ? null : m.reply_snippet || null,
+              replySnippet: cleanReplySnippet,
               isMine,
               unreadCount: isUnread ? 1 : 0,
               mediaType: m.media_type || null,
@@ -1288,11 +1309,21 @@ export default function MessagesPage() {
                       </div>
                       <div className="flex items-center justify-between gap-2 mt-0.5">
                         <p className={`text-xs truncate ${hasUnread ? "text-foreground font-semibold" : "text-muted-foreground"}`}>
-                          {g.lastMessageText
-                            ? g.lastMessageSender
-                              ? `${g.lastMessageSender}: ${g.lastMessageText}`
-                              : g.lastMessageText
-                            : `${g.memberIds.length} member${g.memberIds.length === 1 ? "" : "s"} · Tap to open chat`}
+                          {(() => {
+                            if (!g.lastMessageText) {
+                              return `${g.memberIds.length} member${g.memberIds.length === 1 ? "" : "s"} · Tap to open chat`;
+                            }
+                            const musicPreview = formatMusicSharePreview(g.lastMessageText);
+                            const rest = musicPreview ? stripMusicShareToken(g.lastMessageText) : "";
+                            const formattedText = musicPreview
+                              ? rest
+                                ? `${musicPreview} · ${rest}`
+                                : musicPreview
+                              : g.lastMessageText;
+                            return g.lastMessageSender
+                              ? `${g.lastMessageSender}: ${formattedText}`
+                              : formattedText;
+                          })()}
                         </p>
                         {hasUnread && (
                           <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-snap text-black text-[10px] font-bold grid place-items-center shrink-0">
@@ -1414,6 +1445,7 @@ export default function MessagesPage() {
 
                   if (meta?.isMine) {
                     const isOpened = Boolean(meta.isRead);
+                    const safeSnippet = formatMusicSharePreview(meta.snippet) || meta.snippet;
                     return (
                       <div className="flex items-center gap-1.5 text-xs font-semibold truncate text-emerald-500">
                         {isOpened ? (
@@ -1424,8 +1456,8 @@ export default function MessagesPage() {
                           <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0 stroke-[2.4]" />
                         )}
                         <span className="truncate">{isOpened ? "Opened" : "Delivered"}</span>
-                        {meta.snippet && !meta.isCameraFlick && (
-                          <span className="truncate font-normal text-muted-foreground">· {meta.snippet}</span>
+                        {safeSnippet && !meta.isCameraFlick && (
+                          <span className="truncate font-normal text-muted-foreground">· {safeSnippet}</span>
                         )}
                       </div>
                     );
@@ -1441,22 +1473,25 @@ export default function MessagesPage() {
                   }
 
                   if (meta?.replySnippet) {
+                    const safeReply = formatMusicSharePreview(meta.replySnippet) || (parseStoryReplySnippet(meta.replySnippet) ? "Replied to your story" : meta.replySnippet);
+                    const safeSnippet = formatMusicSharePreview(meta.snippet) || meta.snippet;
                     return (
                       <div className="flex items-center gap-1 text-xs text-muted-foreground truncate">
                         <Reply className="w-3 h-3 text-snap shrink-0" />
-                        <span className="truncate italic">{meta.replySnippet}</span>
-                        {meta.snippet && (
-                          <span className="truncate text-foreground/80 not-italic">· {meta.snippet}</span>
+                        <span className="truncate italic">{safeReply}</span>
+                        {safeSnippet && (
+                          <span className="truncate text-foreground/80 not-italic">· {safeSnippet}</span>
                         )}
                       </div>
                     );
                   }
 
                   if (meta?.snippet) {
+                    const safeSnippet = formatMusicSharePreview(meta.snippet) || meta.snippet;
                     return (
                       <div className="flex items-center gap-1.5 text-xs text-muted-foreground truncate">
                         <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/60 shrink-0" />
-                        <span className="truncate">{meta.snippet}</span>
+                        <span className="truncate">{safeSnippet}</span>
                       </div>
                     );
                   }

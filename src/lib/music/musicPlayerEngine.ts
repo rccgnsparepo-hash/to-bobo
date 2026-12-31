@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from "react";
 import { buildAudiusStreamUrl } from "@/lib/music/audiusClient";
+import { resolveOfflineAudioUrl } from "@/lib/music/musicOfflineCache";
 import {
   getSavedPlaybackCheckpoint,
   recordTrackPlayed,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/music/musicNotifications";
 import { closeGlobalAudio } from "@/lib/globalAudio";
 import { videoPlaybackManager } from "@/lib/videoPlaybackManager";
+import { broadcastNowPlaying } from "@/lib/music/nowPlayingBroadcast";
 import type { MusicTrack, RepeatMode } from "@/lib/music/types";
 
 export interface MusicPlayerSnapshot {
@@ -84,6 +86,7 @@ function buildInitialState(): { snapshot: MusicPlayerSnapshot; orig: MusicTrack[
 
 const hydrated = buildInitialState();
 let audioEl: HTMLAudioElement | null = null;
+let activeOfflineObjectUrl: string | null = null;
 let state: MusicPlayerSnapshot = hydrated.snapshot;
 let originalOrder: MusicTrack[] = hydrated.orig;
 let pendingSeekSec: number | null = null;
@@ -91,9 +94,41 @@ let lastCheckpointAt = 0;
 let lifecycleListenersBound = false;
 const listeners = new Set<(s: MusicPlayerSnapshot) => void>();
 
+function revokeOfflineObjectUrl(): void {
+  if (activeOfflineObjectUrl) {
+    try {
+      URL.revokeObjectURL(activeOfflineObjectUrl);
+    } catch {
+      /* ignore */
+    }
+    activeOfflineObjectUrl = null;
+  }
+}
+
 function emit(): void {
   const snap = { ...state };
   listeners.forEach((fn) => fn(snap));
+
+  try {
+    const rawUser = localStorage.getItem("flick:auth-user") || localStorage.getItem("sb-auth-user");
+    if (rawUser) {
+      const u = JSON.parse(rawUser);
+      const uid = u?.id || u?.user?.id;
+      const name = u?.user_metadata?.display_name || u?.email?.split("@")[0] || "Flick User";
+      if (uid) {
+        void broadcastNowPlaying({
+          userId: uid,
+          userName: name,
+          userAvatar: u?.user_metadata?.avatar_url || null,
+          track: snap.currentTrack,
+          isPlaying: snap.isPlaying,
+          currentTime: snap.currentTime,
+        });
+      }
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function patch(partial: Partial<MusicPlayerSnapshot>): void {
@@ -361,10 +396,13 @@ function ensureAudio(): HTMLAudioElement {
   });
 
   el.addEventListener("error", () => {
+    const offline = typeof navigator !== "undefined" && !navigator.onLine;
     patch({
       isPlaying: false,
       isBuffering: false,
-      error: "This track could not be streamed right now. It may be unavailable or restricted.",
+      error: offline
+        ? "You're offline. Open Library → Offline to play downloaded playlists and songs."
+        : "This track could not be streamed right now. It may be unavailable or restricted.",
     });
     if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
       navigator.mediaSession.playbackState = "paused";
@@ -428,7 +466,27 @@ async function startTrackAudio(track: MusicTrack, startAtSec = 0): Promise<void>
     return;
   }
 
-  const streamUrl = track.streamUrl || buildAudiusStreamUrl(track.id);
+  const cachedUrl = await resolveOfflineAudioUrl(track.id);
+  const offline = typeof navigator !== "undefined" && !navigator.onLine;
+  if (!cachedUrl && offline) {
+    revokeOfflineObjectUrl();
+    patch({
+      currentTrack: track,
+      isPlaying: false,
+      isBuffering: false,
+      currentTime: Math.max(0, startAtSec),
+      duration: track.durationSec || 0,
+      error: "You're offline. Open Library → Offline to play downloaded songs.",
+    });
+    pushLockScreenNotificationSync(true);
+    return;
+  }
+
+  revokeOfflineObjectUrl();
+  if (cachedUrl) {
+    activeOfflineObjectUrl = cachedUrl;
+  }
+  const streamUrl = cachedUrl || track.streamUrl || buildAudiusStreamUrl(track.id);
 
   const el = ensureAudio();
   const safeStart = Math.max(0, startAtSec);
@@ -695,6 +753,7 @@ export function stopAndCloseMusicPlayer(): void {
     audioEl.pause();
     audioEl.src = "";
   }
+  revokeOfflineObjectUrl();
   originalOrder = [];
   pendingSeekSec = null;
   syncMediaSession(null);

@@ -52,7 +52,7 @@ type StateListener = (state: LiveKitCallState) => void;
  */
 export async function checkLiveKitConfigured(): Promise<boolean> {
   try {
-    const res = await fetch("/api/livekit/token", { method: "GET" });
+    const res = await fetch(apiUrl("/api/livekit/token"), { method: "GET" });
     if (!res.ok) return false;
     const data = (await res.json()) as { configured?: boolean };
     return Boolean(data.configured);
@@ -67,7 +67,7 @@ export async function requestLiveKitToken(params: {
   participantName?: string;
   accessToken: string;
 }): Promise<{ token: string; serverUrl: string }> {
-  const res = await fetch("/api/livekit/token", {
+  const res = await fetch(apiUrl("/api/livekit/token"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useOutletContext, useParams } from "react-router-dom";
 import {
   ArrowLeft,
+  CheckCircle2,
+  Download,
   ExternalLink,
   Heart,
   ListPlus,
@@ -20,6 +22,12 @@ import {
 } from "@/lib/music/audiusClient";
 import { toggleLikeTrack, useMusicLibrary } from "@/lib/music/musicLibraryStore";
 import {
+  downloadTrackOffline,
+  getOfflineTrack,
+  removeOfflineTrack,
+  useMusicOfflineCache,
+} from "@/lib/music/musicOfflineCache";
+import {
   addToQueue,
   playTrack,
   togglePlayPause,
@@ -33,15 +41,20 @@ export default function MusicTrackPage() {
   const { openAddToPlaylist, openShare } = useOutletContext<MusicOutletContext>();
   const player = useMusicPlayer();
   const library = useMusicLibrary();
+  const offline = useMusicOfflineCache();
 
-  const [track, setTrack] = useState<MusicTrack | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [track, setTrack] = useState<MusicTrack | null>(() =>
+    trackId ? getOfflineTrack(trackId) : null,
+  );
+  const [loading, setLoading] = useState(() => !(trackId && getOfflineTrack(trackId)));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!trackId) return;
     const controller = new AbortController();
-    setLoading(true);
+    const cached = getOfflineTrack(trackId);
+    if (cached) setTrack(cached);
+    setLoading(!cached);
     setError(null);
 
     fetchTrackById(trackId, controller.signal)
@@ -52,7 +65,13 @@ export default function MusicTrackPage() {
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : "Could not load track details.");
+        const fallback = getOfflineTrack(trackId);
+        if (fallback) {
+          setTrack(fallback);
+          setError(null);
+        } else {
+          setError(err instanceof Error ? err.message : "Could not load track details.");
+        }
         setLoading(false);
       });
 
@@ -84,6 +103,23 @@ export default function MusicTrackPage() {
   const isCurrent = player.currentTrack?.id === track.id;
   const isPlaying = isCurrent && player.isPlaying;
   const liked = library.likedTracks.some((t) => t.id === track.id);
+  const isCachedOffline = Boolean(offline.tracks[track.id]);
+  const isDownloadingOffline = Boolean(offline.downloadingTrackIds[track.id]);
+
+  const handleToggleOffline = async () => {
+    if (!track.streamable || isDownloadingOffline) return;
+    if (isCachedOffline) {
+      await removeOfflineTrack(track.id);
+      toast.success("Removed from offline cache");
+      return;
+    }
+    const ok = await downloadTrackOffline(track);
+    if (ok) {
+      toast.success(`Downloaded "${track.title}" for Cache Mode & offline play`);
+    } else {
+      toast.error("Could not download song. Check your connection.");
+    }
+  };
 
   return (
     <div className="relative space-y-8">
@@ -211,6 +247,35 @@ export default function MusicTrackPage() {
               <ListPlus className="w-4 h-4" />
               <span>Queue</span>
             </button>
+
+            {track.streamable && (
+              <button
+                type="button"
+                onClick={() => void handleToggleOffline()}
+                className={`inline-flex items-center gap-2 px-4 py-3 rounded-full backdrop-blur-xl border text-sm font-semibold transition ${
+                  isCachedOffline
+                    ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
+                    : "bg-white/[0.1] border-white/15 hover:bg-white/20 text-white"
+                }`}
+              >
+                {isDownloadingOffline ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Downloading…</span>
+                  </>
+                ) : isCachedOffline ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Downloaded</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Download</span>
+                  </>
+                )}
+              </button>
+            )}
 
             <button
               type="button"

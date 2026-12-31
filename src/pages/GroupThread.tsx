@@ -36,7 +36,7 @@ import { GroupProfileSheet } from "@/components/chat/GroupProfileSheet";
 import { GroupPollCard } from "@/components/chat/GroupPollCard";
 import { MusicShareCard } from "@/components/music/MusicShareCard";
 import { InlineChatMusicBar } from "@/components/music/InlineChatMusicBar";
-import { parseMusicShareMessage, stripMusicShareToken } from "@/lib/music/musicShare";
+import { parseMusicShareMessage, stripMusicShareToken, formatMusicSharePreview } from "@/lib/music/musicShare";
 import {
   applyPollVote,
   encodeGroupPollMessage,
@@ -559,7 +559,7 @@ export default function GroupThread() {
         content: clean,
         replyToId: rTarget?.id ?? null,
         replySnippet: rTarget
-          ? (rTarget.content?.trim() || rTarget.mediaType || "Attachment").slice(0, 120)
+          ? (formatMusicSharePreview(rTarget.content) || rTarget.content?.trim() || rTarget.mediaType || "Attachment").slice(0, 120)
           : null,
         broadcastChannel: channelRef.current,
       });
@@ -596,7 +596,9 @@ export default function GroupThread() {
           senderAvatarUrl: profile?.avatar_url || null,
           file,
           replyToId: rTarget?.id ?? null,
-          replySnippet: rTarget ? (rTarget.content?.trim() || "Attachment").slice(0, 120) : null,
+          replySnippet: rTarget
+            ? (formatMusicSharePreview(rTarget.content) || rTarget.content?.trim() || "Attachment").slice(0, 120)
+            : null,
           broadcastChannel: channelRef.current,
         });
         setMessages((prev) => {
@@ -1302,7 +1304,7 @@ export default function GroupThread() {
                               : "bg-secondary/70 border-snap text-muted-foreground"
                           }`}
                         >
-                          {msg.replySnippet || "Replied message"}
+                          {formatMusicSharePreview(msg.replySnippet) || msg.replySnippet || "Replied message"}
                         </button>
                       )}
 

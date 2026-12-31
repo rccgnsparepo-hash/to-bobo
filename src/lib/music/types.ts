@@ -88,7 +88,7 @@ export interface MusicSearchResults {
 export type RepeatMode = "off" | "all" | "one";
 
 export interface MusicSharePayload {
-  kind: "track" | "artist" | "playlist";
+  kind: "track" | "artist" | "playlist" | "room";
   id: string;
   provider: MusicProviderId | "flick";
   title: string;

@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { MusicArtwork } from "@/components/music/MusicArtwork";
+import { SyncedLyricsView } from "@/components/music/SyncedLyricsView";
 import { formatTrackDuration } from "@/lib/music/audiusClient";
 import {
   addTrackToPlaylist,
@@ -236,10 +237,10 @@ export function MusicFullPlayer({
         {/* Main content */}
         <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 sm:px-10 gap-6 sm:gap-8 min-h-0">
           {lyricsOpen ? (
-            <div className="w-full max-w-[460px] h-[300px] sm:h-[360px] rounded-3xl bg-white/[0.08] border border-white/15 backdrop-blur-2xl p-6 overflow-y-auto flex flex-col">
-              <div className="flex items-center justify-between mb-4">
+            <div className="w-full max-w-[460px] h-[320px] sm:h-[390px] rounded-3xl bg-white/[0.08] border border-white/15 backdrop-blur-2xl p-4 overflow-hidden flex flex-col">
+              <div className="flex items-center justify-between px-3 pt-1 pb-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-white/60">
-                  Lyrics
+                  LRCLIB Synced Lyrics
                 </span>
                 <button
                   type="button"
@@ -249,21 +250,7 @@ export function MusicFullPlayer({
                   Show artwork
                 </button>
               </div>
-              {track.lyrics?.trim() ? (
-                <p className="whitespace-pre-wrap text-base leading-relaxed text-zinc-100">
-                  {track.lyrics.trim()}
-                </p>
-              ) : (
-                <div className="flex-1 flex flex-col items-center justify-center text-center gap-2">
-                  <AlignLeft className="w-7 h-7 text-zinc-500" />
-                  <p className="text-sm font-semibold text-zinc-200">
-                    Lyrics aren&apos;t provided for this track
-                  </p>
-                  <p className="text-xs text-zinc-400 max-w-[260px]">
-                    No licensed lyrics metadata was included with this song.
-                  </p>
-                </div>
-              )}
+              <SyncedLyricsView track={track} />
             </div>
           ) : (
             <motion.div
@@ -745,13 +732,39 @@ export function ShareMusicModal({
     if (!user) return;
     setSendingTo(`dm:${recipientId}`);
     try {
-      const { error } = await supabase.from("messages").insert({
-        sender_id: user.id,
-        recipient_id: recipientId,
-        content: encoded,
-        media_type: "none",
-      });
+      const { data: inserted, error } = await supabase
+        .from("messages")
+        .insert({
+          sender_id: user.id,
+          recipient_id: recipientId,
+          content: encoded,
+          media_type: "none",
+        })
+        .select("id, sender_id, recipient_id, content, created_at, media_type, media_url")
+        .single();
       if (error) throw error;
+      try {
+        const ch = supabase.channel(`flick-user-stream-${recipientId}`);
+        await ch.send({
+          type: "broadcast",
+          event: "new-message",
+          payload: {
+            ...(inserted || {
+              id: `music-${Date.now()}`,
+              sender_id: user.id,
+              recipient_id: recipientId,
+              content: encoded,
+              media_type: "none",
+              created_at: new Date().toISOString(),
+            }),
+            senderName: profile?.display_name || "Flick User",
+            senderHandle: profile?.handle || "user",
+            senderAvatar: profile?.avatar_url ?? null,
+          },
+        });
+      } catch {
+        /* fallback: Supabase postgres_changes/poll still delivers */
+      }
       toast.success(`Shared with ${name}`);
       onClose();
     } catch {
@@ -766,13 +779,13 @@ export function ShareMusicModal({
     setSendingTo(`grp:${group.id}`);
     try {
       await sendGroupMessage({
-        groupId: group.id,
+        group,
         senderId: user.id,
         senderName: profile?.display_name || "Member",
         senderHandle: profile?.handle || "member",
         senderAvatarUrl: profile?.avatar_url ?? null,
         content: encoded,
-        mediaType: "none",
+        mediaType: null,
       });
       toast.success(`Shared in ${group.name}`);
       onClose();
@@ -817,7 +830,9 @@ export function ShareMusicModal({
                   ? `/music/artist/${payload.id}`
                   : payload.kind === "playlist"
                     ? `/music/playlist/${payload.id}`
-                    : `/music/track/${payload.id}`;
+                    : payload.kind === "room"
+                      ? `/music/rooms?room=${encodeURIComponent(payload.id)}`
+                      : `/music/track/${payload.id}`;
               const origin =
                 typeof window !== "undefined" && window.location.origin.startsWith("http")
                   ? window.location.origin

@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { notify } from "@/lib/notify";
+import { formatMusicSharePreview, stripMusicShareToken } from "@/lib/music/musicShare";
 import {
   deleteLocalGroup,
   deleteLocalGroupMessage,
@@ -124,7 +125,14 @@ function normalizeGroup(raw: Partial<LocalGroupRecord> & { id: string; name: str
 
 function formatMessagePreview(m: { content?: string | null; mediaType?: string | null; deletedForEveryoneAt?: string | null }): string {
   if (m.deletedForEveryoneAt) return "This message was deleted";
-  if (m.content && m.content.trim()) return m.content.trim().slice(0, 80);
+  if (m.content && m.content.trim()) {
+    const musicLabel = formatMusicSharePreview(m.content);
+    if (musicLabel) {
+      const rest = stripMusicShareToken(m.content);
+      return (rest ? `${musicLabel} · ${rest}` : musicLabel).slice(0, 80);
+    }
+    return m.content.trim().slice(0, 80);
+  }
   if (m.mediaType === "image") return "📷 Photo";
   if (m.mediaType === "video") return "🎥 Video";
   if (m.mediaType === "audio") return "🎤 Voice note";

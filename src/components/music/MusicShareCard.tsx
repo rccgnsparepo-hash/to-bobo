@@ -1,10 +1,17 @@
 import { useNavigate } from "react-router-dom";
-import { Headphones, Link2, Play } from "lucide-react";
+import { Headphones, Link2, Play, Radio } from "lucide-react";
 import { MusicArtwork } from "@/components/music/MusicArtwork";
 import { fetchTrackById, formatTrackDuration } from "@/lib/music/audiusClient";
 import { playTrack } from "@/lib/music/musicPlayerEngine";
 import type { MusicSharePayload } from "@/lib/music/types";
 import { toast } from "sonner";
+
+function getMusicSharePath(payload: MusicSharePayload): string {
+  if (payload.kind === "artist") return `/music/artist/${payload.id}`;
+  if (payload.kind === "playlist") return `/music/playlist/${payload.id}`;
+  if (payload.kind === "room") return `/music/rooms?room=${encodeURIComponent(payload.id)}`;
+  return `/music/track/${payload.id}`;
+}
 
 export function MusicShareCard({
   payload,
@@ -16,13 +23,7 @@ export function MusicShareCard({
   const navigate = useNavigate();
 
   const handleOpen = () => {
-    if (payload.kind === "artist") {
-      navigate(`/music/artist/${payload.id}`);
-    } else if (payload.kind === "playlist") {
-      navigate(`/music/playlist/${payload.id}`);
-    } else {
-      navigate(`/music/track/${payload.id}`);
-    }
+    navigate(getMusicSharePath(payload));
   };
 
   const handlePlay = async (e: React.MouseEvent) => {
@@ -58,13 +59,19 @@ export function MusicShareCard({
       <MusicArtwork
         src={payload.artworkUrl}
         alt={payload.title}
-        variant={payload.kind === "artist" ? "artist" : "track"}
+        variant={payload.kind === "artist" ? "artist" : payload.kind === "playlist" ? "playlist" : "track"}
         className="w-12 h-12 rounded-xl shrink-0"
       />
       <div className="flex-1 min-w-0">
         <div className="text-[11px] text-[#C5E863] flex items-center gap-1">
-          <Headphones className="w-3 h-3" />
-          <span>Flick Music · {payload.kind}</span>
+          {payload.kind === "room" ? (
+            <Radio className="w-3 h-3" />
+          ) : (
+            <Headphones className="w-3 h-3" />
+          )}
+          <span>
+            Flick Music · {payload.kind === "room" ? "Listening Room" : payload.kind}
+          </span>
         </div>
         <div className="text-sm font-semibold truncate">{payload.title}</div>
         <div className="text-xs text-zinc-400 truncate">
@@ -76,12 +83,7 @@ export function MusicShareCard({
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          const path =
-            payload.kind === "artist"
-              ? `/music/artist/${payload.id}`
-              : payload.kind === "playlist"
-                ? `/music/playlist/${payload.id}`
-                : `/music/track/${payload.id}`;
+          const path = getMusicSharePath(payload);
           const origin =
             typeof window !== "undefined" && window.location.origin.startsWith("http")
               ? window.location.origin
@@ -100,10 +102,14 @@ export function MusicShareCard({
       <button
         type="button"
         onClick={(e) => void handlePlay(e)}
-        aria-label={`Play ${payload.title}`}
+        aria-label={payload.kind === "room" ? `Join ${payload.title}` : `Play ${payload.title}`}
         className="w-9 h-9 rounded-full bg-[#C5E863] text-[#090a0c] flex items-center justify-center shrink-0 hover:opacity-90"
       >
-        <Play className="w-4 h-4 fill-current translate-x-[1px]" />
+        {payload.kind === "room" ? (
+          <Radio className="w-4 h-4" />
+        ) : (
+          <Play className="w-4 h-4 fill-current translate-x-[1px]" />
+        )}
       </button>
     </div>
   );

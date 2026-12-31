@@ -73,6 +73,14 @@ export type AppPrefs = {
   mediaAutoDownload: boolean;
   /** Default playback speed for voice notes */
   voicePlaybackSpeed: 1 | 1.25 | 1.5 | 2;
+  /** Share what I'm listening to in chats / profiles */
+  shareNowPlaying: boolean;
+  /** Show live lyric previews in shared Now Playing cards */
+  showLyricsInChat: boolean;
+  /** Enable Android music notification and lock screen controls */
+  androidMusicNotification: boolean;
+  /** Enable Windows / desktop media controls and SMTC integration */
+  desktopMediaControls: boolean;
 };
 
 export const DEFAULT_APP_PREFS: AppPrefs = {
@@ -111,6 +119,10 @@ export const DEFAULT_APP_PREFS: AppPrefs = {
   enterKeyMode: "send",
   mediaAutoDownload: true,
   voicePlaybackSpeed: 1,
+  shareNowPlaying: true,
+  showLyricsInChat: true,
+  androidMusicNotification: true,
+  desktopMediaControls: true,
 };
 
 const KEY = "flick:app-prefs";

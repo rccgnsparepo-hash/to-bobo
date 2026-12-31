@@ -54,6 +54,14 @@ interface ElectronMusicBridge {
     currentTime: number;
     duration: number;
   } | null) => void;
+  showNotification?: (payload: {
+    title: string;
+    body: string;
+    url?: string;
+    tag?: string;
+    silent?: boolean;
+    urgency?: "low" | "normal" | "critical";
+  }) => void;
 }
 
 function getNativeMusicBridge(): NativeMusicAndroidBridge | null {
@@ -76,8 +84,10 @@ function getElectronMusicBridge(): ElectronMusicBridge | null {
 
 function isElectronShell(): boolean {
   if (typeof navigator === "undefined") return false;
-  return navigator.userAgent.toLowerCase().includes("electron");
+  return navigator.userAgent.toLowerCase().includes("electron") || Boolean(getElectronMusicBridge()?.syncMusicPlayback);
 }
+
+let lastNotifiedElectronTrackKey = "";
 
 export async function wireMusicNotificationActions(
   callbacks: MusicNotificationCallbacks,
@@ -146,6 +156,7 @@ export async function syncNativeMusicNotification(
 
   if (!track) {
     lastNotifKey = "";
+    lastNotifiedElectronTrackKey = "";
     if (desktopNotif) {
       try {
         desktopNotif.close();
@@ -242,7 +253,7 @@ export async function syncNativeMusicNotification(
     return;
   }
 
-  // 2. Electron Desktop: live tray playback menu sync + subtle track change toast
+  // 2. Electron Desktop: live tray playback menu sync + Windows native toast when track changes while backgrounded
   if (electronBridge?.syncMusicPlayback) {
     try {
       electronBridge.syncMusicPlayback({
@@ -259,28 +270,45 @@ export async function syncNativeMusicNotification(
     }
   }
 
+  const trackSwitchKey = `${track.id}:${isPlaying ? "playing" : "paused"}`;
+  const isBackgrounded =
+    typeof document !== "undefined" &&
+    (document.visibilityState === "hidden" || !document.hasFocus());
+
   if (
     isElectronShell() &&
     isPlaying &&
-    typeof Notification !== "undefined" &&
-    Notification.permission === "granted"
+    isBackgrounded &&
+    trackSwitchKey !== lastNotifiedElectronTrackKey
   ) {
-    try {
-      if (desktopNotif) desktopNotif.close();
-      desktopNotif = new Notification(track.title, {
+    lastNotifiedElectronTrackKey = trackSwitchKey;
+    if (electronBridge?.showNotification) {
+      electronBridge.showNotification({
+        title: `▶ ${track.title}`,
         body: `${track.artist.name} · Flick Music`,
-        icon: track.artworkUrl || "/favicon.ico",
+        url: deepLinkUrl,
         tag: "flick-music-now-playing",
         silent: true,
+        urgency: "low",
       });
-      desktopNotif.onclick = () => {
-        window.focus();
-        window.dispatchEvent(
-          new CustomEvent("flick:open-deep-link", { detail: { url: deepLinkUrl } }),
-        );
-      };
-    } catch {
-      /* ignore desktop notification restriction */
+    } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try {
+        if (desktopNotif) desktopNotif.close();
+        desktopNotif = new Notification(track.title, {
+          body: `${track.artist.name} · Flick Music`,
+          icon: track.artworkUrl || "/favicon.ico",
+          tag: "flick-music-now-playing",
+          silent: true,
+        });
+        desktopNotif.onclick = () => {
+          window.focus();
+          window.dispatchEvent(
+            new CustomEvent("flick:open-deep-link", { detail: { url: deepLinkUrl } }),
+          );
+        };
+      } catch {
+        /* ignore desktop notification restriction */
+      }
     }
   }
 }

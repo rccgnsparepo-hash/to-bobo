@@ -51,6 +51,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { Avatar } from "@/components/Avatar";
 import { VoiceMessage } from "@/components/VoiceMessage";
+import { subscribeUserNowPlaying, type NowPlayingBroadcastPayload } from "@/lib/music/nowPlayingBroadcast";
+import { NowPlayingChatCard } from "@/components/music/NowPlayingChatCard";
 import {
   formatVoiceTime,
   parseVoiceDurationFromContent,
@@ -97,7 +99,7 @@ import { AutocorrectBar } from "@/components/common/AutocorrectBar";
 import { applySmartSpaceAutocorrect } from "@/lib/smartAutocorrect";
 import { tokenizeMessageLinks } from "@/lib/linkify";
 import { MusicShareCard } from "@/components/music/MusicShareCard";
-import { parseMusicShareMessage, stripMusicShareToken } from "@/lib/music/musicShare";
+import { formatMusicSharePreview, parseMusicShareMessage, stripMusicShareToken } from "@/lib/music/musicShare";
 import { parseStoryReplySnippet, storyDeepLinkPath } from "@/lib/storyReply";
 import { ForwardMessageModal } from "@/components/chat/ForwardMessageModal";
 import { cacheMessagesForThread, readCachedMessagesForThread } from "@/lib/localDb";
@@ -549,6 +551,13 @@ export default function ThreadPage() {
   const isPeerLive = userId ? SpaceService.isUserLive(userId) : false;
   const peerLiveSession = userId ? SpaceService.getUserLiveSession(userId) : null;
   const peerRoom = userId ? SpaceService.getUserAudioRoom(userId) : null;
+  const [recipientNowPlaying, setRecipientNowPlaying] = useState<NowPlayingBroadcastPayload | null>(null);
+
+  useEffect(() => {
+    if (!userId) return;
+    const unsub = subscribeUserNowPlaying(userId, setRecipientNowPlaying);
+    return unsub;
+  }, [userId]);
 
   const isPeerInChat = Boolean(userId && inChatUsers.some((u) => u.sender_id === userId));
   const isAnyPeerTyping = activeTypers.length > 0 || peerTyping;
@@ -1380,11 +1389,9 @@ export default function ThreadPage() {
 
     const content = text.trim();
     const reply_to_id = toServerUuidOrNull(replyTo?.id);
+    const rawReplyContent = replyTo?.content ?? (replyTo?.media_type ? `📎 ${replyTo.media_type}` : "media");
     const reply_snippet = reply_to_id && replyTo
-      ? (replyTo.content ?? (replyTo.media_type ? `📎 ${replyTo.media_type}` : "media")).slice(
-          0,
-          140,
-        )
+      ? (formatMusicSharePreview(rawReplyContent) || rawReplyContent).slice(0, 140)
       : null;
     setText("");
     textRef.current = "";
@@ -1705,8 +1712,9 @@ export default function ThreadPage() {
     isSendingQuickReplyRef.current = true;
     const content = quickText.trim();
     const reply_to_id = toServerUuidOrNull(targetMsg.id);
+    const rawQuickTarget = targetMsg.content ?? (targetMsg.media_type ? `📎 ${targetMsg.media_type}` : "media");
     const reply_snippet = reply_to_id
-      ? (targetMsg.content ?? (targetMsg.media_type ? `📎 ${targetMsg.media_type}` : "media")).slice(0, 140)
+      ? (formatMusicSharePreview(rawQuickTarget) || rawQuickTarget).slice(0, 140)
       : null;
     const expires_at = disappearSec ? new Date(Date.now() + disappearSec * 1000).toISOString() : null;
 
@@ -1903,11 +1911,9 @@ export default function ThreadPage() {
             : f.name;
     const replyTarget = options?.replyToMsg ?? null;
     const reply_to_id = toServerUuidOrNull(replyTarget?.id);
+    const rawMediaReply = replyTarget?.content ?? (replyTarget?.media_type ? `📎 ${replyTarget.media_type}` : "media");
     const reply_snippet = reply_to_id && replyTarget
-      ? (replyTarget.content ?? (replyTarget.media_type ? `📎 ${replyTarget.media_type}` : "media")).slice(
-          0,
-          140,
-        )
+      ? (formatMusicSharePreview(rawMediaReply) || rawMediaReply).slice(0, 140)
       : null;
     const { error: e1 } = await supabase.storage
       .from("dm-media")
@@ -2724,6 +2730,26 @@ export default function ThreadPage() {
       {/* Inline Flick Music Bar directly below contact profile header (non-overlaying) */}
       <InlineChatMusicBar />
 
+      {/* Recipient Now Playing Activity Banner */}
+      {recipientNowPlaying?.track && (
+        <div className="bg-[#12141c]/90 border-b border-white/10 px-4 py-2.5 flex items-center justify-between gap-3 shrink-0 backdrop-blur-md z-10 animate-fadeIn">
+          <NowPlayingChatCard
+            userName={recipientNowPlaying.userName}
+            userAvatar={recipientNowPlaying.userAvatar}
+            track={recipientNowPlaying.track}
+            isPlaying={recipientNowPlaying.isPlaying}
+            activeLyricLine={recipientNowPlaying.activeLyricLine}
+          />
+          <button
+            type="button"
+            onClick={() => setRecipientNowPlaying(null)}
+            className="text-xs text-zinc-400 hover:text-white"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Peer Live Stream Alert Banner */}
       {isPeerLive && peerLiveSession && (
         <div className="bg-rose-500/15 border-b border-rose-500/30 px-3.5 py-2 flex items-center justify-between gap-2 shrink-0 backdrop-blur-md z-10 animate-fadeIn">
@@ -3052,7 +3078,7 @@ export default function ThreadPage() {
                       }`}
                     >
                       <Reply className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{m.reply_snippet}</span>
+                      <span className="truncate">{formatMusicSharePreview(m.reply_snippet) || m.reply_snippet}</span>
                     </button>
                   );
                 })()}
