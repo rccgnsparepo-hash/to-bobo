@@ -34,6 +34,7 @@ public final class FlickNotificationChannels {
     public static final String CHANNEL_UPLOADS = "uploads";
     public static final String CHANNEL_TYPING = "typing";
     public static final String CHANNEL_LIVE_UPDATES = "live_updates_v2";
+    public static final String CHANNEL_MUSIC_PLAYBACK = "music_playback";
     public static final String CHANNEL_BACKGROUND_STATUS = "background_activity";
 
     private static final String[] LEGACY_CHANNELS = {
@@ -247,6 +248,22 @@ public final class FlickNotificationChannels {
                 liveUpdates.enableVibration(false);
                 liveUpdates.setSound(null, null);
                 nm.createNotificationChannel(liveUpdates);
+            }
+
+            NotificationChannel musicCh = nm.getNotificationChannel(CHANNEL_MUSIC_PLAYBACK);
+            if (musicCh == null) {
+                musicCh = new NotificationChannel(
+                    CHANNEL_MUSIC_PLAYBACK,
+                    "Flick Music Playback",
+                    NotificationManager.IMPORTANCE_LOW
+                );
+                musicCh.setDescription("Lock-screen and notification controls for Flick Music playback.");
+                musicCh.setShowBadge(false);
+                musicCh.enableLights(false);
+                musicCh.enableVibration(false);
+                musicCh.setSound(null, null);
+                musicCh.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+                nm.createNotificationChannel(musicCh);
             }
 
             NotificationChannel bgStatus = nm.getNotificationChannel(CHANNEL_BACKGROUND_STATUS);

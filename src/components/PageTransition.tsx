@@ -5,24 +5,18 @@ import type { ReactNode } from "react";
 const pageVariants = {
   initial: {
     opacity: 0,
-    y: 8,
-    scale: 0.995,
   },
   animate: {
     opacity: 1,
-    y: 0,
-    scale: 1,
     transition: {
-      duration: 0.28,
+      duration: 0.22,
       ease: [0.16, 1, 0.3, 1] as const,
     },
   },
   exit: {
     opacity: 0,
-    y: -8,
-    scale: 0.995,
     transition: {
-      duration: 0.2,
+      duration: 0.15,
       ease: [0.16, 1, 0.3, 1] as const,
     },
   },
@@ -30,7 +24,10 @@ const pageVariants = {
 
 export function PageTransition({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const isChat = pathname.startsWith("/messages");
+  const isFullBleed =
+    pathname.startsWith("/messages") ||
+    pathname.startsWith("/stories/new") ||
+    pathname === "/camera";
 
   return (
     <motion.div
@@ -39,7 +36,11 @@ export function PageTransition({ children }: { children: ReactNode }) {
       initial="initial"
       animate="animate"
       exit="exit"
-      className={isChat ? "h-full min-h-0 w-full flex-1 flex flex-col overflow-hidden" : "min-h-full w-full flex-1 flex flex-col"}
+      className={
+        isFullBleed
+          ? "h-full min-h-0 w-full flex-1 flex flex-col overflow-hidden"
+          : "min-h-full w-full flex-1 flex flex-col"
+      }
     >
       {children}
     </motion.div>

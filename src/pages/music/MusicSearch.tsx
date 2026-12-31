@@ -90,7 +90,7 @@ export default function MusicSearch() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-extrabold tracking-tight text-white">Search</h1>
+        <h1 className="text-3xl font-black tracking-tight text-white">Search</h1>
         <p className="text-sm text-zinc-400 mt-1">
           Discover songs, artists, albums, and playlists on Flick Music.
         </p>
@@ -105,7 +105,7 @@ export default function MusicSearch() {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Songs, artists, moods, or playlists..."
           autoFocus
-          className="w-full h-12 pl-12 pr-11 rounded-2xl bg-[#141820] border border-white/[0.08] focus:border-[#C5E863] focus:outline-none text-white placeholder:text-zinc-500 text-sm sm:text-base transition"
+          className="w-full h-12 pl-12 pr-11 rounded-full bg-white/[0.08] backdrop-blur-2xl border border-white/[0.15] focus:border-[#ff375f] focus:outline-none text-white placeholder:text-zinc-400 text-sm sm:text-base transition"
         />
         {query && (
           <button
@@ -147,7 +147,7 @@ export default function MusicSearch() {
                     key={item}
                     type="button"
                     onClick={() => setQuery(item)}
-                    className="px-4 py-2 rounded-full bg-[#141820] hover:bg-white/10 text-sm text-zinc-200 transition"
+                    className="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/15 backdrop-blur-xl border border-white/[0.1] text-sm text-zinc-100 transition"
                   >
                     {item}
                   </button>
@@ -157,14 +157,14 @@ export default function MusicSearch() {
           )}
 
           <section className="space-y-3">
-            <h2 className="text-sm font-semibold text-zinc-300">Try searching for</h2>
+            <h2 className="text-sm font-semibold text-zinc-300">Browse moods & genres</h2>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {MUSIC_SEARCH_SUGGESTIONS.map((s) => (
                 <button
                   key={s}
                   type="button"
                   onClick={() => setQuery(s)}
-                  className="h-20 rounded-2xl bg-gradient-to-br from-[#191f2a] to-[#11141b] hover:from-[#222a38] hover:to-[#171b24] border border-white/[0.06] px-4 text-left font-bold text-white transition flex items-end pb-3"
+                  className="h-20 rounded-3xl bg-white/[0.07] hover:bg-white/[0.12] backdrop-blur-xl border border-white/[0.12] px-4 text-left font-bold text-white transition flex items-end pb-3"
                 >
                   {s}
                 </button>
@@ -177,7 +177,7 @@ export default function MusicSearch() {
       {/* Active query states */}
       {query.trim() && (
         <>
-          <div className="flex items-center gap-2 border-b border-white/[0.07] overflow-x-auto">
+          <div className="flex items-center gap-2 border-b border-white/[0.07] overflow-x-auto no-scrollbar">
             {tabs.map((t) => {
               const active = tab === t.id;
               return (
@@ -187,7 +187,7 @@ export default function MusicSearch() {
                   onClick={() => setTab(t.id)}
                   className={`px-3.5 py-2.5 text-sm font-semibold border-b-2 transition whitespace-nowrap ${
                     active
-                      ? "border-[#C5E863] text-[#C5E863]"
+                      ? "border-[#ff375f] text-[#ff375f]"
                       : "border-transparent text-zinc-400 hover:text-white"
                   }`}
                 >
@@ -202,15 +202,15 @@ export default function MusicSearch() {
 
           {loading ? (
             <div className="py-12 flex items-center justify-center gap-2.5 text-zinc-400">
-              <Loader2 className="w-5 h-5 animate-spin text-[#C5E863]" />
+              <Loader2 className="w-5 h-5 animate-spin text-[#ff375f]" />
               <span className="text-sm">Searching music…</span>
             </div>
           ) : error ? (
-            <div className="rounded-2xl bg-red-500/10 border border-red-500/20 p-5 text-sm text-red-200">
+            <div className="rounded-3xl bg-red-500/10 border border-red-500/20 p-5 text-sm text-red-200">
               {error}
             </div>
           ) : hasSearched && totalCount === 0 ? (
-            <div className="rounded-2xl bg-[#13161c] p-10 text-center">
+            <div className="rounded-3xl bg-white/[0.05] backdrop-blur-xl border border-white/10 p-10 text-center">
               <p className="text-base font-semibold text-white">No results for “{query.trim()}”</p>
               <p className="text-sm text-zinc-400 mt-1">
                 Try checking your spelling or searching a broader genre or artist name.
@@ -227,9 +227,9 @@ export default function MusicSearch() {
                         <Link
                           key={artist.id}
                           to={`/music/artist/${artist.id}`}
-                          className="group rounded-2xl bg-[#13161c] hover:bg-[#191d26] p-3 text-center transition"
+                          className="group rounded-3xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] p-3 text-center transition"
                         >
-                          <div className="w-20 h-20 mx-auto rounded-full overflow-hidden bg-[#1b2029]">
+                          <div className="w-20 h-20 mx-auto rounded-full overflow-hidden bg-white/[0.05]">
                             <MusicArtwork
                               src={artist.avatarUrl}
                               alt={artist.name}
@@ -255,7 +255,7 @@ export default function MusicSearch() {
               {(tab === "all" || tab === "tracks") && results.tracks.length > 0 && (
                 <section className="space-y-2">
                   <h2 className="text-lg font-bold text-white">Tracks</h2>
-                  <div className="space-y-1">
+                  <div className="rounded-3xl bg-white/[0.04] backdrop-blur-xl border border-white/[0.08] p-1.5 sm:p-2 space-y-0.5">
                     {results.tracks.map((track, idx) => (
                       <MusicTrackRow
                         key={track.id}
@@ -288,9 +288,9 @@ export default function MusicSearch() {
                       <Link
                         key={pl.id}
                         to={`/music/playlist/${pl.id}`}
-                        className="group rounded-2xl bg-[#13161c] hover:bg-[#191d26] p-3 transition"
+                        className="group rounded-3xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] p-3 transition"
                       >
-                        <div className="aspect-square w-full rounded-xl overflow-hidden bg-[#1b2029]">
+                        <div className="aspect-square w-full rounded-2xl overflow-hidden bg-white/[0.05]">
                           <MusicArtwork
                             src={pl.artworkUrl}
                             alt={pl.name}

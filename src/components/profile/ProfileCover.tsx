@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Camera, Image as ImageIcon, Sparkles, Check, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -228,9 +229,11 @@ export function ProfileCover({ userId, isEditable = false }: ProfileCoverProps) 
       )}
 
       {/* Cover Customizer Modal */}
-      <AnimatePresence>
-        {modalOpen && (
-          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {modalOpen && (
+              <div className="fixed inset-0 z-[1100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -305,7 +308,9 @@ export function ProfileCover({ userId, isEditable = false }: ProfileCoverProps) 
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body
+    )}
     </div>
   );
 }

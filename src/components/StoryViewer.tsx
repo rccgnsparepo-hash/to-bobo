@@ -21,6 +21,7 @@ import {
   Pencil,
   Link2,
   Check,
+  Music2,
 } from "lucide-react";
 import type { StoryGroup } from "./StoriesBar";
 import { Avatar } from "./Avatar";
@@ -39,6 +40,9 @@ import { encodeStoryReplySnippet } from "@/lib/storyReply";
 import { supabase } from "@/integrations/supabase/client";
 import { sendDmBroadcast } from "@/lib/dmBroadcast";
 import { toast } from "sonner";
+import { decodeStoryCaption, encodeStoryCaption } from "@/lib/storyMeta";
+import { useStoryThemePalette } from "@/lib/storyTheme";
+import { buildAudiusStreamUrl } from "@/lib/music/audiusClient";
 
 const DEFAULT_SEGMENT_DURATION_MS = 5500;
 const QUICK_EMOJIS = ["😍", "😂", "😮"] as const;
@@ -57,6 +61,7 @@ export function StoryViewer({
 }) {
   const navigate = useNavigate();
   const { user, profile } = useAuth();
+  const palette = useStoryThemePalette();
   const resolveInitialSegIndex = useCallback(
     (gs: StoryGroup[] | null, gIdx: number, segId?: string) => {
       if (!gs || !segId) return 0;
@@ -123,6 +128,10 @@ export function StoryViewer({
       ? captionOverrides[seg.id]
       : seg.caption
     : null;
+  const decodedMeta = decodeStoryCaption(currentCaption);
+  const cleanCaption = decodedMeta.caption;
+  const storyMusic = decodedMeta.music;
+  const storyMusicAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Story views data for the active segment (real viewers only, never includes author or stale decoy views)
   const [viewsData, setViewsData] = useState<StoryViewsData>(() =>
@@ -199,6 +208,31 @@ export function StoryViewer({
     setShowEmojiTray(false);
     setEditingCaption(false);
   }, [seg?.id]);
+
+  // Play inline story background music when story has an attached track
+  useEffect(() => {
+    if (storyMusicAudioRef.current) {
+      storyMusicAudioRef.current.pause();
+      storyMusicAudioRef.current.src = "";
+      storyMusicAudioRef.current = null;
+    }
+    if (!storyMusic || isPaused || isMuted || showViewersOverlay) return;
+
+    const src = storyMusic.streamUrl || buildAudiusStreamUrl(storyMusic.id);
+    const audio = new Audio(src);
+    audio.volume = 0.72;
+    audio.loop = true;
+    storyMusicAudioRef.current = audio;
+    audio.play().catch(() => {});
+
+    return () => {
+      audio.pause();
+      audio.src = "";
+      if (storyMusicAudioRef.current === audio) {
+        storyMusicAudioRef.current = null;
+      }
+    };
+  }, [seg?.id, storyMusic?.id, isPaused, isMuted, showViewersOverlay]);
 
   // Navigation handlers
   const advance = useCallback(() => {
@@ -436,7 +470,7 @@ export function StoryViewer({
 
   const handleOpenCaptionEditor = () => {
     if (!seg || !isOwner) return;
-    setCaptionDraft(currentCaption || "");
+    setCaptionDraft(cleanCaption || "");
     setEditingCaption(true);
     window.setTimeout(() => captionInputRef.current?.focus(), 60);
   };
@@ -444,7 +478,13 @@ export function StoryViewer({
   const handleSaveCaption = async (e?: React.FormEvent, clear = false) => {
     e?.preventDefault();
     if (!seg || !user || !isOwner || savingCaption) return;
-    const nextCaption = clear ? null : captionDraft.trim() || null;
+    const rawText = clear ? "" : captionDraft.trim();
+    const nextCaption = encodeStoryCaption({
+      caption: rawText,
+      music: decodedMeta.music,
+      audience: decodedMeta.audience,
+      excludedIds: decodedMeta.excludedIds,
+    });
     setSavingCaption(true);
     try {
       const { error } = await supabase
@@ -461,7 +501,7 @@ export function StoryViewer({
       setCaptionOverrides((prev) => ({ ...prev, [seg.id]: nextCaption }));
       setEditingCaption(false);
       window.dispatchEvent(new Event("flick:feed-refresh"));
-      toast.success(nextCaption ? "Caption updated" : "Caption removed");
+      toast.success(rawText ? "Caption updated" : "Caption removed");
     } catch (err) {
       toast.error((err as Error)?.message || "Couldn't update story caption");
     } finally {
@@ -483,7 +523,7 @@ export function StoryViewer({
         storyId: seg.id,
         authorHandle: group?.author.handle || "",
         thumbUrl: seg.image_url || null,
-        caption: currentCaption || "Story",
+        caption: cleanCaption || (storyMusic ? `♪ ${storyMusic.title}` : "Story"),
       });
 
       const { data, error } = await supabase
@@ -566,18 +606,28 @@ export function StoryViewer({
   return createPortal(
     <AnimatePresence>
       <motion.div
-        className="fixed inset-0 z-[9999] bg-black/90 md:bg-black/95 backdrop-blur-2xl flex items-center justify-center p-0 md:p-6 select-none overflow-hidden"
+        className="fixed inset-0 z-[9999] flex items-center justify-center p-0 md:p-6 select-none overflow-hidden"
+        style={palette.backdropStyle}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
       >
+        <div
+          aria-hidden
+          className="absolute inset-0 pointer-events-none bg-black/55 md:bg-black/60 backdrop-blur-2xl"
+        />
         {/* Desktop floating close button */}
         <button
           type="button"
           onClick={onClose}
           aria-label="Close story"
-          className="hidden md:flex absolute top-6 right-8 w-11 h-11 rounded-full bg-white/10 hover:bg-white/25 backdrop-blur-xl text-white items-center justify-center transition border border-white/20 z-50 shadow-2xl"
+          className="hidden md:flex absolute top-6 right-8 w-11 h-11 rounded-full backdrop-blur-xl items-center justify-center transition z-50 shadow-2xl cursor-pointer"
+          style={{
+            backgroundColor: palette.pillBg,
+            color: palette.pillText,
+            border: `1px solid ${palette.pillBorder}`,
+          }}
         >
           <X className="w-5 h-5" />
         </button>
@@ -608,11 +658,12 @@ export function StoryViewer({
               return (
                 <div
                   key={`${group.author.id}-${s.id}-${i}`}
-                  className="flex-1 h-1.5 rounded-full bg-white/20 backdrop-blur-sm overflow-hidden relative"
+                  className="flex-1 h-1.5 rounded-full bg-white/25 backdrop-blur-sm overflow-hidden relative"
                 >
                   <div
-                    className="h-full bg-snap rounded-full transition-[width] ease-linear"
+                    className="h-full rounded-full transition-[width] ease-linear"
                     style={{
+                      ...palette.progressFillStyle,
                       width: `${fillPercent}%`,
                       transitionDuration: isCurrent ? "70ms" : "0ms",
                     }}
@@ -669,9 +720,9 @@ export function StoryViewer({
                 onClick={handleCopyStoryLink}
                 title="Copy story link"
                 aria-label="Copy story link"
-                className="w-9 h-9 rounded-full bg-black/40 backdrop-blur-md text-white/90 hover:text-snap flex items-center justify-center transition border border-white/15 cursor-pointer"
+                className="w-9 h-9 rounded-full bg-black/40 backdrop-blur-md text-white/90 hover:text-white flex items-center justify-center transition border border-white/15 cursor-pointer"
               >
-                <Link2 className="w-4 h-4" />
+                <Link2 className="w-4 h-4" style={{ color: palette.accentHex }} />
               </button>
 
               {/* Pause indicator / button */}
@@ -684,8 +735,8 @@ export function StoryViewer({
                 {isPaused ? <Play className="w-4.5 h-4.5 fill-current ml-0.5" /> : <Pause className="w-4.5 h-4.5" />}
               </button>
 
-              {/* Mute button (for videos) */}
-              {isVideo && (
+              {/* Mute button (for videos or stories with music) */}
+              {(isVideo || Boolean(storyMusic)) && (
                 <button
                   type="button"
                   onClick={() => setIsMuted((m) => !m)}
@@ -708,8 +759,8 @@ export function StoryViewer({
             </div>
           </div>
 
-          {/* Media Content Surface with rich ambient blur backdrop */}
-          <div className="absolute inset-0 grid place-items-center bg-black overflow-hidden">
+          {/* Media Content Surface with theme-graded ambient blur backdrop */}
+          <div className="absolute inset-0 grid place-items-center overflow-hidden" style={palette.backdropStyle}>
             {/* Blurred ambient background matching the current story */}
             {!isVideo && (
               <img
@@ -719,7 +770,8 @@ export function StoryViewer({
                 className="absolute inset-0 w-full h-full object-cover blur-3xl opacity-55 scale-110 pointer-events-none select-none"
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-black/65 pointer-events-none z-[1]" />
+            <div className="absolute top-0 inset-x-0 h-36 pointer-events-none z-[1]" style={palette.topScrimStyle} />
+            <div className="absolute bottom-0 inset-x-0 h-48 pointer-events-none z-[1]" style={palette.bottomScrimStyle} />
 
             {isVideo ? (
               <video
@@ -743,11 +795,64 @@ export function StoryViewer({
               />
             )}
 
-            {/* Story Caption Overlay */}
-            {currentCaption && !editingCaption && (
-              <div className="absolute bottom-24 inset-x-0 text-center text-white text-base md:text-lg font-semibold px-6 drop-shadow-xl z-20 pointer-events-none">
-                <span className="inline-block max-w-[92%] px-4 py-2 rounded-2xl bg-black/60 backdrop-blur-md border border-white/15 break-words">
-                  {currentCaption}
+            {/* Story Music Pill (tappable deep-link to Flick Music track) */}
+            {storyMusic && (
+              <div className="absolute top-20 left-3 sm:left-5 z-40 pointer-events-auto">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClose();
+                    navigate(`/music/track/${encodeURIComponent(storyMusic.id)}`);
+                  }}
+                  className="px-3 py-1.5 rounded-full backdrop-blur-xl text-xs flex items-center gap-2 max-w-[260px] shadow-xl transition cursor-pointer"
+                  style={{
+                    backgroundColor: palette.pillBg,
+                    color: palette.pillText,
+                    border: `1px solid ${palette.pillBorder}`,
+                  }}
+                >
+                  <Music2
+                    className={`w-3.5 h-3.5 shrink-0 ${!isPaused && !isMuted ? "animate-pulse" : ""}`}
+                    style={{ color: palette.accentHex }}
+                  />
+                  <span className="truncate font-semibold">
+                    {storyMusic.title} · {storyMusic.artist}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* Story Caption Overlay with clickable @mentions */}
+            {cleanCaption && !editingCaption && (
+              <div className="absolute bottom-24 inset-x-0 text-center text-base md:text-lg font-semibold px-6 drop-shadow-xl z-40 pointer-events-none">
+                <span
+                  className="inline-block max-w-[92%] px-4 py-2 rounded-2xl backdrop-blur-md break-words pointer-events-auto"
+                  style={{
+                    backgroundColor: palette.surfaceBg,
+                    color: palette.surfaceText,
+                    border: `1px solid ${palette.surfaceBorder}`,
+                  }}
+                >
+                  {cleanCaption.split(/(@[a-zA-Z0-9._-]{2,32})/g).map((part, idx) =>
+                    part.startsWith("@") ? (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClose();
+                          navigate(`/u/${encodeURIComponent(part.slice(1))}`);
+                        }}
+                        className="hover:underline font-bold cursor-pointer"
+                        style={{ color: palette.accentHex }}
+                      >
+                        {part}
+                      </button>
+                    ) : (
+                      <span key={idx}>{part}</span>
+                    )
+                  )}
                 </span>
               </div>
             )}
@@ -794,7 +899,11 @@ export function StoryViewer({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 10, scale: 0.96 }}
                 transition={{ duration: 0.16 }}
-                className="absolute bottom-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-md bg-black/80 backdrop-blur-2xl border border-white/20 rounded-3xl p-3 shadow-2xl"
+                className="absolute bottom-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-md backdrop-blur-2xl rounded-3xl p-3 shadow-2xl"
+                style={{
+                  backgroundColor: palette.surfaceBg,
+                  border: `1px solid ${palette.surfaceBorder}`,
+                }}
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="grid grid-cols-8 gap-1.5">
@@ -816,7 +925,7 @@ export function StoryViewer({
             )}
           </AnimatePresence>
 
-          {/* BOTTOM INTERACTIVE BAR: Owner Viewers Pill OR WhatsApp-style Interactive Reply & Reaction Bar */}
+          {/* BOTTOM INTERACTIVE BAR: Owner Viewers Pill OR Interactive Reply & Reaction Bar */}
           <div
             className="absolute bottom-3 inset-x-3 sm:inset-x-6 z-40 pointer-events-auto flex items-center justify-center gap-2.5"
             style={{ paddingBottom: "max(0.25rem, env(safe-area-inset-bottom))" }}
@@ -826,7 +935,12 @@ export function StoryViewer({
               editingCaption ? (
                 <form
                   onSubmit={(e) => void handleSaveCaption(e)}
-                  className="w-full max-w-lg rounded-2xl bg-black/85 backdrop-blur-2xl border border-white/25 p-2.5 flex items-center gap-2 shadow-2xl"
+                  className="w-full max-w-lg rounded-2xl backdrop-blur-2xl p-2.5 flex items-center gap-2 shadow-2xl"
+                  style={{
+                    backgroundColor: palette.surfaceBg,
+                    color: palette.surfaceText,
+                    border: `1px solid ${palette.surfaceBorder}`,
+                  }}
                 >
                   <input
                     ref={captionInputRef}
@@ -835,14 +949,15 @@ export function StoryViewer({
                     onChange={(e) => setCaptionDraft(e.target.value)}
                     placeholder="Add or edit caption..."
                     maxLength={220}
-                    className="flex-1 min-w-0 bg-transparent px-2 text-sm text-white placeholder:text-white/60 focus:outline-none select-text"
+                    className="flex-1 min-w-0 bg-transparent px-2 text-sm focus:outline-none select-text placeholder:text-current placeholder:opacity-60"
+                    style={{ color: palette.surfaceText }}
                   />
-                  {currentCaption && (
+                  {cleanCaption && (
                     <button
                       type="button"
                       disabled={savingCaption}
                       onClick={() => void handleSaveCaption(undefined, true)}
-                      className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20 transition shrink-0"
+                      className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-rose-500 hover:bg-rose-500/15 transition shrink-0 cursor-pointer"
                     >
                       Clear
                     </button>
@@ -851,7 +966,7 @@ export function StoryViewer({
                     type="button"
                     disabled={savingCaption}
                     onClick={() => setEditingCaption(false)}
-                    className="w-8 h-8 rounded-full text-white/75 hover:text-white hover:bg-white/10 flex items-center justify-center shrink-0"
+                    className="w-8 h-8 rounded-full opacity-75 hover:opacity-100 hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer"
                     aria-label="Cancel editing caption"
                   >
                     <X className="w-4 h-4" />
@@ -859,7 +974,8 @@ export function StoryViewer({
                   <button
                     type="submit"
                     disabled={savingCaption}
-                    className="px-3.5 py-1.5 rounded-full bg-snap text-snap-foreground text-xs font-extrabold flex items-center gap-1 shrink-0 disabled:opacity-60"
+                    className="px-3.5 py-1.5 rounded-full text-xs font-extrabold flex items-center gap-1 shrink-0 disabled:opacity-60 cursor-pointer"
+                    style={palette.ctaStyle}
                   >
                     {savingCaption ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -876,7 +992,12 @@ export function StoryViewer({
                     whileTap={{ scale: 0.96 }}
                     type="button"
                     onClick={() => setShowViewersOverlay(true)}
-                    className="bg-black/65 hover:bg-black/85 backdrop-blur-xl border border-white/20 rounded-full py-2 px-4 flex items-center gap-2.5 shadow-xl group transition-colors cursor-pointer"
+                    className="backdrop-blur-xl rounded-full py-2 px-4 flex items-center gap-2.5 shadow-xl group transition cursor-pointer"
+                    style={{
+                      backgroundColor: palette.pillBg,
+                      color: palette.pillText,
+                      border: `1px solid ${palette.pillBorder}`,
+                    }}
                     title="View story viewers and analytics"
                   >
                     <div className="flex -space-x-2 shrink-0">
@@ -890,12 +1011,12 @@ export function StoryViewer({
                       ))}
                     </div>
 
-                    <div className="flex items-center gap-1.5 text-white">
-                      <Eye className="w-4 h-4 text-snap" />
-                      <span className="text-[14px] font-bold leading-none">
+                    <div className="flex items-center gap-1.5">
+                      <Eye className="w-4 h-4" style={{ color: palette.accentHex }} />
+                      <span className="text-[14px] font-bold leading-none whitespace-nowrap">
                         {viewsData.totalCount} {viewsData.totalCount === 1 ? "view" : "views"}
                       </span>
-                      <ChevronUp className="w-4 h-4 text-white/70 group-hover:text-white transition-transform group-hover:-translate-y-0.5" />
+                      <ChevronUp className="w-4 h-4 opacity-70 group-hover:opacity-100 transition-transform group-hover:-translate-y-0.5" />
                     </div>
                   </motion.button>
 
@@ -904,11 +1025,16 @@ export function StoryViewer({
                     whileTap={{ scale: 0.95 }}
                     type="button"
                     onClick={handleOpenCaptionEditor}
-                    className="h-11 px-4 rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-xl border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 shadow-xl transition cursor-pointer"
+                    className="h-11 px-4 rounded-full backdrop-blur-xl text-xs font-bold flex items-center gap-1.5 shadow-xl transition cursor-pointer whitespace-nowrap"
+                    style={{
+                      backgroundColor: palette.pillBg,
+                      color: palette.pillText,
+                      border: `1px solid ${palette.pillBorder}`,
+                    }}
                     title="Edit story caption"
                   >
-                    <Pencil className="w-3.5 h-3.5 text-snap" />
-                    <span>{currentCaption ? "Edit caption" : "Add caption"}</span>
+                    <Pencil className="w-3.5 h-3.5" style={{ color: palette.accentHex }} />
+                    <span>{cleanCaption ? "Edit caption" : "Add caption"}</span>
                   </motion.button>
                 </div>
               )
@@ -916,7 +1042,13 @@ export function StoryViewer({
               <div className="w-full max-w-2xl flex flex-col gap-2">
                 {/* Mobile quick emoji reactions strip */}
                 {!replyText.trim() && !replyFocused && !showEmojiTray && (
-                  <div className="flex sm:hidden items-center justify-center gap-1.5 px-2 py-1 rounded-full bg-black/45 backdrop-blur-xl border border-white/15 w-fit mx-auto shadow-lg">
+                  <div
+                    className="flex sm:hidden items-center justify-center gap-1.5 px-2 py-1 rounded-full backdrop-blur-xl w-fit mx-auto shadow-lg"
+                    style={{
+                      backgroundColor: palette.pillBg,
+                      border: `1px solid ${palette.pillBorder}`,
+                    }}
+                  >
                     {["🔥", "❤️", "😂", "😍", "😮", "👏"].map((emoji) => (
                       <motion.button
                         key={emoji}
@@ -941,17 +1073,29 @@ export function StoryViewer({
                     type="button"
                     onClick={() => setShowEmojiTray((v) => !v)}
                     aria-label="Choose emoji reaction"
-                    className={`w-11 h-11 rounded-full backdrop-blur-xl border flex items-center justify-center transition shrink-0 cursor-pointer ${
+                    className="w-11 h-11 rounded-full backdrop-blur-xl flex items-center justify-center transition shrink-0 cursor-pointer"
+                    style={
                       showEmojiTray
-                        ? "bg-snap text-snap-foreground border-snap"
-                        : "bg-black/50 hover:bg-black/70 text-white border-white/25"
-                    }`}
+                        ? palette.ctaStyle
+                        : {
+                            backgroundColor: palette.pillBg,
+                            color: palette.pillText,
+                            border: `1px solid ${palette.pillBorder}`,
+                          }
+                    }
                   >
                     <Smile className="w-5 h-5" />
                   </button>
 
                   {/* Reply input pill with quick reactions inside on larger screens */}
-                  <div className="flex-1 min-w-0 h-11 rounded-full bg-black/55 backdrop-blur-xl border border-white/25 focus-within:border-white/60 flex items-center gap-1.5 pl-4 pr-2 transition">
+                  <div
+                    className="flex-1 min-w-0 h-11 rounded-full backdrop-blur-xl flex items-center gap-1.5 pl-4 pr-2 transition"
+                    style={{
+                      backgroundColor: palette.pillBg,
+                      color: palette.pillText,
+                      border: `1px solid ${palette.pillBorder}`,
+                    }}
+                  >
                     <input
                       ref={replyInputRef}
                       type="text"
@@ -960,7 +1104,8 @@ export function StoryViewer({
                       onFocus={() => setReplyFocused(true)}
                       onBlur={() => setReplyFocused(false)}
                       placeholder="Reply to story..."
-                      className="flex-1 min-w-0 bg-transparent text-[15.5px] text-white placeholder:text-white/75 focus:outline-none"
+                      className="flex-1 min-w-0 bg-transparent text-[15.5px] focus:outline-none placeholder:text-current placeholder:opacity-65"
+                      style={{ color: palette.pillText }}
                     />
 
                     {replyText.trim() ? (
@@ -968,7 +1113,8 @@ export function StoryViewer({
                         type="submit"
                         disabled={sendingReply}
                         aria-label="Send reply"
-                        className="w-8 h-8 rounded-full bg-snap text-snap-foreground flex items-center justify-center hover:brightness-105 active:scale-90 transition shrink-0 cursor-pointer disabled:opacity-60"
+                        className="w-8 h-8 rounded-full flex items-center justify-center hover:brightness-105 active:scale-90 transition shrink-0 cursor-pointer disabled:opacity-60"
+                        style={palette.ctaStyle}
                       >
                         {sendingReply ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -1085,7 +1231,7 @@ export function StoryViewer({
             open={showViewersOverlay}
             onClose={() => setShowViewersOverlay(false)}
             viewsData={viewsData}
-            storyCaption={currentCaption}
+            storyCaption={cleanCaption}
             storyMediaUrl={seg.image_url}
             storyCreatedAt={seg.created_at}
             storyAuthorId={group?.author?.id}

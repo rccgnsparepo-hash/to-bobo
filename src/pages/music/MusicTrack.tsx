@@ -62,7 +62,7 @@ export default function MusicTrackPage() {
   if (loading) {
     return (
       <div className="py-16 flex items-center justify-center gap-2 text-zinc-400">
-        <Loader2 className="w-5 h-5 animate-spin text-[#C5E863]" />
+        <Loader2 className="w-5 h-5 animate-spin text-[#ff375f]" />
         <span className="text-sm">Loading track…</span>
       </div>
     );
@@ -70,10 +70,10 @@ export default function MusicTrackPage() {
 
   if (error || !track) {
     return (
-      <div className="rounded-2xl bg-[#13161c] p-8 space-y-3">
+      <div className="rounded-3xl bg-white/[0.05] backdrop-blur-xl border border-white/10 p-8 space-y-3">
         <p className="text-lg font-bold text-white">Track unavailable</p>
-        <p className="text-sm text-zinc-400">{error || "We could not find this Audius track."}</p>
-        <Link to="/music" className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#C5E863]">
+        <p className="text-sm text-zinc-400">{error || "We could not find this track."}</p>
+        <Link to="/music" className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#ff375f]">
           <ArrowLeft className="w-4 h-4" />
           <span>Back to Music Home</span>
         </Link>
@@ -86,17 +86,29 @@ export default function MusicTrackPage() {
   const liked = library.likedTracks.some((t) => t.id === track.id);
 
   return (
-    <div className="space-y-8">
+    <div className="relative space-y-8">
+      {(track.artworkLargeUrl || track.artworkUrl) && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-x-0 top-0 h-[400px] opacity-30 blur-3xl -z-0"
+          style={{
+            backgroundImage: `url("${track.artworkLargeUrl || track.artworkUrl}")`,
+            backgroundSize: "cover",
+            backgroundPosition: "center",
+          }}
+        />
+      )}
+
       <Link
         to="/music"
-        className="inline-flex items-center gap-1.5 text-sm text-zinc-400 hover:text-white transition"
+        className="relative z-10 inline-flex items-center gap-1.5 text-sm text-zinc-300 hover:text-white transition"
       >
         <ArrowLeft className="w-4 h-4" />
         <span>Back</span>
       </Link>
 
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8 items-start">
-        <div className="aspect-square w-full max-w-[280px] rounded-3xl overflow-hidden shadow-2xl ring-1 ring-white/10">
+      <div className="relative z-10 grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8 items-start">
+        <div className="aspect-square w-full max-w-[280px] rounded-3xl overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.75)] ring-1 ring-white/15 mx-auto md:mx-0">
           <MusicArtwork
             src={track.artworkLargeUrl || track.artworkUrl}
             alt={track.title}
@@ -106,8 +118,8 @@ export default function MusicTrackPage() {
 
         <div className="space-y-5 min-w-0">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#C5E863]">
-              {track.genre || "Track"} · Audius
+            <p className="text-xs font-bold uppercase tracking-wider text-[#ff375f]">
+              {track.genre || "Single"} · Flick Music
             </p>
             <h1 className="mt-1.5 text-3xl sm:text-4xl font-black tracking-tight text-white">
               {track.title}
@@ -115,7 +127,7 @@ export default function MusicTrackPage() {
             <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-zinc-300">
               <Link
                 to={track.artist.id ? `/music/artist/${track.artist.id}` : "/music"}
-                className="font-semibold text-white hover:text-[#C5E863]"
+                className="font-semibold text-white hover:text-[#ff375f]"
               >
                 {track.artist.name}
               </Link>
@@ -143,7 +155,7 @@ export default function MusicTrackPage() {
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>
                 {track.isGated
-                  ? "This track is gated on Audius and cannot be streamed inside Flick."
+                  ? "This release is gated and cannot be streamed inside Flick."
                   : "This track is currently unavailable for streaming."}
               </span>
             </div>
@@ -157,7 +169,7 @@ export default function MusicTrackPage() {
                 if (isCurrent) void togglePlayPause();
                 else void playTrack(track);
               }}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#C5E863] hover:bg-[#d2f07b] disabled:opacity-40 text-[#090a0c] font-bold text-sm transition"
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white hover:bg-zinc-100 disabled:opacity-40 text-[#08090c] font-bold text-sm transition shadow-xl"
             >
               {isPlaying ? (
                 <>
@@ -178,11 +190,13 @@ export default function MusicTrackPage() {
                 const nowLiked = toggleLikeTrack(track);
                 toast.success(nowLiked ? "Added to Liked Songs" : "Removed from Liked Songs");
               }}
-              className={`inline-flex items-center gap-2 px-4 py-3 rounded-full text-sm font-semibold transition ${
-                liked ? "bg-white/15 text-[#C5E863]" : "bg-white/10 hover:bg-white/20 text-white"
+              className={`inline-flex items-center gap-2 px-4 py-3 rounded-full backdrop-blur-xl border text-sm font-semibold transition ${
+                liked
+                  ? "bg-[#ff375f]/20 border-[#ff375f]/40 text-[#ff375f]"
+                  : "bg-white/[0.1] border-white/15 hover:bg-white/20 text-white"
               }`}
             >
-              <Heart className={`w-4 h-4 ${liked ? "fill-[#C5E863]" : ""}`} />
+              <Heart className={`w-4 h-4 ${liked ? "fill-[#ff375f]" : ""}`} />
               <span>{liked ? "Liked" : "Like"}</span>
             </button>
 
@@ -192,7 +206,7 @@ export default function MusicTrackPage() {
                 addToQueue(track);
                 toast.success("Added to queue");
               }}
-              className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-sm font-semibold text-white"
+              className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/[0.1] hover:bg-white/20 backdrop-blur-xl border border-white/15 text-sm font-semibold text-white"
             >
               <ListPlus className="w-4 h-4" />
               <span>Queue</span>
@@ -201,9 +215,9 @@ export default function MusicTrackPage() {
             <button
               type="button"
               onClick={() => openAddToPlaylist(track)}
-              className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-sm font-semibold text-white"
+              className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/[0.1] hover:bg-white/20 backdrop-blur-xl border border-white/15 text-sm font-semibold text-white"
             >
-              <ListPlus className="w-4 h-4 text-[#C5E863]" />
+              <ListPlus className="w-4 h-4 text-[#ff375f]" />
               <span>Add to playlist</span>
             </button>
 
@@ -220,7 +234,7 @@ export default function MusicTrackPage() {
                   durationSec: track.durationSec,
                 })
               }
-              className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-sm font-semibold text-white"
+              className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/[0.1] hover:bg-white/20 backdrop-blur-xl border border-white/15 text-sm font-semibold text-white"
             >
               <Share2 className="w-4 h-4" />
               <span>Share</span>
@@ -231,10 +245,10 @@ export default function MusicTrackPage() {
                 href={track.permalink}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/[0.06] hover:bg-white/15 text-sm text-zinc-300"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/10 text-sm text-zinc-300"
               >
                 <ExternalLink className="w-4 h-4" />
-                <span>Open on Audius</span>
+                <span>Source link</span>
               </a>
             )}
           </div>
@@ -254,7 +268,7 @@ export default function MusicTrackPage() {
                 <Link
                   key={tag}
                   to={`/music/search?q=${encodeURIComponent(tag)}`}
-                  className="text-xs text-zinc-400 hover:text-[#C5E863] transition"
+                  className="text-xs text-zinc-400 hover:text-[#ff375f] transition"
                 >
                   #{tag}
                 </Link>

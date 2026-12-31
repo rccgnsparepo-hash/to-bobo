@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Flag, X, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { submitReport, type ReportReason, type ReportTargetType } from "@/lib/safety/safetyService";
@@ -60,7 +61,8 @@ export function ReportModal({ open, onClose, targetType, targetId, targetSnippet
     }
   };
 
-  return (
+  if (typeof document === "undefined") return null;
+  return createPortal(
     <AnimatePresence>
       {open && (
         <div
@@ -68,7 +70,7 @@ export function ReportModal({ open, onClose, targetType, targetId, targetSnippet
           aria-modal="true"
           aria-label="Report content"
           onClick={onClose}
-          className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[1150] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <motion.div
             initial={{ scale: 0.95, opacity: 0, y: 20 }}
@@ -197,6 +199,7 @@ export function ReportModal({ open, onClose, targetType, targetId, targetSnippet
           </motion.div>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }

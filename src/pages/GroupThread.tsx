@@ -35,6 +35,7 @@ import { MediaViewerModal } from "@/components/chat/MediaViewerModal";
 import { GroupProfileSheet } from "@/components/chat/GroupProfileSheet";
 import { GroupPollCard } from "@/components/chat/GroupPollCard";
 import { MusicShareCard } from "@/components/music/MusicShareCard";
+import { InlineChatMusicBar } from "@/components/music/InlineChatMusicBar";
 import { parseMusicShareMessage, stripMusicShareToken } from "@/lib/music/musicShare";
 import {
   applyPollVote,
@@ -1159,6 +1160,9 @@ export default function GroupThread() {
           <Info className="w-5 h-5 text-muted-foreground" />
         </button>
       </header>
+
+      {/* Inline Flick Music Bar directly below group profile header (non-overlaying) */}
+      <InlineChatMusicBar />
 
       {/* Collapsible in-chat message search bar */}
       {searchOpen && (

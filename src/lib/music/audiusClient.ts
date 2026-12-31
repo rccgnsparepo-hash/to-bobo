@@ -1,4 +1,5 @@
 import type { MusicArtist, MusicPlaylist, MusicSearchResults, MusicTrack } from "@/lib/music/types";
+import { apiUrl } from "@/lib/apiBase";
 
 const AUDIUS_PUBLIC_BASE = "https://api.audius.co/v1";
 const APP_NAME = "Flick";
@@ -92,9 +93,9 @@ interface AudiusRawPlaylist {
 }
 
 function getProxyBase(): string {
-  const apiUrl = (import.meta.env.VITE_NOTIFY_API_URL as string | undefined)?.replace(/\/$/, "");
-  if (apiUrl) return `${apiUrl}/api/audius`;
-  return "/api/audius";
+  const notifyBase = (import.meta.env.VITE_NOTIFY_API_URL as string | undefined)?.replace(/\/$/, "");
+  if (notifyBase) return `${notifyBase}/api/audius`;
+  return apiUrl("/api/audius");
 }
 
 function mapUser(raw: AudiusRawUser): MusicArtist {

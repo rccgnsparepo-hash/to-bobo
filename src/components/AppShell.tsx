@@ -64,6 +64,7 @@ import { ProfileSettings } from "./ProfileSettings";
 import { NearbyPulseManager } from "./location/NearbyPulseManager";
 import { isNativePlatform } from "@/lib/native/platform";
 import { initPresenceTracking, recordUserActivity, useOnlinePresence } from "@/lib/presence";
+import { InlineChatMusicBar } from "./music/InlineChatMusicBar";
 
 export const formatNavBadge = (count: number): string | null => {
   if (!count || count <= 0) return null;
@@ -145,12 +146,15 @@ export function AppShell() {
     };
   }, []);
 
-  // hide top bar when inside chat thread or chat list, and hide dock when in open chat thread
+  // hide top bar & dock when inside chat routes, StoryComposer, or Camera
   const inThread = /^\/messages\/[^/]+/.test(pathname);
   const isChatRoute = pathname.startsWith("/messages");
-  const chrome = !inThread && !isChatRoute;
+  const isStoryComposer = pathname.startsWith("/stories/new");
+  const isCameraRoute = pathname === "/camera";
+  const chrome = !inThread && !isChatRoute && !isStoryComposer && !isCameraRoute;
   // Pages that manage their own viewport height (no extra main padding/max-width)
-  const fullBleed = inThread || isChatRoute;
+  const fullBleed = inThread || isChatRoute || isStoryComposer || isCameraRoute;
+  const showDesktopSidebar = !isStoryComposer && !isCameraRoute;
   const isAnonymousRoute = pathname.startsWith("/anonymous");
   const isCreatorRoute = pathname.startsWith("/creator");
   // Wide desktops get a secondary contextual column on feed-style routes in Classic theme.
@@ -375,16 +379,17 @@ export function AppShell() {
 
   return (
     <div className="app-shell h-full overflow-hidden flex relative bg-background">
-      {/* Persistent desktop sidebar — wide desktops ≥1280px so tablets keep the bottom dock */}
-      <aside
-        className={`hidden xl:flex w-[272px] shrink-0 flex-col border-r border-border p-6 h-full overflow-y-auto z-30 ${
-          isStudio
-            ? "studio-sidebar-surface"
-            : isGraffiti
-              ? "graffiti-sidebar-surface"
-              : "bg-background"
-        }`}
-      >
+      {/* Persistent desktop sidebar — wide desktops ≥1280px; hidden on fullscreen Story Studio & Camera */}
+      {showDesktopSidebar && (
+        <aside
+          className={`hidden xl:flex w-[272px] shrink-0 flex-col border-r border-border p-6 h-full overflow-y-auto z-30 ${
+            isStudio
+              ? "studio-sidebar-surface"
+              : isGraffiti
+                ? "graffiti-sidebar-surface"
+                : "bg-background"
+          }`}
+        >
         <div className="flex items-center justify-between gap-2 mb-3">
           <Link
             to="/"
@@ -705,7 +710,8 @@ export function AppShell() {
             </div>
           )}
         </div>
-      </aside>
+        </aside>
+      )}
 
       {/* Right column: fixed non-scrolling top bar(s) above the sole scrollable main viewport */}
       <div className="relative flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden bg-background">
@@ -883,6 +889,9 @@ export function AppShell() {
           </div>
         )}
 
+        {/* Inline Flick Music Now Playing Strip across Flick screens (non-overlaying) */}
+        {chrome && <InlineChatMusicBar />}
+
         {/* Main viewport — the only vertical scroll container */}
         <main
           ref={viewportRef}
@@ -890,36 +899,54 @@ export function AppShell() {
           className={`flex-1 min-w-0 min-h-0 relative overflow-x-hidden no-scrollbar bg-background ${
             fullBleed ? "overflow-y-hidden h-full flex flex-col" : "overflow-y-auto"
           }`}
+          onTouchStart={(e) => {
+            if (!chrome || currentIdx < 0 || e.touches.length !== 1) return;
+            const target = e.currentTarget as HTMLElement & {
+              _swipeStartX?: number;
+              _swipeStartY?: number;
+              _swipeStartAt?: number;
+            };
+            target._swipeStartX = e.touches[0].clientX;
+            target._swipeStartY = e.touches[0].clientY;
+            target._swipeStartAt = performance.now();
+          }}
+          onTouchEnd={(e) => {
+            if (!chrome || currentIdx < 0 || e.changedTouches.length !== 1) return;
+            const target = e.currentTarget as HTMLElement & {
+              _swipeStartX?: number;
+              _swipeStartY?: number;
+              _swipeStartAt?: number;
+            };
+            if (target._swipeStartX == null || target._swipeStartY == null) return;
+            const dx = e.changedTouches[0].clientX - target._swipeStartX;
+            const dy = e.changedTouches[0].clientY - target._swipeStartY;
+            const dt = Math.max(1, performance.now() - (target._swipeStartAt || 0));
+            const vx = (dx / dt) * 1000;
+            target._swipeStartX = undefined;
+            target._swipeStartY = undefined;
+            if (Math.abs(dx) < Math.abs(dy) * 1.4) return;
+            if ((dx > 85 || vx > 420) && currentIdx > 0) {
+              void triggerLightHaptic();
+              navigate(tabOrder[currentIdx - 1]);
+            } else if ((dx < -85 || vx < -420) && currentIdx < tabOrder.length - 1) {
+              void triggerLightHaptic();
+              navigate(tabOrder[currentIdx + 1]);
+            }
+          }}
         >
           {isGraffiti && !fullBleed && <GraffitiWallBackdrop />}
           <AnimatePresence mode="wait">
             <motion.div
               key={pathname}
-              initial={{ opacity: 0, x: 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -24 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className={`w-full min-w-0 overflow-x-hidden relative z-10 ${
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              className={`w-full min-w-0 overflow-x-hidden ${
                 fullBleed
                   ? "h-full flex flex-col flex-1 min-h-0"
-                  : `w-full mx-auto max-w-[640px] md:max-w-[760px] lg:max-w-[840px] xl:max-w-none md:px-6 xl:px-10 ${chrome ? "pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] xl:pb-10" : ""}`
+                  : `mx-auto max-w-[640px] md:max-w-[760px] lg:max-w-[840px] xl:max-w-none md:px-6 xl:px-10 ${chrome ? "pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] xl:pb-10" : ""}`
               }`}
-              drag={chrome && currentIdx >= 0 ? "x" : false}
-              dragDirectionLock
-              dragConstraints={{ left: 0, right: 0 }}
-              dragElastic={0.22}
-              onDragEnd={(_, info) => {
-                const dx = info.offset.x,
-                  vx = info.velocity.x;
-                if (currentIdx < 0) return;
-                if ((dx > 80 || vx > 400) && currentIdx > 0) {
-                  void triggerLightHaptic();
-                  navigate(tabOrder[currentIdx - 1]);
-                } else if ((dx < -80 || vx < -400) && currentIdx < tabOrder.length - 1) {
-                  void triggerLightHaptic();
-                  navigate(tabOrder[currentIdx + 1]);
-                }
-              }}
             >
               <Outlet />
             </motion.div>

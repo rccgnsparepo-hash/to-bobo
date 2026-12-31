@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, type TouchEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X,
@@ -224,13 +225,14 @@ export function MediaViewerModal({
     }
   };
 
-  return (
+  if (typeof document === "undefined") return null;
+  return createPortal(
     <AnimatePresence>
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[120] bg-black/95 backdrop-blur-2xl flex flex-col justify-between select-none touch-none"
+        className="fixed inset-0 z-[1200] bg-black/95 backdrop-blur-2xl flex flex-col justify-between select-none touch-none"
         onClick={onClose}
       >
         {/* Top Control Bar */}
@@ -459,6 +461,7 @@ export function MediaViewerModal({
           </footer>
         )}
       </motion.div>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }

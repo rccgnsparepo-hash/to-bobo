@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   setBadgeCount: (count) => {
     ipcRenderer.send("set-badge-count", count);
   },
+  syncMusicPlayback: (payload) => {
+    ipcRenderer.send("sync-music-playback", payload);
+  },
   onNavigate: (callback) => {
     const handler = (_event, targetUrl) => {
       callback(targetUrl);
@@ -57,5 +60,14 @@ ipcRenderer.on("system-resume", () => {
 // Forward system background events for typing:stop and chat:close
 ipcRenderer.on("system-background", () => {
   window.dispatchEvent(new CustomEvent("flick:platform-background"));
+});
+
+// Forward native desktop tray/media playback commands to Flick Music player
+ipcRenderer.on("flick-music-action", (_event, detail) => {
+  window.dispatchEvent(
+    new CustomEvent("flick:native-music-action", {
+      detail: detail || {},
+    })
+  );
 });
 

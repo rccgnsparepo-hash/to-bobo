@@ -4,12 +4,24 @@
  * - Owns a single HTMLAudioElement so duplicate audio streams can never overlap.
  * - Automatically pauses voice notes (`globalAudio`) and feed videos when music starts.
  * - Drives Media Session API metadata + lock-screen / Bluetooth / headset controls.
- * - Handles buffering, seeking, unavailable tracks, network recovery, shuffle, repeat, and queue.
+ * - Maintains native OS / APK ongoing notifications via `musicNotifications.ts`.
+ * - Persists exact track, queue, and timestamp locally & to cloud so playback
+ *   resumes seamlessly where you left off across APK, Electron EXE, and Web.
  */
 
 import { useEffect, useState } from "react";
 import { buildAudiusStreamUrl } from "@/lib/music/audiusClient";
-import { recordTrackPlayed } from "@/lib/music/musicLibraryStore";
+import {
+  getSavedPlaybackCheckpoint,
+  recordTrackPlayed,
+  savePlaybackCheckpoint,
+  subscribePlaybackCheckpointSync,
+  type MusicPlaybackCheckpoint,
+} from "@/lib/music/musicLibraryStore";
+import {
+  syncNativeMusicNotification,
+  wireMusicNotificationActions,
+} from "@/lib/music/musicNotifications";
 import { closeGlobalAudio } from "@/lib/globalAudio";
 import { videoPlaybackManager } from "@/lib/videoPlaybackManager";
 import type { MusicTrack, RepeatMode } from "@/lib/music/types";
@@ -48,9 +60,35 @@ const INITIAL_STATE: MusicPlayerSnapshot = {
   queueDrawerOpen: false,
 };
 
+function buildInitialState(): { snapshot: MusicPlayerSnapshot; orig: MusicTrack[] } {
+  const cp = typeof window !== "undefined" ? getSavedPlaybackCheckpoint() : null;
+  if (!cp) {
+    return { snapshot: { ...INITIAL_STATE }, orig: [] };
+  }
+  const idx = cp.queue.findIndex((t) => t.id === cp.track.id);
+  return {
+    snapshot: {
+      ...INITIAL_STATE,
+      currentTrack: cp.track,
+      queue: cp.queue,
+      queueIndex: idx >= 0 ? idx : Math.max(0, cp.queueIndex),
+      currentTime: cp.currentTime,
+      duration: cp.duration || cp.track.durationSec || 0,
+      shuffle: cp.shuffle,
+      repeat: cp.repeat,
+      isPlaying: false,
+    },
+    orig: [...cp.queue],
+  };
+}
+
+const hydrated = buildInitialState();
 let audioEl: HTMLAudioElement | null = null;
-let state: MusicPlayerSnapshot = { ...INITIAL_STATE };
-let originalOrder: MusicTrack[] = [];
+let state: MusicPlayerSnapshot = hydrated.snapshot;
+let originalOrder: MusicTrack[] = hydrated.orig;
+let pendingSeekSec: number | null = null;
+let lastCheckpointAt = 0;
+let lifecycleListenersBound = false;
 const listeners = new Set<(s: MusicPlayerSnapshot) => void>();
 
 function emit(): void {
@@ -63,16 +101,36 @@ function patch(partial: Partial<MusicPlayerSnapshot>): void {
   emit();
 }
 
+function persistPlaybackNow(immediateCloud = false): void {
+  if (!state.currentTrack) {
+    savePlaybackCheckpoint(null, { immediateCloud });
+    return;
+  }
+  const cp: MusicPlaybackCheckpoint = {
+    track: state.currentTrack,
+    queue: state.queue.length ? state.queue : [state.currentTrack],
+    queueIndex: state.queueIndex,
+    currentTime: Math.max(0, state.currentTime || 0),
+    duration: state.duration || state.currentTrack.durationSec || 0,
+    shuffle: state.shuffle,
+    repeat: state.repeat,
+    updatedAtMs: Date.now(),
+  };
+  lastCheckpointAt = Date.now();
+  savePlaybackCheckpoint(cp, { immediateCloud });
+}
+
 function syncMediaSession(track: MusicTrack | null): void {
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
   try {
     if (!track) {
       navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = "none";
       return;
     }
     const artwork = [
-      track.artworkUrl && { src: track.artworkUrl, sizes: "480x480", type: "image/jpeg" },
-      track.artworkLargeUrl && { src: track.artworkLargeUrl, sizes: "1000x1000", type: "image/jpeg" },
+      track.artworkUrl ? { src: track.artworkUrl, sizes: "480x480" } : null,
+      track.artworkLargeUrl ? { src: track.artworkLargeUrl, sizes: "1000x1000" } : null,
     ].filter(Boolean) as MediaImage[];
 
     navigator.mediaSession.metadata = new MediaMetadata({
@@ -88,48 +146,145 @@ function syncMediaSession(track: MusicTrack | null): void {
 
 function syncMediaSessionPosition(): void {
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
-  if (!audioEl || !("setPositionState" in navigator.mediaSession)) return;
-  const dur = state.duration;
-  const cur = state.currentTime;
+  if (!("setPositionState" in navigator.mediaSession)) return;
+  const dur = Math.max(state.duration || 0, state.currentTrack?.durationSec || 0, state.currentTime || 0);
+  const cur = state.currentTime || 0;
   if (!Number.isFinite(dur) || dur <= 0) return;
   try {
     navigator.mediaSession.setPositionState({
       duration: dur,
       position: Math.min(dur, Math.max(0, cur)),
-      playbackRate: audioEl.playbackRate || 1,
+      playbackRate: state.isPlaying ? audioEl?.playbackRate || 1 : 0,
     });
   } catch {
     /* ignore */
   }
 }
 
+function pushLockScreenNotificationSync(force = false): void {
+  void syncNativeMusicNotification(state.currentTrack, state.isPlaying, {
+    shuffle: state.shuffle,
+    repeat: state.repeat,
+    currentTime: state.currentTime,
+    duration: state.duration || state.currentTrack?.durationSec || 0,
+    force,
+  });
+}
+
 function bindMediaSessionHandlers(): void {
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
-  try {
-    navigator.mediaSession.setActionHandler("play", () => {
-      void resumeMusic();
-    });
-    navigator.mediaSession.setActionHandler("pause", () => {
-      pauseMusic();
-    });
-    navigator.mediaSession.setActionHandler("previoustrack", () => {
-      void playPreviousTrack();
-    });
-    navigator.mediaSession.setActionHandler("nexttrack", () => {
-      void playNextTrack();
-    });
-    navigator.mediaSession.setActionHandler("seekto", (details) => {
-      if (typeof details.seekTime === "number") {
-        seekMusic(details.seekTime);
-      }
-    });
-  } catch {
-    /* ignore unsupported actions */
+  const setHandler = (
+    action: MediaSessionAction,
+    handler: MediaSessionActionHandler | null,
+  ) => {
+    try {
+      navigator.mediaSession.setActionHandler(action, handler);
+    } catch {
+      /* ignore unsupported actions */
+    }
+  };
+  setHandler("play", () => {
+    void resumeMusic();
+  });
+  setHandler("pause", () => {
+    pauseMusic();
+  });
+  setHandler("previoustrack", () => {
+    void playPreviousTrack();
+  });
+  setHandler("nexttrack", () => {
+    void playNextTrack();
+  });
+  setHandler("seekto", (details) => {
+    if (typeof details.seekTime === "number") {
+      seekMusic(details.seekTime);
+    }
+  });
+  setHandler("seekbackward", (details) => {
+    seekMusic((state.currentTime || 0) - (details.seekOffset || 10));
+  });
+  setHandler("seekforward", (details) => {
+    seekMusic((state.currentTime || 0) + (details.seekOffset || 10));
+  });
+  setHandler("stop", () => {
+    stopAndCloseMusicPlayer();
+  });
+}
+
+function ensureLifecycleListeners(): void {
+  if (lifecycleListenersBound || typeof window === "undefined") return;
+  lifecycleListenersBound = true;
+
+  if (state.currentTrack) {
+    syncMediaSession(state.currentTrack);
+    syncMediaSessionPosition();
+    bindMediaSessionHandlers();
   }
+
+  void wireMusicNotificationActions({
+    onTogglePlayPause: () => void togglePlayPause(),
+    onPlay: () => void resumeMusic(),
+    onPause: () => pauseMusic(),
+    onPrevious: () => void playPreviousTrack(),
+    onNext: () => void playNextTrack(),
+    onToggleShuffle: () => toggleShuffle(),
+    onSeek: (sec) => seekMusic(sec),
+    onStop: () => stopAndCloseMusicPlayer(),
+  });
+
+  subscribePlaybackCheckpointSync((remoteCp) => {
+    if (!remoteCp?.track) return;
+    // Do not interrupt active audio if the user is already playing a track on this device
+    if (state.isPlaying) return;
+    const idx = remoteCp.queue.findIndex((t) => t.id === remoteCp.track.id);
+    originalOrder = [...remoteCp.queue];
+    if (audioEl) {
+      audioEl.pause();
+      audioEl.src = "";
+    }
+    pendingSeekSec = remoteCp.currentTime > 0 ? remoteCp.currentTime : null;
+    syncMediaSession(remoteCp.track);
+    patch({
+      currentTrack: remoteCp.track,
+      queue: remoteCp.queue,
+      queueIndex: idx >= 0 ? idx : Math.max(0, remoteCp.queueIndex),
+      currentTime: remoteCp.currentTime,
+      duration: remoteCp.duration || remoteCp.track.durationSec || 0,
+      shuffle: remoteCp.shuffle,
+      repeat: remoteCp.repeat,
+      isPlaying: false,
+      isBuffering: false,
+      error: null,
+    });
+    syncMediaSessionPosition();
+  });
+
+  window.addEventListener("flick:stop-music", () => {
+    pauseMusic();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && state.currentTrack) {
+      persistPlaybackNow(true);
+    }
+  });
+
+  window.addEventListener("pagehide", () => {
+    if (state.currentTrack) persistPlaybackNow(true);
+  });
+
+  window.addEventListener("beforeunload", () => {
+    if (state.currentTrack) persistPlaybackNow(true);
+  });
+}
+
+if (typeof window !== "undefined") {
+  ensureLifecycleListeners();
 }
 
 function ensureAudio(): HTMLAudioElement {
   if (audioEl) return audioEl;
+  ensureLifecycleListeners();
   const el = new Audio();
   el.preload = "auto";
   el.crossOrigin = "anonymous";
@@ -141,8 +296,18 @@ function ensureAudio(): HTMLAudioElement {
       Number.isFinite(el.duration) && el.duration > 0
         ? el.duration
         : state.currentTrack?.durationSec || 0;
+    if (pendingSeekSec !== null && Number.isFinite(pendingSeekSec) && pendingSeekSec > 0) {
+      const target = dur > 0 ? Math.min(dur - 0.5, pendingSeekSec) : pendingSeekSec;
+      pendingSeekSec = null;
+      try {
+        el.currentTime = Math.max(0, target);
+      } catch {
+        /* ignore */
+      }
+    }
     patch({ duration: dur, isBuffering: false });
     syncMediaSessionPosition();
+    if (state.currentTrack) pushLockScreenNotificationSync(true);
   });
 
   el.addEventListener("timeupdate", () => {
@@ -153,6 +318,10 @@ function ensureAudio(): HTMLAudioElement {
         : state.duration || state.currentTrack?.durationSec || 0;
     patch({ currentTime: cur, duration: dur });
     syncMediaSessionPosition();
+
+    if (Date.now() - lastCheckpointAt >= 4000 && state.currentTrack) {
+      persistPlaybackNow(false);
+    }
   });
 
   el.addEventListener("waiting", () => {
@@ -164,6 +333,8 @@ function ensureAudio(): HTMLAudioElement {
     if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
       navigator.mediaSession.playbackState = "playing";
     }
+    syncMediaSessionPosition();
+    pushLockScreenNotificationSync(true);
   });
 
   el.addEventListener("canplay", () => {
@@ -175,6 +346,9 @@ function ensureAudio(): HTMLAudioElement {
     if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
       navigator.mediaSession.playbackState = "paused";
     }
+    syncMediaSessionPosition();
+    persistPlaybackNow(true);
+    pushLockScreenNotificationSync(true);
   });
 
   el.addEventListener("ended", () => {
@@ -192,17 +366,13 @@ function ensureAudio(): HTMLAudioElement {
       isBuffering: false,
       error: "This track could not be streamed right now. It may be unavailable or restricted.",
     });
+    if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+      navigator.mediaSession.playbackState = "paused";
+    }
+    pushLockScreenNotificationSync(true);
   });
 
   bindMediaSessionHandlers();
-
-  if (typeof window !== "undefined") {
-    // Pause background music if network drops gracefully and auto-recover audio error when back online
-    window.addEventListener("flick:stop-music", () => {
-      pauseMusic();
-    });
-  }
-
   audioEl = el;
   return el;
 }
@@ -261,19 +431,27 @@ async function startTrackAudio(track: MusicTrack, startAtSec = 0): Promise<void>
   const streamUrl = track.streamUrl || buildAudiusStreamUrl(track.id);
 
   const el = ensureAudio();
+  const safeStart = Math.max(0, startAtSec);
+  pendingSeekSec = safeStart > 0 ? safeStart : null;
   el.src = streamUrl;
-  el.currentTime = Math.max(0, startAtSec);
+  try {
+    el.currentTime = safeStart;
+  } catch {
+    /* handled via pendingSeekSec on loadedmetadata */
+  }
   syncMediaSession(track);
   patch({
     currentTrack: track,
     isPlaying: true,
     isBuffering: true,
-    currentTime: Math.max(0, startAtSec),
+    currentTime: safeStart,
     duration: track.durationSec || 0,
     error: null,
   });
 
   recordTrackPlayed(track);
+  persistPlaybackNow(true);
+  pushLockScreenNotificationSync(true);
 
   try {
     await el.play();
@@ -285,12 +463,14 @@ async function startTrackAudio(track: MusicTrack, startAtSec = 0): Promise<void>
         isBuffering: false,
         error: "Tap play to start audio playback.",
       });
+      pushLockScreenNotificationSync(true);
     } else if (name !== "AbortError") {
       patch({
         isPlaying: false,
         isBuffering: false,
         error: "Could not stream this track. Check your connection or try another song.",
       });
+      pushLockScreenNotificationSync(true);
     }
   }
 }
@@ -334,6 +514,12 @@ export function pauseMusic(): void {
     audioEl.pause();
   }
   patch({ isPlaying: false, isBuffering: false });
+  if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+    navigator.mediaSession.playbackState = "paused";
+  }
+  syncMediaSessionPosition();
+  persistPlaybackNow(true);
+  pushLockScreenNotificationSync(true);
 }
 
 export async function resumeMusic(): Promise<void> {
@@ -348,6 +534,7 @@ export async function resumeMusic(): Promise<void> {
   try {
     patch({ error: null, isBuffering: true });
     await el.play();
+    pushLockScreenNotificationSync(true);
   } catch {
     await startTrackAudio(state.currentTrack, state.currentTime);
   }
@@ -360,11 +547,13 @@ export function seekMusic(seconds: number): void {
     try {
       audioEl.currentTime = clamped;
     } catch {
-      /* ignore before metadata */
+      pendingSeekSec = clamped;
     }
   }
   patch({ currentTime: clamped });
   syncMediaSessionPosition();
+  persistPlaybackNow(false);
+  pushLockScreenNotificationSync(true);
 }
 
 export function setMusicVolume(volume: number): void {
@@ -391,6 +580,8 @@ export async function playNextTrack(fromAutoEnd = false): Promise<void> {
     } else {
       patch({ isPlaying: false, currentTime: 0 });
       if (audioEl) audioEl.currentTime = 0;
+      persistPlaybackNow(true);
+      pushLockScreenNotificationSync(true);
       return;
     }
   }
@@ -418,6 +609,7 @@ export function addToQueue(track: MusicTrack): void {
   const next = [...state.queue, track];
   originalOrder = [...originalOrder, track];
   patch({ queue: next });
+  persistPlaybackNow(false);
 }
 
 export function playTrackNext(track: MusicTrack): void {
@@ -428,6 +620,7 @@ export function playTrackNext(track: MusicTrack): void {
     ? filtered.findIndex((t) => t.id === state.currentTrack!.id)
     : -1;
   patch({ queue: filtered, queueIndex: currentIdx });
+  persistPlaybackNow(false);
 }
 
 export function removeFromQueue(trackId: string): void {
@@ -436,6 +629,7 @@ export function removeFromQueue(trackId: string): void {
     ? filtered.findIndex((t) => t.id === state.currentTrack!.id)
     : -1;
   patch({ queue: filtered, queueIndex: currentIdx });
+  persistPlaybackNow(false);
 }
 
 export function moveInQueue(fromIdx: number, toIdx: number): void {
@@ -449,6 +643,7 @@ export function moveInQueue(fromIdx: number, toIdx: number): void {
     ? next.findIndex((t) => t.id === state.currentTrack!.id)
     : -1;
   patch({ queue: next, queueIndex: currentIdx });
+  persistPlaybackNow(false);
 }
 
 export function clearQueue(): void {
@@ -459,6 +654,7 @@ export function clearQueue(): void {
     originalOrder = [];
     patch({ queue: [], queueIndex: -1 });
   }
+  persistPlaybackNow(false);
 }
 
 export function toggleShuffle(): void {
@@ -474,12 +670,15 @@ export function toggleShuffle(): void {
       : -1;
     patch({ shuffle: false, queue: restored, queueIndex: idx });
   }
+  persistPlaybackNow(false);
+  if (state.currentTrack) pushLockScreenNotificationSync(true);
 }
 
 export function cycleRepeat(): RepeatMode {
   const next: RepeatMode =
     state.repeat === "off" ? "all" : state.repeat === "all" ? "one" : "off";
   patch({ repeat: next });
+  persistPlaybackNow(false);
   return next;
 }
 
@@ -497,6 +696,9 @@ export function stopAndCloseMusicPlayer(): void {
     audioEl.src = "";
   }
   originalOrder = [];
+  pendingSeekSec = null;
   syncMediaSession(null);
+  savePlaybackCheckpoint(null, { immediateCloud: true });
+  void syncNativeMusicNotification(null, false, { force: true });
   patch({ ...INITIAL_STATE });
 }

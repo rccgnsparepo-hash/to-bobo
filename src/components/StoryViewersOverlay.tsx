@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X,
@@ -11,8 +12,9 @@ import { Avatar } from "@/components/Avatar";
 import { formatDistanceToNowStrict } from "date-fns";
 import { Link } from "react-router-dom";
 import type { StoryViewsData } from "@/lib/storyViews";
+import { useStoryThemePalette } from "@/lib/storyTheme";
 
-function formatRealtimeViewedAt(viewedAt: string, storyCreatedAt: string): string {
+function formatRealtimeViewedAt(viewedAt: string): string {
   try {
     const vTime = new Date(viewedAt).getTime();
     const now = Date.now();
@@ -27,7 +29,6 @@ function formatRealtimeViewedAt(viewedAt: string, storyCreatedAt: string): strin
     if (diffSec < 86400) {
       return `${Math.floor(diffSec / 3600)}h ago`;
     }
-    // Fall back to date-fns
     return `${formatDistanceToNowStrict(new Date(viewedAt))} ago`;
   } catch {
     return "Recently";
@@ -51,15 +52,14 @@ export function StoryViewersOverlay({
   storyCreatedAt: string;
   storyAuthorId?: string;
 }) {
+  const palette = useStoryThemePalette();
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState<"all" | "reactions">("all");
-
-  const storyTime = new Date(storyCreatedAt).getTime();
 
   // Viewers list — never include the author
   const realViewers = (viewsData.viewers || []).filter((v) => {
     if (!v || !v.id) return false;
-    if (storyAuthorId && v.id === storyAuthorId) return false; // remove author
+    if (storyAuthorId && v.id === storyAuthorId) return false;
     return true;
   });
 
@@ -76,10 +76,10 @@ export function StoryViewersOverlay({
   const realCount = realViewers.length;
   const totalReactionsCount = realViewers.filter((v) => Boolean(v.reaction)).length;
 
-  return (
+  const content = (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-[95] flex items-end justify-center pointer-events-auto">
+        <div className="fixed inset-0 z-[10010] flex items-end justify-center pointer-events-auto">
           {/* Backdrop blur */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -103,33 +103,64 @@ export function StoryViewersOverlay({
                 onClose();
               }
             }}
-            className="relative w-full max-w-lg bg-[#0e0e11] border-t border-white/15 rounded-t-[32px] overflow-hidden flex flex-col max-h-[82dvh] shadow-2xl z-10"
+            className="relative w-full max-w-lg rounded-t-[32px] overflow-hidden flex flex-col max-h-[82dvh] shadow-2xl z-10"
+            style={{
+              backgroundColor: palette.surfaceBg,
+              color: palette.surfaceText,
+              borderTop: `1px solid ${palette.surfaceBorder}`,
+            }}
           >
             {/* Grab handle indicator */}
             <div className="pt-3 pb-1 flex justify-center cursor-grab active:cursor-grabbing">
-              <div className="w-12 h-1.5 rounded-full bg-white/25" />
+              <div
+                className="w-12 h-1.5 rounded-full opacity-35"
+                style={{ backgroundColor: palette.surfaceMutedText }}
+              />
             </div>
 
             {/* Header */}
-            <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-snap/15 border border-snap/30 flex items-center justify-center text-snap">
+            <div
+              className="px-5 py-3 flex items-center justify-between"
+              style={{ borderBottom: `1px solid ${palette.surfaceBorder}` }}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: palette.pillBg,
+                    border: `1px solid ${palette.pillBorder}`,
+                    color: palette.accentHex,
+                  }}
+                >
                   <Eye className="w-4 h-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <h3 className="font-display text-base font-bold text-white tracking-tight">
+                    <h3 className="font-display text-base font-bold tracking-tight truncate">
                       Story Viewers
                     </h3>
-                    <span className="px-2 py-0.5 rounded-full bg-snap text-black text-xs font-black">
+                    <span
+                      className="px-2 py-0.5 rounded-full text-xs font-black shrink-0"
+                      style={palette.ctaStyle}
+                    >
                       {realCount}
                     </span>
-                    <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-semibold bg-emerald-500/10 px-1.5 py-0.5 rounded-full">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span
+                      className="flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: palette.pillBg,
+                        color: palette.accentHex,
+                        border: `1px solid ${palette.pillBorder}`,
+                      }}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: palette.accentHex }}
+                      />
                       Views
                     </span>
                   </div>
-                  <p className="text-[11px] text-white/50">
+                  <p className="text-[11px] truncate" style={{ color: palette.surfaceMutedText }}>
                     Seen by {realCount} {realCount === 1 ? "person" : "people"} · Posted {formatDistanceToNowStrict(new Date(storyCreatedAt))} ago
                   </p>
                 </div>
@@ -138,7 +169,12 @@ export function StoryViewersOverlay({
               <button
                 type="button"
                 onClick={onClose}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 text-white/70 hover:text-white flex items-center justify-center transition"
+                className="w-9 h-9 rounded-full flex items-center justify-center transition cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: palette.pillBg,
+                  color: palette.pillText,
+                  border: `1px solid ${palette.pillBorder}`,
+                }}
                 aria-label="Close viewers overlay"
               >
                 <X className="w-4 h-4" />
@@ -146,9 +182,18 @@ export function StoryViewersOverlay({
             </div>
 
             {/* Story Mini Summary Card */}
-            <div className="mx-5 my-3 p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center gap-3">
+            <div
+              className="mx-5 my-3 p-3 rounded-2xl flex items-center gap-3"
+              style={{
+                backgroundColor: palette.pillBg,
+                border: `1px solid ${palette.pillBorder}`,
+              }}
+            >
               {storyMediaUrl && (
-                <div className="w-12 h-14 rounded-xl overflow-hidden bg-black shrink-0 border border-white/10">
+                <div
+                  className="w-12 h-14 rounded-xl overflow-hidden bg-black shrink-0"
+                  style={{ border: `1px solid ${palette.surfaceBorder}` }}
+                >
                   <img
                     src={storyMediaUrl}
                     alt="Story preview"
@@ -157,16 +202,16 @@ export function StoryViewersOverlay({
                 </div>
               )}
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-semibold text-white/90 truncate">
+                <div className="text-xs font-semibold truncate">
                   {storyCaption || "Story Moment"}
                 </div>
                 <div className="flex items-center gap-2 mt-1">
-                  <div className="flex items-center gap-1 text-[11px] text-snap font-bold">
+                  <div className="flex items-center gap-1 text-[11px] font-bold" style={{ color: palette.accentHex }}>
                     <Eye className="w-3.5 h-3.5" />
                     <span>{realCount} Views</span>
                   </div>
                   {totalReactionsCount > 0 && (
-                    <div className="flex items-center gap-1 text-[11px] text-pink-400 font-bold">
+                    <div className="flex items-center gap-1 text-[11px] text-pink-500 font-bold">
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>{totalReactionsCount} Reactions</span>
                     </div>
@@ -176,11 +221,19 @@ export function StoryViewersOverlay({
 
               {/* Reaction Badges Stack */}
               {totalReactionsCount > 0 && (
-                <div className="flex items-center gap-1 shrink-0 bg-white/10 px-2.5 py-1 rounded-full border border-white/10">
+                <div
+                  className="flex items-center gap-1 shrink-0 px-2.5 py-1 rounded-full"
+                  style={{
+                    backgroundColor: palette.surfaceBg,
+                    border: `1px solid ${palette.surfaceBorder}`,
+                  }}
+                >
                   {Object.entries(viewsData.reactions || {}).map(([emoji, count]) => (
                     <span key={emoji} className="text-xs flex items-center gap-0.5">
                       <span>{emoji}</span>
-                      <span className="text-[10px] text-white/70 font-bold">{count}</span>
+                      <span className="text-[10px] font-bold" style={{ color: palette.surfaceMutedText }}>
+                        {count}
+                      </span>
                     </span>
                   ))}
                 </div>
@@ -193,11 +246,16 @@ export function StoryViewersOverlay({
                 <button
                   type="button"
                   onClick={() => setActiveTab("all")}
-                  className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 border ${
+                  className="flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  style={
                     activeTab === "all"
-                      ? "bg-snap text-black border-snap"
-                      : "bg-white/5 text-white/70 border-white/10 hover:bg-white/10 hover:text-white"
-                  }`}
+                      ? palette.ctaStyle
+                      : {
+                          backgroundColor: palette.pillBg,
+                          color: palette.surfaceMutedText,
+                          border: `1px solid ${palette.pillBorder}`,
+                        }
+                  }
                 >
                   <Eye className="w-3.5 h-3.5" />
                   <span>All Viewers ({realCount})</span>
@@ -205,11 +263,16 @@ export function StoryViewersOverlay({
                 <button
                   type="button"
                   onClick={() => setActiveTab("reactions")}
-                  className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 border ${
+                  className="flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  style={
                     activeTab === "reactions"
-                      ? "bg-snap text-black border-snap"
-                      : "bg-white/5 text-white/70 border-white/10 hover:bg-white/10 hover:text-white"
-                  }`}
+                      ? palette.ctaStyle
+                      : {
+                          backgroundColor: palette.pillBg,
+                          color: palette.surfaceMutedText,
+                          border: `1px solid ${palette.pillBorder}`,
+                        }
+                  }
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Reactions ({totalReactionsCount})</span>
@@ -217,18 +280,27 @@ export function StoryViewersOverlay({
               </div>
 
               <div className="relative">
-                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
+                <Search
+                  className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2"
+                  style={{ color: palette.surfaceMutedText }}
+                />
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search viewers by name or @handle…"
-                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-snap transition"
+                  className="w-full rounded-xl pl-9 pr-8 py-2.5 text-xs focus:outline-none transition"
+                  style={{
+                    backgroundColor: palette.pillBg,
+                    color: palette.surfaceText,
+                    border: `1px solid ${palette.pillBorder}`,
+                  }}
                 />
                 {query && (
                   <button
                     type="button"
                     onClick={() => setQuery("")}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                    style={{ color: palette.surfaceMutedText }}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -237,20 +309,29 @@ export function StoryViewersOverlay({
             </div>
 
             {/* Viewers List */}
-            <div className="flex-1 overflow-y-auto px-5 py-2 divide-y divide-white/5">
+            <div
+              className="flex-1 overflow-y-auto px-5 py-2 pb-6 divide-y"
+              style={{ borderColor: palette.surfaceBorder }}
+            >
               {filteredViewers.length === 0 ? (
-                <div className="py-12 text-center text-white/40 text-xs px-6">
+                <div className="py-12 text-center text-xs px-6" style={{ color: palette.surfaceMutedText }}>
                   {query ? (
                     `No viewers matching "${query}"`
                   ) : activeTab === "reactions" ? (
                     "No reactions on this story yet."
                   ) : (
                     <div className="space-y-2">
-                      <div className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center mx-auto text-white/30">
-                        <Radio className="w-5 h-5 text-snap" />
+                      <div
+                        className="w-10 h-10 rounded-full flex items-center justify-center mx-auto"
+                        style={{
+                          backgroundColor: palette.pillBg,
+                          border: `1px solid ${palette.pillBorder}`,
+                        }}
+                      >
+                        <Radio className="w-5 h-5" style={{ color: palette.accentHex }} />
                       </div>
-                      <p className="font-medium text-white/80">No views yet</p>
-                      <p className="text-[11px] text-white/40 max-w-xs mx-auto">
+                      <p className="font-medium" style={{ color: palette.surfaceText }}>No views yet</p>
+                      <p className="text-[11px] max-w-xs mx-auto" style={{ color: palette.surfaceMutedText }}>
                         When people watch your story, their views will appear here.
                       </p>
                     </div>
@@ -258,15 +339,14 @@ export function StoryViewersOverlay({
                 </div>
               ) : (
                 filteredViewers.map((viewer) => {
-                  const timeLabel = formatRealtimeViewedAt(viewer.viewed_at, storyCreatedAt);
+                  const timeLabel = formatRealtimeViewedAt(viewer.viewed_at);
                   const isJustNow = timeLabel === "Just now";
 
                   return (
                     <div
                       key={viewer.id}
-                      className="py-2.5 flex items-center justify-between gap-3 group hover:bg-white/[0.02] -mx-2 px-2 rounded-xl transition"
+                      className="py-2.5 flex items-center justify-between gap-3 group -mx-2 px-2 rounded-xl transition"
                     >
-                      {/* User Profile Info */}
                       <Link
                         to={`/u/${viewer.handle}`}
                         onClick={onClose}
@@ -279,7 +359,13 @@ export function StoryViewersOverlay({
                             size={40}
                           />
                           {viewer.reaction && (
-                            <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-black/90 border border-white/20 flex items-center justify-center text-xs shadow-md">
+                            <span
+                              className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-xs shadow-md"
+                              style={{
+                                backgroundColor: palette.surfaceBg,
+                                border: `1px solid ${palette.surfaceBorder}`,
+                              }}
+                            >
                               {viewer.reaction}
                             </span>
                           )}
@@ -287,15 +373,26 @@ export function StoryViewersOverlay({
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-xs text-white truncate group-hover:text-snap transition">
+                            <span className="font-semibold text-xs truncate">
                               {viewer.display_name}
                             </span>
                           </div>
-                          <div className="text-[11px] text-white/50 truncate flex items-center gap-1.5">
+                          <div
+                            className="text-[11px] truncate flex items-center gap-1.5"
+                            style={{ color: palette.surfaceMutedText }}
+                          >
                             <span>@{viewer.handle}</span>
                             <span>·</span>
-                            <span className={isJustNow ? "text-emerald-400 font-bold flex items-center gap-1" : ""}>
-                              {isJustNow && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+                            <span
+                              className={isJustNow ? "font-bold flex items-center gap-1" : ""}
+                              style={isJustNow ? { color: palette.accentHex } : undefined}
+                            >
+                              {isJustNow && (
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full animate-pulse"
+                                  style={{ backgroundColor: palette.accentHex }}
+                                />
+                              )}
                               {timeLabel}
                             </span>
                           </div>
@@ -311,4 +408,6 @@ export function StoryViewersOverlay({
       )}
     </AnimatePresence>
   );
+
+  return typeof document !== "undefined" ? createPortal(content, document.body) : content;
 }

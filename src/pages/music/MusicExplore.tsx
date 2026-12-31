@@ -59,14 +59,14 @@ export default function MusicExplore() {
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium text-[#C5E863] flex items-center gap-1.5">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#ff375f] flex items-center gap-1.5">
             <Compass className="w-3.5 h-3.5" />
             <span>Discover</span>
           </p>
-          <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">Explore</h1>
+          <h1 className="mt-1 text-3xl font-black tracking-tight text-white">Explore</h1>
         </div>
 
-        <div className="flex items-center gap-1 bg-[#13161c] p-1 rounded-full self-start sm:self-auto">
+        <div className="flex items-center gap-1 bg-white/[0.07] backdrop-blur-xl border border-white/[0.1] p-1 rounded-full self-start sm:self-auto">
           {TIME_WINDOWS.map((tw) => (
             <button
               key={tw.id}
@@ -74,8 +74,8 @@ export default function MusicExplore() {
               onClick={() => setTimeWindow(tw.id)}
               className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition whitespace-nowrap ${
                 timeWindow === tw.id
-                  ? "bg-[#C5E863] text-[#090a0c]"
-                  : "text-zinc-400 hover:text-white"
+                  ? "bg-[#ff375f] text-white"
+                  : "text-zinc-300 hover:text-white"
               }`}
             >
               {tw.label}
@@ -91,10 +91,10 @@ export default function MusicExplore() {
             key={g}
             type="button"
             onClick={() => setGenre(g)}
-            className={`px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition whitespace-nowrap ${
+            className={`px-4 py-2 rounded-full text-xs sm:text-sm font-semibold backdrop-blur-xl border transition whitespace-nowrap ${
               genre === g
-                ? "bg-white text-[#090a0c] font-semibold"
-                : "bg-[#141820] text-zinc-300 hover:bg-white/10"
+                ? "bg-white text-[#08090c] border-white"
+                : "bg-white/[0.07] border-white/[0.1] text-zinc-200 hover:bg-white/15"
             }`}
           >
             {g}
@@ -118,16 +118,16 @@ export default function MusicExplore() {
 
       {loading ? (
         <div className="py-12 flex items-center justify-center gap-2 text-zinc-400">
-          <Loader2 className="w-5 h-5 animate-spin text-[#C5E863]" />
-          <span className="text-sm">Loading Audius charts…</span>
+          <Loader2 className="w-5 h-5 animate-spin text-[#ff375f]" />
+          <span className="text-sm">Loading charts…</span>
         </div>
       ) : (
         <>
           <section className="space-y-3">
-            <h2 className="text-xl font-bold text-white">
+            <h2 className="text-xl font-extrabold text-white">
               Top {genre !== "All" ? genre : "Tracks"}
             </h2>
-            <div className="space-y-1">
+            <div className="rounded-3xl bg-white/[0.04] backdrop-blur-xl border border-white/[0.08] p-1.5 sm:p-2 space-y-0.5">
               {tracks.map((track, idx) => (
                 <MusicTrackRow
                   key={track.id}
@@ -153,14 +153,14 @@ export default function MusicExplore() {
 
           {underground.length > 0 && (
             <section className="space-y-3">
-              <h2 className="flex items-center gap-2 text-xl font-bold text-white">
-                <Flame className="w-5 h-5 text-orange-400" />
-                <span>Underground Trending</span>
+              <h2 className="flex items-center gap-2 text-xl font-extrabold text-white">
+                <Flame className="w-5 h-5 text-[#ff375f]" />
+                <span>Rising Artists</span>
               </h2>
               <p className="text-sm text-zinc-400 -mt-1.5">
-                Emerging independent artists gaining momentum on Audius.
+                Emerging independent creators gaining momentum on Flick Music.
               </p>
-              <div className="space-y-1">
+              <div className="rounded-3xl bg-white/[0.04] backdrop-blur-xl border border-white/[0.08] p-1.5 sm:p-2 space-y-0.5">
                 {underground.map((track, idx) => (
                   <MusicTrackRow
                     key={track.id}
@@ -187,15 +187,15 @@ export default function MusicExplore() {
 
           {playlists.length > 0 && (
             <section className="space-y-3">
-              <h2 className="text-xl font-bold text-white">Trending Playlists</h2>
+              <h2 className="text-xl font-extrabold text-white">Trending Playlists</h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
                 {playlists.map((pl) => (
                   <Link
                     key={pl.id}
                     to={`/music/playlist/${pl.id}`}
-                    className="group rounded-2xl bg-[#13161c] hover:bg-[#191d26] p-3 transition"
+                    className="group rounded-3xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] p-3 transition"
                   >
-                    <div className="aspect-square w-full rounded-xl overflow-hidden bg-[#1b2029]">
+                    <div className="aspect-square w-full rounded-2xl overflow-hidden bg-white/[0.05]">
                       <MusicArtwork
                         src={pl.artworkUrl}
                         alt={pl.name}

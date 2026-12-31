@@ -1,15 +1,22 @@
 /**
- * Persistent Flick Music library store.
- * Stores user-owned playlists, liked tracks, listening history, saved artists,
- * saved playlists, and recent searches in localStorage with automatic cloud
- * sync via Flick's existing Supabase `user_settings` table when signed in.
+ * Persistent Flick Music library & cross-device playback checkpoint store.
  *
- * Audio files are NEVER downloaded or stored locally.
+ * Stores liked tracks, personal playlists, listening history, saved artists,
+ * saved playlists, recent searches, and the active playback checkpoint (track,
+ * queue, current timestamp, shuffle & repeat state) locally (with Android
+ * SharedPreferences mirroring via nativeAuthStorage) AND syncs cleanly to
+ * Supabase `user_settings.theme.flick_music_v1` so users seamlessly continue
+ * playback from the exact track and timestamp across APK, Electron EXE, and Web.
  */
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import type { MusicArtist, MusicPlaylist, MusicTrack } from "@/lib/music/types";
+import type { Json } from "@/integrations/supabase/types";
+import {
+  readPersistentAuthItem,
+  writePersistentAuthItem,
+} from "@/integrations/supabase/nativeAuthStorage";
+import type { MusicArtist, MusicPlaylist, MusicTrack, RepeatMode } from "@/lib/music/types";
 
 export interface UserMusicPlaylist {
   id: string;
@@ -29,6 +36,17 @@ export interface MusicLibrarySnapshot {
   recentSearches: string[];
 }
 
+export interface MusicPlaybackCheckpoint {
+  track: MusicTrack;
+  queue: MusicTrack[];
+  queueIndex: number;
+  currentTime: number;
+  duration: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  updatedAtMs: number;
+}
+
 const EMPTY_LIBRARY: MusicLibrarySnapshot = {
   likedTracks: [],
   recentlyPlayed: [],
@@ -39,12 +57,16 @@ const EMPTY_LIBRARY: MusicLibrarySnapshot = {
 };
 
 const STORAGE_KEY = "flick:music:library:v1";
-const CLOUD_SETTING_KEY = "flick_music_library_v1";
+const PLAYBACK_STORAGE_KEY = "flick:music:playback:v1";
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
 
 function loadLocal(): MusicLibrarySnapshot {
-  if (typeof localStorage === "undefined") return { ...EMPTY_LIBRARY };
+  if (typeof window === "undefined") return { ...EMPTY_LIBRARY };
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readPersistentAuthItem(STORAGE_KEY);
     if (!raw) return { ...EMPTY_LIBRARY };
     const parsed = JSON.parse(raw) as Partial<MusicLibrarySnapshot>;
     return {
@@ -60,50 +82,109 @@ function loadLocal(): MusicLibrarySnapshot {
   }
 }
 
+export function getSavedPlaybackCheckpoint(): MusicPlaybackCheckpoint | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = readPersistentAuthItem(PLAYBACK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<MusicPlaybackCheckpoint>;
+    if (!parsed?.track?.id || !parsed.track.title) return null;
+    return {
+      track: parsed.track,
+      queue: Array.isArray(parsed.queue) && parsed.queue.length > 0 ? parsed.queue : [parsed.track],
+      queueIndex: typeof parsed.queueIndex === "number" ? parsed.queueIndex : 0,
+      currentTime:
+        typeof parsed.currentTime === "number" && Number.isFinite(parsed.currentTime)
+          ? Math.max(0, parsed.currentTime)
+          : 0,
+      duration:
+        typeof parsed.duration === "number" && Number.isFinite(parsed.duration)
+          ? Math.max(0, parsed.duration)
+          : parsed.track.durationSec || 0,
+      shuffle: Boolean(parsed.shuffle),
+      repeat: parsed.repeat === "all" || parsed.repeat === "one" ? parsed.repeat : "off",
+      updatedAtMs: typeof parsed.updatedAtMs === "number" ? parsed.updatedAtMs : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 let state: MusicLibrarySnapshot = loadLocal();
+let playbackCheckpoint: MusicPlaybackCheckpoint | null = getSavedPlaybackCheckpoint();
 let cloudUserId: string | null = null;
 let cloudSyncTimer: number | null = null;
 const listeners = new Set<(snap: MusicLibrarySnapshot) => void>();
+const playbackSyncListeners = new Set<(cp: MusicPlaybackCheckpoint | null) => void>();
 
 function saveLocal(): void {
-  if (typeof localStorage === "undefined") return;
+  if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    writePersistentAuthItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     /* ignore storage quota */
   }
 }
 
-function scheduleCloudSave(): void {
+async function flushMusicStateToCloud(uid: string): Promise<void> {
+  try {
+    const { data: existing } = await supabase
+      .from("user_settings")
+      .select("theme")
+      .eq("user_id", uid)
+      .maybeSingle();
+
+    const currentTheme = isPlainObject(existing?.theme) ? existing.theme : {};
+    const compactLibrary: MusicLibrarySnapshot = {
+      likedTracks: state.likedTracks.slice(0, 120),
+      recentlyPlayed: state.recentlyPlayed.slice(0, 60),
+      userPlaylists: state.userPlaylists.slice(0, 40),
+      savedPlaylists: state.savedPlaylists.slice(0, 60),
+      savedArtists: state.savedArtists.slice(0, 80),
+      recentSearches: state.recentSearches.slice(0, 15),
+    };
+
+    const compactPlayback: MusicPlaybackCheckpoint | null = playbackCheckpoint
+      ? {
+          ...playbackCheckpoint,
+          queue: playbackCheckpoint.queue.slice(0, 30),
+        }
+      : null;
+
+    const nextTheme = {
+      ...currentTheme,
+      flick_music_v1: {
+        library: compactLibrary,
+        playback: compactPlayback,
+        syncedAtMs: Date.now(),
+      },
+    } as unknown as Json;
+
+    if (existing) {
+      await supabase
+        .from("user_settings")
+        .update({ theme: nextTheme, updated_at: new Date().toISOString() })
+        .eq("user_id", uid);
+    } else {
+      await supabase.from("user_settings").insert({
+        user_id: uid,
+        theme: nextTheme,
+        updated_at: new Date().toISOString(),
+      });
+    }
+  } catch {
+    /* offline or unavailable — local cache remains authoritative */
+  }
+}
+
+function scheduleCloudSave(delayMs = 1500): void {
   if (!cloudUserId || typeof window === "undefined") return;
   if (cloudSyncTimer !== null) window.clearTimeout(cloudSyncTimer);
   const uid = cloudUserId;
-  cloudSyncTimer = window.setTimeout(async () => {
+  cloudSyncTimer = window.setTimeout(() => {
     cloudSyncTimer = null;
-    try {
-      const compact: MusicLibrarySnapshot = {
-        likedTracks: state.likedTracks.slice(0, 120),
-        recentlyPlayed: state.recentlyPlayed.slice(0, 60),
-        userPlaylists: state.userPlaylists.slice(0, 40),
-        savedPlaylists: state.savedPlaylists.slice(0, 60),
-        savedArtists: state.savedArtists.slice(0, 80),
-        recentSearches: state.recentSearches.slice(0, 15),
-      };
-      await supabase
-        .from("user_settings")
-        .upsert(
-          {
-            user_id: uid,
-            key: CLOUD_SETTING_KEY,
-            value: compact,
-            updated_at: new Date().toISOString(),
-          } as never,
-          { onConflict: "user_id,key" } as never,
-        );
-    } catch {
-      /* offline or schema without user_settings.key — local cache remains authoritative */
-    }
-  }, 1500);
+    void flushMusicStateToCloud(uid);
+  }, delayMs);
 }
 
 function emit(): void {
@@ -113,51 +194,130 @@ function emit(): void {
   listeners.forEach((fn) => fn(snap));
 }
 
+export function savePlaybackCheckpoint(
+  cp: MusicPlaybackCheckpoint | null,
+  opts?: { immediateCloud?: boolean },
+): void {
+  playbackCheckpoint = cp;
+  if (typeof window !== "undefined") {
+    try {
+      if (cp) {
+        writePersistentAuthItem(PLAYBACK_STORAGE_KEY, JSON.stringify(cp));
+      } else {
+        writePersistentAuthItem(PLAYBACK_STORAGE_KEY, "");
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  if (opts?.immediateCloud && cloudUserId) {
+    if (cloudSyncTimer !== null) {
+      window.clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = null;
+    }
+    void flushMusicStateToCloud(cloudUserId);
+  } else {
+    scheduleCloudSave(opts?.immediateCloud ? 250 : 2500);
+  }
+}
+
+export function subscribePlaybackCheckpointSync(
+  listener: (cp: MusicPlaybackCheckpoint | null) => void,
+): () => void {
+  playbackSyncListeners.add(listener);
+  return () => {
+    playbackSyncListeners.delete(listener);
+  };
+}
+
 export async function syncMusicLibraryFromCloud(userId: string): Promise<void> {
   cloudUserId = userId;
   try {
     const { data, error } = await supabase
       .from("user_settings")
-      .select("value")
+      .select("theme")
       .eq("user_id", userId)
-      .eq("key" as never, CLOUD_SETTING_KEY)
       .maybeSingle();
     if (error || !data) return;
-    const remote = (data as unknown as { value?: Partial<MusicLibrarySnapshot> }).value;
-    if (!remote || typeof remote !== "object") return;
 
-    const mergedLiked = new Map<string, MusicTrack>();
-    for (const t of [...(remote.likedTracks || []), ...state.likedTracks]) {
-      if (t?.id) mergedLiked.set(t.id, t);
-    }
-    const mergedPlaylists = new Map<string, UserMusicPlaylist>();
-    for (const p of [...(remote.userPlaylists || []), ...state.userPlaylists]) {
-      if (p?.id) mergedPlaylists.set(p.id, p);
-    }
-    const mergedHistory = new Map<string, MusicTrack>();
-    for (const t of [...state.recentlyPlayed, ...(remote.recentlyPlayed || [])]) {
-      if (t?.id) mergedHistory.set(t.id, t);
+    const themeObj = isPlainObject(data.theme) ? data.theme : null;
+    const envelope = themeObj && isPlainObject(themeObj.flick_music_v1) ? themeObj.flick_music_v1 : null;
+    if (!envelope) return;
+
+    const remoteLib = isPlainObject(envelope.library)
+      ? (envelope.library as Partial<MusicLibrarySnapshot>)
+      : null;
+
+    if (remoteLib) {
+      const mergedLiked = new Map<string, MusicTrack>();
+      for (const t of [...(remoteLib.likedTracks || []), ...state.likedTracks]) {
+        if (t?.id) mergedLiked.set(t.id, t);
+      }
+      const mergedPlaylists = new Map<string, UserMusicPlaylist>();
+      for (const p of [...(remoteLib.userPlaylists || []), ...state.userPlaylists]) {
+        if (p?.id) mergedPlaylists.set(p.id, p);
+      }
+      const mergedHistory = new Map<string, MusicTrack>();
+      for (const t of [...state.recentlyPlayed, ...(remoteLib.recentlyPlayed || [])]) {
+        if (t?.id) mergedHistory.set(t.id, t);
+      }
+
+      state = {
+        likedTracks: Array.from(mergedLiked.values()),
+        userPlaylists: Array.from(mergedPlaylists.values()),
+        recentlyPlayed: Array.from(mergedHistory.values()).slice(0, 60),
+        savedPlaylists:
+          state.savedPlaylists.length >= (remoteLib.savedPlaylists?.length || 0)
+            ? state.savedPlaylists
+            : remoteLib.savedPlaylists || [],
+        savedArtists:
+          state.savedArtists.length >= (remoteLib.savedArtists?.length || 0)
+            ? state.savedArtists
+            : remoteLib.savedArtists || [],
+        recentSearches: Array.from(
+          new Set([...state.recentSearches, ...(remoteLib.recentSearches || [])]),
+        ).slice(0, 15),
+      };
+      saveLocal();
+      const snap = { ...state };
+      listeners.forEach((fn) => fn(snap));
     }
 
-    state = {
-      likedTracks: Array.from(mergedLiked.values()),
-      userPlaylists: Array.from(mergedPlaylists.values()),
-      recentlyPlayed: Array.from(mergedHistory.values()).slice(0, 60),
-      savedPlaylists:
-        state.savedPlaylists.length >= (remote.savedPlaylists?.length || 0)
-          ? state.savedPlaylists
-          : remote.savedPlaylists || [],
-      savedArtists:
-        state.savedArtists.length >= (remote.savedArtists?.length || 0)
-          ? state.savedArtists
-          : remote.savedArtists || [],
-      recentSearches: Array.from(
-        new Set([...state.recentSearches, ...(remote.recentSearches || [])]),
-      ).slice(0, 15),
-    };
-    saveLocal();
-    const snap = { ...state };
-    listeners.forEach((fn) => fn(snap));
+    const remotePlayback = isPlainObject(envelope.playback)
+      ? (envelope.playback as Partial<MusicPlaybackCheckpoint>)
+      : null;
+
+    if (remotePlayback?.track?.id && typeof remotePlayback.updatedAtMs === "number") {
+      const localTs = playbackCheckpoint?.updatedAtMs ?? 0;
+      if (remotePlayback.updatedAtMs > localTs + 1500) {
+        const normalized: MusicPlaybackCheckpoint = {
+          track: remotePlayback.track,
+          queue:
+            Array.isArray(remotePlayback.queue) && remotePlayback.queue.length > 0
+              ? remotePlayback.queue
+              : [remotePlayback.track],
+          queueIndex:
+            typeof remotePlayback.queueIndex === "number" ? remotePlayback.queueIndex : 0,
+          currentTime:
+            typeof remotePlayback.currentTime === "number"
+              ? Math.max(0, remotePlayback.currentTime)
+              : 0,
+          duration:
+            typeof remotePlayback.duration === "number"
+              ? Math.max(0, remotePlayback.duration)
+              : remotePlayback.track.durationSec || 0,
+          shuffle: Boolean(remotePlayback.shuffle),
+          repeat:
+            remotePlayback.repeat === "all" || remotePlayback.repeat === "one"
+              ? remotePlayback.repeat
+              : "off",
+          updatedAtMs: remotePlayback.updatedAtMs,
+        };
+        playbackCheckpoint = normalized;
+        writePersistentAuthItem(PLAYBACK_STORAGE_KEY, JSON.stringify(normalized));
+        playbackSyncListeners.forEach((fn) => fn(normalized));
+      }
+    }
   } catch {
     /* non-fatal */
   }

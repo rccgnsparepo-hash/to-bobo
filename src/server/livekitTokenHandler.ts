@@ -11,9 +11,18 @@ export interface LiveKitTokenRequest {
   ttlSeconds?: number;
 }
 
+function normalizeLiveKitServerUrl(raw: string | undefined): string {
+  const trimmed = (raw || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  if (/^https:\/\//i.test(trimmed)) return trimmed.replace(/^https:\/\//i, "wss://");
+  if (/^http:\/\//i.test(trimmed)) return trimmed.replace(/^http:\/\//i, "ws://");
+  if (!/^(wss?|https?):\/\//i.test(trimmed)) return `wss://${trimmed}`;
+  return trimmed;
+}
+
 export function isLiveKitServerConfigured(): boolean {
   return Boolean(
-    process.env.LIVEKIT_URL?.trim() &&
+    normalizeLiveKitServerUrl(process.env.LIVEKIT_URL) &&
       process.env.LIVEKIT_API_KEY?.trim() &&
       process.env.LIVEKIT_API_SECRET?.trim(),
   );
@@ -26,7 +35,7 @@ export function isLiveKitServerConfigured(): boolean {
 export async function mintLiveKitAccessToken(
   req: LiveKitTokenRequest,
 ): Promise<{ token: string; serverUrl: string; expiresInSeconds: number }> {
-  const serverUrl = process.env.LIVEKIT_URL?.trim();
+  const serverUrl = normalizeLiveKitServerUrl(process.env.LIVEKIT_URL);
   const apiKey = process.env.LIVEKIT_API_KEY?.trim();
   const apiSecret = process.env.LIVEKIT_API_SECRET?.trim();
 
@@ -93,6 +102,7 @@ export async function handleLiveKitTokenMiddleware(
 
   res.setHeader("Content-Type", "application/json");
   res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
 
   if (req.method === "OPTIONS") {

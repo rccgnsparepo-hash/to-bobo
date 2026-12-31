@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { ShieldX, AlertOctagon, HelpCircle, ArrowRight, X, ExternalLink } from "lucide-react";
 import type { SecurityEvaluation } from "@/lib/securityService";
@@ -10,10 +11,10 @@ interface Props {
 }
 
 export function SecurityBlockModal({ isOpen, evaluation, email, onClose }: Props) {
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === "undefined") return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+  return createPortal(
+    <div className="fixed inset-0 z-[1200] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
       <motion.div
         initial={{ opacity: 0, scale: 0.92, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -77,6 +78,7 @@ export function SecurityBlockModal({ isOpen, evaluation, email, onClose }: Props
           </span>
         </div>
       </motion.div>
-    </div>
+    </div>,
+    document.body
   );
 }

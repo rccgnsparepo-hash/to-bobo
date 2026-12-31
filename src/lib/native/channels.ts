@@ -12,6 +12,7 @@ export type ChannelId =
   | "news_v2"
   | "account_v2"
   | "uploads"
+  | "music_playback"
   | "typing";
 
 const CHANNELS: Array<{
@@ -34,6 +35,7 @@ const CHANNELS: Array<{
   { id: "news_v2",     name: "News Wire", description: "Breaking news and featured announcements", importance: 5, vibration: true, sound: "flick_notify.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
   { id: "account_v2",  name: "Account & Security", description: "Important account updates and security alerts", importance: 4, vibration: false, sound: "flick_notify.wav", visibility: 1, lights: false },
   { id: "uploads",     name: "Background Uploads", description: "Progress and completion alerts for uploads", importance: 2, vibration: false, visibility: 0, lights: false },
+  { id: "music_playback", name: "Flick Music Playback", description: "Persistent now-playing music controls", importance: 2, vibration: false, visibility: 1, lights: false },
   { id: "typing",      name: "Typing",   description: "In-app typing indicators", importance: 2, vibration: false, visibility: 1, lights: false },
 ];
 
@@ -80,10 +82,35 @@ export async function ensureNotificationChannels() {
               },
             ],
           },
+          {
+            id: "FLICK_MUSIC_CONTROLS",
+            actions: [
+              {
+                id: "music_toggle",
+                title: "Play / Pause",
+                foreground: false,
+              },
+              {
+                id: "music_next",
+                title: "Next",
+                foreground: false,
+              },
+              {
+                id: "music_shuffle",
+                title: "Shuffle",
+                foreground: false,
+              },
+              {
+                id: "music_stop",
+                title: "Close",
+                foreground: false,
+              },
+            ],
+          },
         ],
       });
     } catch (e) {
-      console.warn("[channels] failed to register DM reply action type", e);
+      console.warn("[channels] failed to register DM/Music action types", e);
     }
   } catch (e) {
     console.warn("[channels] plugin unavailable", e);

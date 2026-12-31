@@ -58,8 +58,10 @@ export function MusicTrackRow({
 
   return (
     <div
-      className={`group relative flex items-center gap-3 px-2.5 sm:px-3 py-2 rounded-xl transition-colors ${
-        isCurrent ? "bg-white/[0.07]" : "hover:bg-white/[0.05]"
+      className={`group relative flex items-center gap-3 px-2.5 sm:px-3 py-2.5 rounded-2xl transition-colors ${
+        isCurrent
+          ? "bg-white/[0.11] backdrop-blur-xl border border-white/[0.12]"
+          : "hover:bg-white/[0.06] border border-transparent"
       }`}
     >
       {/* Optional index or play affordance */}
@@ -67,9 +69,9 @@ export function MusicTrackRow({
         <span className="hidden sm:flex w-6 shrink-0 items-center justify-center text-xs tabular-nums text-zinc-500">
           {isPlayingCurrent ? (
             <span className="inline-flex items-end gap-[2px] h-3" aria-label="Playing">
-              <span className="w-[2px] h-full bg-[#C5E863] rounded-full animate-pulse" />
-              <span className="w-[2px] h-2/3 bg-[#C5E863] rounded-full" />
-              <span className="w-[2px] h-4/5 bg-[#C5E863] rounded-full animate-pulse" />
+              <span className="w-[2px] h-full bg-[#ff375f] rounded-full animate-pulse" />
+              <span className="w-[2px] h-2/3 bg-[#ff375f] rounded-full" />
+              <span className="w-[2px] h-4/5 bg-[#ff375f] rounded-full animate-pulse" />
             </span>
           ) : (
             index + 1
@@ -91,7 +93,7 @@ export function MusicTrackRow({
           }`}
         >
           {isPlayingCurrent ? (
-            <Pause className="w-5 h-5 text-[#C5E863] fill-[#C5E863]" />
+            <Pause className="w-5 h-5 text-[#ff375f] fill-[#ff375f]" />
           ) : (
             <Play className="w-5 h-5 text-white fill-white translate-x-[1px]" />
           )}
@@ -103,8 +105,8 @@ export function MusicTrackRow({
         <button
           type="button"
           onClick={handlePlay}
-          className={`block max-w-full truncate text-left text-[14px] font-semibold leading-tight transition ${
-            isCurrent ? "text-[#C5E863]" : "text-white hover:text-[#C5E863]"
+          className={`block max-w-full truncate text-left text-[14.5px] font-semibold leading-tight transition ${
+            isCurrent ? "text-[#ff375f]" : "text-white hover:text-[#ff6482]"
           }`}
         >
           {track.title}
@@ -167,10 +169,10 @@ export function MusicTrackRow({
         }}
         aria-label={liked ? "Unlike song" : "Like song"}
         className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition ${
-          liked ? "text-[#C5E863]" : "text-zinc-500 hover:text-white"
+          liked ? "text-[#ff375f]" : "text-zinc-500 hover:text-white"
         }`}
       >
-        <Heart className={`w-4 h-4 ${liked ? "fill-[#C5E863]" : ""}`} />
+        <Heart className={`w-4 h-4 ${liked ? "fill-[#ff375f]" : ""}`} />
       </button>
 
       {/* More actions */}
@@ -191,7 +193,7 @@ export function MusicTrackRow({
               onClick={() => setMenuOpen(false)}
               aria-hidden="true"
             />
-            <div className="absolute right-0 top-11 z-50 w-52 rounded-2xl bg-[#181b22] border border-white/10 shadow-2xl p-1.5 text-sm text-zinc-200">
+            <div className="absolute right-0 top-11 z-50 w-52 rounded-2xl bg-[#161922]/95 backdrop-blur-2xl border border-white/15 shadow-2xl p-1.5 text-sm text-zinc-200">
               <button
                 type="button"
                 onClick={() => {

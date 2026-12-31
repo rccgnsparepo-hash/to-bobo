@@ -95,22 +95,22 @@ export default function MusicHome() {
       {/* Header row with greeting & quick shortcuts */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium text-zinc-500">Powered by Audius</p>
-          <h1 className="mt-1 text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+          <p className="text-xs font-semibold uppercase tracking-widest text-[#ff375f]">Flick Music</p>
+          <h1 className="mt-1 text-3xl sm:text-4xl font-black tracking-tight text-white">
             {getGreeting()}
           </h1>
         </div>
         <div className="flex items-center gap-2">
           <Link
             to="/music/search"
-            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.07] hover:bg-white/[0.12] text-sm font-medium text-zinc-200 transition whitespace-nowrap"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl border border-white/[0.12] text-sm font-medium text-zinc-100 transition whitespace-nowrap"
           >
-            <Search className="w-4 h-4 text-zinc-400" />
-            <span>Search music</span>
+            <Search className="w-4 h-4 text-zinc-300" />
+            <span>Search</span>
           </Link>
           <Link
             to="/music/rooms"
-            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#C5E863]/15 hover:bg-[#C5E863]/25 text-sm font-semibold text-[#C5E863] transition whitespace-nowrap"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#ff375f]/20 hover:bg-[#ff375f]/30 border border-[#ff375f]/35 text-sm font-semibold text-[#ff6482] transition whitespace-nowrap"
           >
             <Radio className="w-4 h-4" />
             <span>Listening Rooms</span>
@@ -120,23 +120,23 @@ export default function MusicHome() {
 
       {/* Hero Featured Track Banner */}
       {loading && !heroTrack ? (
-        <div className="h-[260px] sm:h-[300px] rounded-[28px] bg-[#13161c] animate-pulse" />
+        <div className="h-[260px] sm:h-[300px] rounded-[28px] bg-white/[0.05] animate-pulse" />
       ) : heroTrack ? (
-        <section className="relative rounded-[28px] overflow-hidden bg-[#13161c] min-h-[250px] sm:min-h-[300px] flex items-end">
-          {/* Background artwork with soft bleed */}
+        <section className="relative rounded-[30px] overflow-hidden bg-[#101218] border border-white/[0.14] min-h-[250px] sm:min-h-[300px] flex items-end shadow-2xl">
+          {/* Background artwork with soft glass bleed */}
           <div className="absolute inset-0">
             <MusicArtwork
               src={heroTrack.artworkLargeUrl || heroTrack.artworkUrl}
               alt={heroTrack.title}
-              className="w-full h-full scale-105 opacity-70"
+              className="w-full h-full scale-105 opacity-75"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#090a0c] via-[#090a0c]/75 to-[#090a0c]/20" />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#090a0c]/95 via-[#090a0c]/60 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#050608] via-[#050608]/70 to-black/20" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#050608]/90 via-[#050608]/55 to-transparent" />
           </div>
 
           <div className="relative z-10 w-full p-6 sm:p-8 flex flex-col sm:flex-row sm:items-end justify-between gap-6">
             <div className="flex items-end gap-5 min-w-0">
-              <div className="hidden sm:block w-32 h-32 rounded-2xl overflow-hidden shadow-2xl shrink-0 ring-1 ring-white/15">
+              <div className="hidden sm:block w-32 h-32 rounded-2xl overflow-hidden shadow-2xl shrink-0 ring-1 ring-white/20">
                 <MusicArtwork
                   src={heroTrack.artworkLargeUrl || heroTrack.artworkUrl}
                   alt={heroTrack.title}
@@ -144,33 +144,33 @@ export default function MusicHome() {
                 />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-semibold tracking-wider uppercase text-[#C5E863]">
-                  Trending #1{selectedGenre !== "All" ? ` · ${selectedGenre}` : ""}
+                <p className="text-xs font-bold tracking-wider uppercase text-[#ff375f]">
+                  Featured #1{selectedGenre !== "All" ? ` · ${selectedGenre}` : ""}
                 </p>
                 <h2 className="mt-1.5 text-2xl sm:text-4xl font-black tracking-tight text-white leading-tight line-clamp-2">
                   {heroTrack.title}
                 </h2>
-                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-zinc-300">
+                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-zinc-200">
                   <button
                     type="button"
                     onClick={() => {
                       if (heroTrack.artist.id) navigate(`/music/artist/${heroTrack.artist.id}`);
                     }}
-                    className="font-semibold text-white hover:text-[#C5E863] transition"
+                    className="font-semibold text-white hover:text-[#ff375f] transition"
                   >
                     {heroTrack.artist.name}
                   </button>
                   {heroTrack.genre && (
                     <>
-                      <span className="text-zinc-500">·</span>
+                      <span className="text-zinc-400">·</span>
                       <span>{heroTrack.genre}</span>
                     </>
                   )}
-                  <span className="text-zinc-500">·</span>
+                  <span className="text-zinc-400">·</span>
                   <span className="tabular-nums">{formatTrackDuration(heroTrack.durationSec)}</span>
                   {typeof heroTrack.playCount === "number" && heroTrack.playCount > 0 && (
                     <>
-                      <span className="text-zinc-500">·</span>
+                      <span className="text-zinc-400">·</span>
                       <span className="tabular-nums">
                         {formatCompactCount(heroTrack.playCount)} plays
                       </span>
@@ -184,7 +184,7 @@ export default function MusicHome() {
               <button
                 type="button"
                 onClick={handlePlayHero}
-                className="flex items-center gap-2 px-6 py-3 rounded-full bg-[#C5E863] hover:bg-[#d2f07b] text-[#090a0c] font-bold text-sm transition active:scale-95 whitespace-nowrap"
+                className="flex items-center gap-2 px-6 py-3 rounded-full bg-white hover:bg-zinc-100 text-[#08090c] font-bold text-sm transition active:scale-95 whitespace-nowrap shadow-xl"
               >
                 {isHeroPlaying ? (
                   <>
@@ -212,13 +212,13 @@ export default function MusicHome() {
                   })
                 }
                 aria-label="Share track in Flick"
-                className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition"
+                className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-xl border border-white/20 text-white flex items-center justify-center transition"
               >
                 <Share2 className="w-4 h-4" />
               </button>
               <Link
                 to={`/music/track/${heroTrack.id}`}
-                className="px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white text-sm font-medium transition whitespace-nowrap"
+                className="px-4 py-3 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-xl border border-white/20 text-white text-sm font-medium transition whitespace-nowrap"
               >
                 Details
               </Link>
@@ -228,7 +228,7 @@ export default function MusicHome() {
       ) : null}
 
       {/* Genre filter strip */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1 no-scrollbar">
         {MUSIC_GENRES.map((genre) => {
           const active = selectedGenre === genre;
           return (
@@ -236,10 +236,10 @@ export default function MusicHome() {
               key={genre}
               type="button"
               onClick={() => setSelectedGenre(genre)}
-              className={`px-4 py-2 rounded-full text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition ${
+              className={`px-4 py-2 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 backdrop-blur-xl border transition ${
                 active
-                  ? "bg-white text-[#090a0c] font-semibold"
-                  : "bg-[#151820] text-zinc-300 hover:bg-white/10 hover:text-white"
+                  ? "bg-white text-[#08090c] border-white"
+                  : "bg-white/[0.07] border-white/[0.1] text-zinc-200 hover:bg-white/15 hover:text-white"
               }`}
             >
               {genre}
@@ -271,7 +271,7 @@ export default function MusicHome() {
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-lg font-bold text-white">
-              <History className="w-4 h-4 text-[#C5E863]" />
+              <History className="w-4 h-4 text-[#ff375f]" />
               <span>Jump back in</span>
             </h2>
             <Link
@@ -288,7 +288,7 @@ export default function MusicHome() {
                 key={track.id}
                 type="button"
                 onClick={() => void playTrack(track, { queue: library.recentlyPlayed })}
-                className="group flex items-center gap-3 p-2 rounded-2xl bg-[#13161c] hover:bg-[#1b1f28] text-left transition"
+                className="group flex items-center gap-3 p-2.5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] text-left transition"
               >
                 <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0">
                   <MusicArtwork src={track.artworkUrl} alt={track.title} className="w-full h-full" />
@@ -306,8 +306,8 @@ export default function MusicHome() {
       {/* Trending Tracks */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-xl font-bold text-white">
-            Trending {selectedGenre !== "All" ? selectedGenre : "on Audius"}
+          <h2 className="text-xl font-extrabold text-white">
+            Top {selectedGenre !== "All" ? selectedGenre : "Charts"}
           </h2>
           <Link
             to="/music/explore"
@@ -321,18 +321,18 @@ export default function MusicHome() {
         {loading ? (
           <div className="space-y-2">
             {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="h-16 rounded-xl bg-[#13161c] animate-pulse" />
+              <div key={i} className="h-16 rounded-2xl bg-white/[0.05] animate-pulse" />
             ))}
           </div>
         ) : tracks.length === 0 ? (
-          <div className="rounded-2xl bg-[#13161c] p-8 text-center">
+          <div className="rounded-3xl bg-white/[0.05] backdrop-blur-xl border border-white/10 p-8 text-center">
             <Disc3 className="w-8 h-8 mx-auto text-zinc-600 mb-2" />
             <p className="text-sm text-zinc-400">
               No trending tracks found for {selectedGenre}. Try another genre.
             </p>
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="rounded-3xl bg-white/[0.04] backdrop-blur-xl border border-white/[0.08] p-1.5 sm:p-2 space-y-0.5">
             {tracks.slice(0, 12).map((track, idx) => (
               <MusicTrackRow
                 key={track.id}
@@ -360,15 +360,15 @@ export default function MusicHome() {
       {/* Popular Artists */}
       {popularArtists.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-xl font-bold text-white">Artists in this chart</h2>
-          <div className="flex gap-4 overflow-x-auto pb-2 -mx-1 px-1">
+          <h2 className="text-xl font-extrabold text-white">Artists in this chart</h2>
+          <div className="flex gap-4 overflow-x-auto pb-2 -mx-1 px-1 no-scrollbar">
             {popularArtists.map((artist) => (
               <Link
                 key={artist.id}
                 to={`/music/artist/${artist.id}`}
                 className="group w-[124px] shrink-0 text-center"
               >
-                <div className="w-[124px] h-[124px] rounded-full overflow-hidden bg-[#13161c] ring-1 ring-white/[0.06] group-hover:ring-[#C5E863]/60 transition">
+                <div className="w-[124px] h-[124px] rounded-full overflow-hidden bg-white/[0.05] ring-1 ring-white/[0.1] group-hover:ring-[#ff375f]/70 transition">
                   <MusicArtwork
                     src={artist.avatarUrl}
                     alt={artist.name}
@@ -387,15 +387,15 @@ export default function MusicHome() {
       {/* Popular Playlists */}
       {playlists.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-xl font-bold text-white">Popular Playlists</h2>
+          <h2 className="text-xl font-extrabold text-white">Popular Playlists</h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
             {playlists.slice(0, 10).map((pl) => (
               <Link
                 key={pl.id}
                 to={`/music/playlist/${pl.id}`}
-                className="group rounded-2xl bg-[#13161c] hover:bg-[#191d26] p-3 transition"
+                className="group rounded-3xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] p-3 transition"
               >
-                <div className="aspect-square w-full rounded-xl overflow-hidden bg-[#1c202a]">
+                <div className="aspect-square w-full rounded-2xl overflow-hidden bg-white/[0.06]">
                   <MusicArtwork
                     src={pl.artworkUrl}
                     alt={pl.name}
@@ -418,8 +418,8 @@ export default function MusicHome() {
       {library.likedTracks.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-xl font-bold text-white">
-              <Heart className="w-4 h-4 text-[#C5E863] fill-[#C5E863]" />
+            <h2 className="flex items-center gap-2 text-xl font-extrabold text-white">
+              <Heart className="w-4 h-4 text-[#ff375f] fill-[#ff375f]" />
               <span>Your Liked Songs</span>
             </h2>
             <Link

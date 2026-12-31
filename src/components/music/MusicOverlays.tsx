@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -70,31 +71,33 @@ export function MusicMiniPlayer() {
     player.duration > 0 ? Math.min(100, Math.max(0, (player.currentTime / player.duration) * 100)) : 0;
 
   return (
-    <div className="shrink-0 z-40 px-2.5 sm:px-4 pb-2 lg:pb-3 pointer-events-none">
-      <div className="pointer-events-auto relative rounded-2xl bg-[#161920]/95 backdrop-blur-xl border border-white/[0.08] shadow-2xl overflow-hidden">
-        {/* Progress bar hairline */}
-        <div className="absolute top-0 inset-x-0 h-[2px] bg-white/10">
+    <div className="w-full max-w-md lg:max-w-2xl mx-auto pointer-events-none">
+      <div className="pointer-events-auto relative rounded-full bg-[#191b23]/78 backdrop-blur-3xl border border-white/20 shadow-[0_12px_36px_rgba(0,0,0,0.62)] overflow-hidden">
+        {/* Hairline bottom progress glow */}
+        <div className="absolute bottom-0 inset-x-4 h-[2px] bg-white/10 rounded-full overflow-hidden">
           <div
-            className="h-full bg-[#C5E863] transition-[width] duration-150"
+            className="h-full bg-[#ff375f] transition-[width] duration-150"
             style={{ width: `${pct}%` }}
           />
         </div>
 
-        <div className="flex items-center gap-3 px-3 py-2.5">
+        <div className="flex items-center gap-2.5 pl-2.5 pr-2 py-1.5">
           <button
             type="button"
             onClick={() => setFullPlayerOpen(true)}
-            className="flex items-center gap-3 flex-1 min-w-0 text-left focus-visible:outline-none"
+            className="flex items-center gap-2.5 flex-1 min-w-0 text-left focus-visible:outline-none"
             aria-label="Open full-screen music player"
           >
             <MusicArtwork
               src={track.artworkUrl}
               alt={track.title}
-              className="w-11 h-11 rounded-xl shrink-0"
+              className="w-10 h-10 rounded-xl shrink-0 ring-1 ring-white/15"
             />
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold text-white truncate">{track.title}</div>
-              <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
+              <div className="text-[13.5px] font-bold text-white truncate leading-tight">
+                {track.title}
+              </div>
+              <div className="text-[11.5px] text-zinc-300/80 truncate flex items-center gap-1.5">
                 <span className="truncate">{track.artist.name}</span>
                 {player.error && (
                   <>
@@ -106,15 +109,15 @@ export function MusicMiniPlayer() {
             </div>
           </button>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <span className="hidden md:inline text-xs tabular-nums text-zinc-500 mr-2">
+          <div className="flex items-center gap-0.5 shrink-0">
+            <span className="hidden md:inline text-xs tabular-nums text-zinc-400 mr-2">
               {formatTrackDuration(player.currentTime)} / {formatTrackDuration(player.duration)}
             </span>
             <button
               type="button"
               onClick={() => void togglePlayPause()}
               aria-label={player.isPlaying ? "Pause" : "Play"}
-              className="w-11 h-11 rounded-full bg-[#C5E863] text-[#090a0c] flex items-center justify-center hover:opacity-90 active:scale-95 transition"
+              className="w-10 h-10 rounded-full text-white hover:bg-white/15 flex items-center justify-center active:scale-90 transition"
             >
               {player.isBuffering ? (
                 <Loader2 className="w-5 h-5 animate-spin" />
@@ -128,25 +131,25 @@ export function MusicMiniPlayer() {
               type="button"
               onClick={() => void playNextTrack()}
               aria-label="Next track"
-              className="w-10 h-10 rounded-full text-zinc-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition"
+              className="w-9 h-9 rounded-full text-white/90 hover:text-white hover:bg-white/15 flex items-center justify-center transition"
             >
-              <SkipForward className="w-5 h-5" />
+              <SkipForward className="w-[18px] h-[18px] fill-current" />
             </button>
             <button
               type="button"
               onClick={() => setQueueDrawerOpen(true)}
               aria-label="Open playback queue"
-              className="hidden sm:flex w-10 h-10 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 items-center justify-center transition"
+              className="hidden sm:flex w-9 h-9 rounded-full text-zinc-300 hover:text-white hover:bg-white/15 items-center justify-center transition"
             >
-              <ListMusic className="w-5 h-5" />
+              <ListMusic className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => stopAndCloseMusicPlayer()}
               aria-label="Stop and close player"
-              className="w-9 h-9 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 flex items-center justify-center transition"
+              className="w-8 h-8 rounded-full text-zinc-400 hover:text-white hover:bg-white/15 flex items-center justify-center transition"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -177,7 +180,7 @@ export function MusicFullPlayer({
   const liked = library.likedTracks.some((t) => t.id === track.id);
   const dur = player.duration > 0 ? player.duration : track.durationSec || 0;
 
-  return (
+  const overlay = (
     <AnimatePresence>
       <motion.div
         key="flick-music-full-player"
@@ -185,14 +188,14 @@ export function MusicFullPlayer({
         animate={{ y: 0, opacity: 1 }}
         exit={{ y: "100%", opacity: 0 }}
         transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-        className="fixed inset-0 z-[90] bg-[#090a0c] text-white flex flex-col overflow-hidden"
+        className="fixed inset-0 z-[1000] bg-[#06070a] text-white flex flex-col overflow-hidden"
         role="dialog"
         aria-label="Now playing"
       >
         {/* Ambient blurred artwork backdrop */}
         {track.artworkLargeUrl || track.artworkUrl ? (
           <div
-            className="absolute inset-0 opacity-30 blur-3xl scale-125 pointer-events-none"
+            className="absolute inset-0 opacity-45 blur-3xl scale-125 pointer-events-none"
             style={{
               backgroundImage: `url("${track.artworkLargeUrl || track.artworkUrl}")`,
               backgroundSize: "cover",
@@ -200,7 +203,7 @@ export function MusicFullPlayer({
             }}
           />
         ) : null}
-        <div className="absolute inset-0 bg-gradient-to-b from-[#090a0c]/75 via-[#090a0c]/88 to-[#090a0c] pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-[#07080c]/75 to-[#050608] pointer-events-none" />
 
         {/* Header */}
         <div className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
@@ -208,21 +211,23 @@ export function MusicFullPlayer({
             type="button"
             onClick={() => setFullPlayerOpen(false)}
             aria-label="Collapse player"
-            className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center transition"
+            className="w-11 h-11 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/15 hover:bg-white/20 flex items-center justify-center transition"
           >
             <ChevronDown className="w-6 h-6" />
           </button>
 
           <div className="text-center min-w-0 px-3">
-            <div className="text-xs text-zinc-400">Now Playing</div>
-            <div className="text-sm font-semibold truncate">{track.genre || "Flick Music"}</div>
+            <div className="text-[11px] uppercase tracking-widest text-white/60 font-semibold">
+              Now Playing
+            </div>
+            <div className="text-sm font-bold truncate">{track.genre || "Flick Music"}</div>
           </div>
 
           <button
             type="button"
             onClick={() => setQueueDrawerOpen(true)}
             aria-label="Open queue"
-            className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center transition"
+            className="w-11 h-11 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/15 hover:bg-white/20 flex items-center justify-center transition"
           >
             <ListMusic className="w-5 h-5" />
           </button>
@@ -231,15 +236,15 @@ export function MusicFullPlayer({
         {/* Main content */}
         <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 sm:px-10 gap-6 sm:gap-8 min-h-0">
           {lyricsOpen ? (
-            <div className="w-full max-w-[460px] h-[300px] sm:h-[360px] rounded-3xl bg-white/[0.06] border border-white/10 backdrop-blur-xl p-6 overflow-y-auto flex flex-col">
+            <div className="w-full max-w-[460px] h-[300px] sm:h-[360px] rounded-3xl bg-white/[0.08] border border-white/15 backdrop-blur-2xl p-6 overflow-y-auto flex flex-col">
               <div className="flex items-center justify-between mb-4">
-                <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <span className="text-xs font-semibold uppercase tracking-wider text-white/60">
                   Lyrics
                 </span>
                 <button
                   type="button"
                   onClick={() => setLyricsOpen(false)}
-                  className="text-xs text-[#C5E863] hover:underline"
+                  className="text-xs font-semibold text-[#ff375f] hover:underline"
                 >
                   Show artwork
                 </button>
@@ -264,9 +269,9 @@ export function MusicFullPlayer({
             <motion.div
               key={track.id}
               initial={{ scale: 0.94, opacity: 0.5 }}
-              animate={{ scale: player.isPlaying ? 1 : 0.96, opacity: 1 }}
-              transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-              className="w-full max-w-[320px] sm:max-w-[380px] aspect-square rounded-3xl overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.65)]"
+              animate={{ scale: player.isPlaying ? 1 : 0.94, opacity: 1 }}
+              transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+              className="w-full max-w-[320px] sm:max-w-[380px] aspect-square rounded-3xl overflow-hidden shadow-[0_32px_90px_rgba(0,0,0,0.75)] ring-1 ring-white/15"
             >
               <MusicArtwork
                 src={track.artworkLargeUrl || track.artworkUrl}
@@ -288,10 +293,10 @@ export function MusicFullPlayer({
                   }}
                   className="text-left max-w-full flex items-center gap-1.5 group"
                 >
-                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight truncate group-hover:text-[#C5E863] transition">
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight truncate group-hover:text-[#ff375f] transition">
                     {track.title}
                   </h2>
-                  <ArrowUpRight className="w-4 h-4 shrink-0 text-zinc-500 group-hover:text-[#C5E863] transition" />
+                  <ArrowUpRight className="w-4 h-4 shrink-0 text-zinc-500 group-hover:text-[#ff375f] transition" />
                 </button>
                 <button
                   type="button"
@@ -301,7 +306,7 @@ export function MusicFullPlayer({
                       navigate(`/music/artist/${track.artist.id}`);
                     }
                   }}
-                  className="mt-1 text-sm sm:text-base text-zinc-400 hover:text-white transition truncate block"
+                  className="mt-1 text-sm sm:text-base text-zinc-300 hover:text-white transition truncate block"
                 >
                   {track.artist.name}
                 </button>
@@ -314,10 +319,10 @@ export function MusicFullPlayer({
                 }}
                 aria-label={liked ? "Unlike track" : "Like track"}
                 className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition ${
-                  liked ? "text-[#C5E863]" : "text-zinc-400 hover:text-white"
+                  liked ? "text-[#ff375f]" : "text-zinc-300 hover:text-white"
                 }`}
               >
-                <Heart className={`w-6 h-6 ${liked ? "fill-[#C5E863]" : ""}`} />
+                <Heart className={`w-6 h-6 ${liked ? "fill-[#ff375f]" : ""}`} />
               </button>
             </div>
 
@@ -337,11 +342,11 @@ export function MusicFullPlayer({
                 value={Math.min(player.currentTime, dur > 0 ? dur : 1)}
                 onChange={(e) => seekMusic(Number(e.target.value))}
                 aria-label="Seek track position"
-                className="w-full h-1.5 accent-[#C5E863] cursor-pointer bg-white/15 rounded-full"
+                className="w-full h-1.5 accent-white cursor-pointer bg-white/20 rounded-full"
               />
-              <div className="flex items-center justify-between text-xs text-zinc-400 tabular-nums">
+              <div className="flex items-center justify-between text-xs text-white/60 tabular-nums">
                 <span>{formatTrackDuration(player.currentTime)}</span>
-                <span>{formatTrackDuration(dur)}</span>
+                <span>-{formatTrackDuration(Math.max(0, dur - player.currentTime))}</span>
               </div>
             </div>
 
@@ -352,7 +357,7 @@ export function MusicFullPlayer({
                 onClick={toggleShuffle}
                 aria-label="Toggle shuffle"
                 className={`w-11 h-11 rounded-full flex items-center justify-center transition ${
-                  player.shuffle ? "text-[#C5E863]" : "text-zinc-400 hover:text-white"
+                  player.shuffle ? "text-[#ff375f]" : "text-white/65 hover:text-white"
                 }`}
               >
                 <Shuffle className="w-5 h-5" />
@@ -371,7 +376,7 @@ export function MusicFullPlayer({
                 type="button"
                 onClick={() => void togglePlayPause()}
                 aria-label={player.isPlaying ? "Pause" : "Play"}
-                className="w-16 h-16 rounded-full bg-[#C5E863] text-[#090a0c] flex items-center justify-center shadow-lg shadow-[#C5E863]/20 hover:opacity-95 active:scale-95 transition"
+                className="w-16 h-16 rounded-full bg-white text-black flex items-center justify-center shadow-[0_12px_36px_rgba(255,255,255,0.28)] hover:opacity-95 active:scale-95 transition"
               >
                 {player.isBuffering ? (
                   <Loader2 className="w-7 h-7 animate-spin" />
@@ -396,7 +401,7 @@ export function MusicFullPlayer({
                 onClick={() => cycleRepeat()}
                 aria-label={`Repeat mode: ${player.repeat}`}
                 className={`w-11 h-11 rounded-full flex items-center justify-center transition ${
-                  player.repeat !== "off" ? "text-[#C5E863]" : "text-zinc-400 hover:text-white"
+                  player.repeat !== "off" ? "text-[#ff375f]" : "text-white/65 hover:text-white"
                 }`}
               >
                 {player.repeat === "one" ? (
@@ -413,10 +418,10 @@ export function MusicFullPlayer({
                 <button
                   type="button"
                   onClick={() => setLyricsOpen((v) => !v)}
-                  className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition ${
+                  className={`flex items-center gap-2 px-3 py-2 rounded-full text-xs font-medium transition ${
                     lyricsOpen
-                      ? "bg-[#C5E863]/20 text-[#C5E863]"
-                      : "text-zinc-300 hover:text-white hover:bg-white/10"
+                      ? "bg-[#ff375f]/20 text-[#ff375f]"
+                      : "text-white/75 hover:text-white hover:bg-white/10"
                   }`}
                 >
                   <AlignLeft className="w-4 h-4" />
@@ -425,7 +430,7 @@ export function MusicFullPlayer({
                 <button
                   type="button"
                   onClick={() => onAddToPlaylist(track)}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/10 transition"
+                  className="flex items-center gap-2 px-3 py-2 rounded-full text-xs font-medium text-white/75 hover:text-white hover:bg-white/10 transition"
                 >
                   <ListPlus className="w-4 h-4" />
                   <span>Playlist</span>
@@ -433,7 +438,7 @@ export function MusicFullPlayer({
                 <button
                   type="button"
                   onClick={() => onShare(track)}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/10 transition"
+                  className="flex items-center gap-2 px-3 py-2 rounded-full text-xs font-medium text-white/75 hover:text-white hover:bg-white/10 transition"
                 >
                   <Share2 className="w-4 h-4" />
                   <span>Share</span>
@@ -445,7 +450,7 @@ export function MusicFullPlayer({
                   type="button"
                   onClick={toggleMusicMute}
                   aria-label={player.muted ? "Unmute" : "Mute"}
-                  className="text-zinc-400 hover:text-white"
+                  className="text-white/70 hover:text-white"
                 >
                   {player.muted || player.volume === 0 ? (
                     <VolumeX className="w-4 h-4" />
@@ -461,7 +466,7 @@ export function MusicFullPlayer({
                   value={player.muted ? 0 : player.volume}
                   onChange={(e) => setMusicVolume(Number(e.target.value))}
                   aria-label="Volume"
-                  className="w-full h-1 accent-[#C5E863] cursor-pointer"
+                  className="w-full h-1 accent-white cursor-pointer"
                 />
               </div>
             </div>
@@ -470,19 +475,21 @@ export function MusicFullPlayer({
       </motion.div>
     </AnimatePresence>
   );
+
+  return typeof document !== "undefined" ? createPortal(overlay, document.body) : overlay;
 }
 
 export function MusicQueueDrawer() {
   const player = useMusicPlayer();
   if (!player.queueDrawerOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-[95] flex justify-end">
+  const drawer = (
+    <div className="fixed inset-0 z-[1010] flex justify-end">
       <div
         className="absolute inset-0 bg-black/70 backdrop-blur-sm"
         onClick={() => setQueueDrawerOpen(false)}
       />
-      <aside className="relative w-full max-w-md bg-[#111318] text-white h-full flex flex-col border-l border-white/10 shadow-2xl">
+      <aside className="relative w-full max-w-md bg-[#111319]/90 backdrop-blur-3xl text-white h-full flex flex-col border-l border-white/15 shadow-2xl">
         <div className="flex items-center justify-between px-4 py-4 border-b border-white/10">
           <div>
             <h3 className="text-base font-bold">Playback Queue</h3>
@@ -591,6 +598,8 @@ export function MusicQueueDrawer() {
       </aside>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(drawer, document.body) : drawer;
 }
 
 export function AddToPlaylistModal({
@@ -614,10 +623,10 @@ export function AddToPlaylistModal({
     onClose();
   };
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4">
+  const modal = (
+    <div className="fixed inset-0 z-[1020] flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-[#14171d] border border-white/10 text-white p-5 space-y-4 shadow-2xl">
+      <div className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-[#14171f]/95 backdrop-blur-2xl border border-white/15 text-white p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between">
           <div className="min-w-0">
             <h3 className="text-base font-bold">Add to playlist</h3>
@@ -639,12 +648,12 @@ export function AddToPlaylistModal({
             onChange={(e) => setNewName(e.target.value)}
             placeholder="New playlist name"
             maxLength={80}
-            className="flex-1 px-3.5 py-2.5 rounded-xl bg-white/[0.06] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C5E863]/60"
+            className="flex-1 px-3.5 py-2.5 rounded-xl bg-white/[0.06] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#ff375f]/60"
           />
           <button
             type="submit"
             disabled={!newName.trim()}
-            className="px-4 py-2.5 rounded-xl bg-[#C5E863] text-[#090a0c] text-sm font-semibold disabled:opacity-40 flex items-center gap-1.5"
+            className="px-4 py-2.5 rounded-xl bg-[#ff375f] text-white text-sm font-semibold disabled:opacity-40 flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
             Create
@@ -680,7 +689,7 @@ export function AddToPlaylistModal({
                       {pl.tracks.length} track{pl.tracks.length === 1 ? "" : "s"}
                     </div>
                   </div>
-                  {hasTrack && <Check className="w-4 h-4 text-[#C5E863] shrink-0" />}
+                  {hasTrack && <Check className="w-4 h-4 text-[#ff375f] shrink-0" />}
                 </button>
               );
             })
@@ -689,6 +698,8 @@ export function AddToPlaylistModal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
 }
 
 export function ShareMusicModal({
@@ -772,8 +783,8 @@ export function ShareMusicModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4">
+  const shareModal = (
+    <div className="fixed inset-0 z-[1020] flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={onClose} />
       <div className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-[#14171d] border border-white/10 text-white p-5 space-y-4 shadow-2xl max-h-[80vh] flex flex-col">
         <div className="flex items-center justify-between">
@@ -889,4 +900,6 @@ export function ShareMusicModal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(shareModal, document.body) : shareModal;
 }

@@ -1,4 +1,5 @@
 import {
+  ConnectionQuality,
   ConnectionState,
   Room,
   RoomEvent,
@@ -9,6 +10,14 @@ import {
   type RemoteTrack,
   type RemoteTrackPublication,
 } from "livekit-client";
+import { apiUrl } from "@/lib/apiBase";
+
+function normalizeWsUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (/^https:\/\//i.test(trimmed)) return trimmed.replace(/^https:\/\//i, "wss://");
+  if (/^http:\/\//i.test(trimmed)) return trimmed.replace(/^http:\/\//i, "ws://");
+  return trimmed;
+}
 
 export type LiveKitCallLifecycle =
   | "idle"
@@ -329,7 +338,7 @@ export async function fetchLiveKitToken(
       return { available: false };
     }
 
-    const res = await fetch("/api/livekit/token", {
+    const res = await fetch(apiUrl("/api/livekit/token"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -357,7 +366,7 @@ export async function fetchLiveKitToken(
     return {
       available: true,
       token: payload.token,
-      url: payload.serverUrl,
+      url: normalizeWsUrl(payload.serverUrl),
       roomName,
     };
   } catch {
@@ -372,6 +381,8 @@ export interface LiveKitControllerConnectOpts {
   displayName: string;
   callType: "audio" | "video";
   facingMode: "user" | "environment";
+  initialMicMuted?: boolean;
+  initialVideoOff?: boolean;
   onConnected: () => void;
   onReconnecting: () => void;
   onReconnected: () => void;
@@ -379,6 +390,7 @@ export interface LiveKitControllerConnectOpts {
   onRemoteStream: (stream: MediaStream) => void;
   onLocalStream: (stream: MediaStream) => void;
   onPeerMediaState: (state: { hasVideo: boolean; micMuted: boolean }) => void;
+  onQualityChanged?: (level: "good" | "fair" | "poor") => void;
 }
 
 /**
@@ -391,6 +403,7 @@ export class LiveKitCallController {
   private remoteStream = new MediaStream();
   private localStream = new MediaStream();
   private connectedOnce = false;
+  private remoteJoinedOnce = false;
 
   private emitPeerMediaState(opts: LiveKitControllerConnectOpts): void {
     if (!this.room) return;
@@ -433,6 +446,7 @@ export class LiveKitCallController {
     this.remoteStream = new MediaStream();
     this.localStream = new MediaStream();
     this.connectedOnce = false;
+    this.remoteJoinedOnce = false;
 
     const room = new Room({
       adaptiveStream: true,
@@ -451,6 +465,9 @@ export class LiveKitCallController {
 
     room.on(RoomEvent.ConnectionStateChanged, (connState) => {
       if (connState === ConnectionState.Connected) {
+        if (room.remoteParticipants.size > 0) {
+          this.remoteJoinedOnce = true;
+        }
         if (this.connectedOnce) {
           opts.onReconnected();
         } else {
@@ -464,7 +481,17 @@ export class LiveKitCallController {
       }
     });
 
+    room.on(RoomEvent.ParticipantConnected, () => {
+      this.remoteJoinedOnce = true;
+      if (!this.connectedOnce && room.state === ConnectionState.Connected) {
+        this.connectedOnce = true;
+        opts.onConnected();
+      }
+      this.emitPeerMediaState(opts);
+    });
+
     room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+      this.remoteJoinedOnce = true;
       if (track.mediaStreamTrack) {
         const exists = this.remoteStream
           .getTracks()
@@ -485,19 +512,46 @@ export class LiveKitCallController {
       this.emitPeerMediaState(opts);
     });
 
+    room.on(RoomEvent.LocalTrackPublished, () => this.emitLocalStream(opts));
+    room.on(RoomEvent.LocalTrackUnpublished, () => this.emitLocalStream(opts));
     room.on(RoomEvent.TrackMuted, () => this.emitPeerMediaState(opts));
     room.on(RoomEvent.TrackUnmuted, () => this.emitPeerMediaState(opts));
+    room.on(RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+      if (!opts.onQualityChanged || !participant.isLocal) return;
+      if (quality === ConnectionQuality.Excellent || quality === ConnectionQuality.Good) {
+        opts.onQualityChanged("good");
+      } else if (quality === ConnectionQuality.Poor) {
+        opts.onQualityChanged("fair");
+      } else if (quality === ConnectionQuality.Lost) {
+        opts.onQualityChanged("poor");
+      }
+    });
+
     room.on(RoomEvent.ParticipantDisconnected, () => {
-      if (room.remoteParticipants.size === 0 && this.connectedOnce) {
+      if (this.remoteJoinedOnce && room.remoteParticipants.size === 0 && this.connectedOnce) {
         opts.onDisconnected("Call ended by peer.");
       }
     });
 
     this.room = room;
-    await room.connect(url, token);
-    await room.localParticipant.setMicrophoneEnabled(true);
-    if (opts.callType === "video") {
-      await room.localParticipant.setCameraEnabled(true);
+    await room.connect(normalizeWsUrl(url), token);
+    if (room.remoteParticipants.size > 0) {
+      this.remoteJoinedOnce = true;
+    }
+
+    if (!opts.initialMicMuted) {
+      try {
+        await room.localParticipant.setMicrophoneEnabled(true);
+      } catch (err) {
+        console.warn("[LiveKit] Microphone enable warning:", err);
+      }
+    }
+    if (opts.callType === "video" && !opts.initialVideoOff) {
+      try {
+        await room.localParticipant.setCameraEnabled(true);
+      } catch (err) {
+        console.warn("[LiveKit] Camera enable warning:", err);
+      }
     }
     this.emitLocalStream(opts);
 

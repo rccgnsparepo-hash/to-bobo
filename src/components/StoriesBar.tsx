@@ -9,6 +9,7 @@ import type { LiveBroadcastSession, AudioRoom } from "@/lib/space/types";
 import { useAuth } from "@/lib/auth";
 import { useUiTheme } from "@/lib/themeMode";
 import { GraffitiArrowDecal } from "@/components/theme/ThemeChrome";
+import { canUserViewStory, decodeStoryCaption } from "@/lib/storyMeta";
 
 export type StorySegment = {
   id: string;
@@ -67,6 +68,8 @@ export function StoriesBar({
       const rows = (data ?? []) as unknown as Row[];
       const byAuthor = new Map<string, StoryGroup>();
       rows.forEach((r) => {
+        const meta = decodeStoryCaption(r.caption);
+        if (!canUserViewStory(meta, r.author_id, user?.id)) return;
         const author = r.author || { id: r.author_id, handle: "user", display_name: "Flicker", avatar_url: null };
         const g = byAuthor.get(r.author_id) ?? { author, segments: [] };
         g.segments.push({
@@ -91,7 +94,7 @@ export function StoriesBar({
         window.setTimeout(() => setRefreshing(false), 320);
       }
     }
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     void load(false);

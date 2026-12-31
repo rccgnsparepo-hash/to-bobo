@@ -593,6 +593,12 @@ class CallSessionManager {
     this.stopRingback();
     this.stopHandshakeRetries();
 
+    // Release any pre-acquired WebRTC getUserMedia tracks so LiveKit owns the mic/camera cleanly on mobile
+    if (this.localStream) {
+      this.localStream.getTracks().forEach((t) => t.stop());
+      this.localStream = null;
+    }
+
     try {
       await controller.connect(
         {
@@ -602,6 +608,8 @@ class CallSessionManager {
           displayName: this.currentUser?.display_name || "Flick User",
           callType: this.snap.callType,
           facingMode: this.snap.facingMode,
+          initialMicMuted: this.snap.micMuted,
+          initialVideoOff: this.snap.videoOff,
           onConnected: () => {
             this.markConnected();
           },
@@ -630,6 +638,9 @@ class CallSessionManager {
               peerMicMuted: micMuted,
               ...(hasVideo && this.snap.callType === "audio" ? { callType: "video" } : {}),
             });
+          },
+          onQualityChanged: (level) => {
+            this.patch({ quality: { level, rttMs: null } });
           },
         },
         tokenRes.token,
@@ -1019,6 +1030,9 @@ class CallSessionManager {
     if (!this.snap.active || this.endedFlag || !this.snap.callId) return;
     this.iceRestartAttempts = 0;
     this.offerSent = false;
+    if (!this.livekitActive) {
+      this.livekitAttempted = false;
+    }
     this.patch({
       status: "connecting",
       reconnecting: true,
@@ -1032,9 +1046,12 @@ class CallSessionManager {
       this.attemptIceRestart(this.pc, true);
     } else if (this.snap.isInitiator) {
       void this.createAndSendOffer();
-    } else if (this.snap.peer) {
-      this.sendOnChannel("call:ready", { peerId: this.snap.peer.id });
-      this.startReadyRetry();
+    } else {
+      void this.tryConnectLiveKit();
+      if (this.snap.peer) {
+        this.sendOnChannel("call:ready", { peerId: this.snap.peer.id });
+        this.startReadyRetry();
+      }
     }
     this.startConnectingTimeout();
   }
@@ -1300,10 +1317,11 @@ class CallSessionManager {
         // Only treat call as dead if WebRTC ITSELF is NOT connected AND peer has been silent >35s
         // This prevents background JS throttling on Android from killing a healthy ongoing call!
         const rtcAlive =
-          this.pc &&
-          (this.pc.connectionState === "connected" ||
-            this.pc.iceConnectionState === "connected" ||
-            this.pc.iceConnectionState === "completed");
+          this.livekitActive ||
+          (this.pc &&
+            (this.pc.connectionState === "connected" ||
+              this.pc.iceConnectionState === "connected" ||
+              this.pc.iceConnectionState === "completed"));
         if (
           !rtcAlive &&
           this.snap.status === "connected" &&
@@ -1351,6 +1369,7 @@ class CallSessionManager {
   }
 
   private async sampleQuality(): Promise<void> {
+    if (this.livekitActive) return;
     if (!this.pc || this.snap.status !== "connected") {
       if (this.snap.quality) this.patch({ quality: null });
       return;
@@ -1416,6 +1435,16 @@ class CallSessionManager {
           callType: "video",
           videoOff: nextVideoOff,
           streamVersion: this.snap.streamVersion + 1,
+        });
+        this.sendOnChannel("call:media-state", {
+          micMuted: this.snap.micMuted,
+          videoOff: nextVideoOff,
+          callType: "video",
+        });
+        updateNativeActiveCallService({
+          callerName: this.snap.peer?.display_name || "Flick Call",
+          callType: "video",
+          connectedAtMs: this.snap.connectedAt || 0,
         });
         toast.info(nextVideoOff ? "Video paused" : "Video enabled");
       } catch {

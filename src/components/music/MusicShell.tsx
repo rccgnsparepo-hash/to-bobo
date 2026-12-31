@@ -26,12 +26,19 @@ export interface MusicOutletContext {
   openShare: (payload: MusicSharePayload) => void;
 }
 
-const MUSIC_NAV = [
+const DESKTOP_NAV = [
   { to: "/music", label: "Home", icon: Home, exact: true },
   { to: "/music/search", label: "Search", icon: Search },
   { to: "/music/explore", label: "Explore", icon: Compass },
-  { to: "/music/library", label: "Library", icon: Library },
   { to: "/music/rooms", label: "Rooms", icon: Radio },
+  { to: "/music/library", label: "Library", icon: Library },
+] as const;
+
+const MOBILE_PILL_NAV = [
+  { to: "/music", label: "Home", icon: Home, exact: true },
+  { to: "/music/explore", label: "Explore", icon: Compass },
+  { to: "/music/rooms", label: "Rooms", icon: Radio },
+  { to: "/music/library", label: "Library", icon: Library },
 ] as const;
 
 export function MusicShell() {
@@ -39,8 +46,8 @@ export function MusicShell() {
   const navigate = useNavigate();
   const library = useMusicLibrary();
 
-  const isActive = (item: (typeof MUSIC_NAV)[number]) =>
-    "exact" in item && item.exact ? pathname === item.to : pathname.startsWith(item.to);
+  const isActive = (item: { to: string; exact?: boolean }) =>
+    item.exact ? pathname === item.to : pathname.startsWith(item.to);
 
   const handleQuickCreatePlaylist = () => {
     const pl = createUserPlaylist(`Playlist ${library.userPlaylists.length + 1}`);
@@ -53,33 +60,35 @@ export function MusicShell() {
     openShare: openGlobalShareMusic,
   };
 
+  const searchActive = pathname.startsWith("/music/search");
+
   return (
-    <div className="h-full w-full flex flex-col lg:flex-row bg-[#090a0c] text-white overflow-hidden">
-      {/* Desktop dedicated Music Sidebar */}
-      <aside className="hidden lg:flex w-[256px] shrink-0 flex-col bg-[#0e1015] border-r border-white/[0.06] h-full">
+    <div className="h-full w-full flex flex-col lg:flex-row bg-[#050608] text-white overflow-hidden">
+      {/* Desktop Glass Sidebar */}
+      <aside className="hidden lg:flex w-[264px] shrink-0 flex-col bg-white/[0.03] backdrop-blur-3xl border-r border-white/[0.08] h-full">
         <div className="px-5 pt-6 pb-5 flex items-center justify-between gap-2">
           <Link to="/music" className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-            <span className="w-8 h-8 rounded-lg bg-[#C5E863] text-[#090a0c] flex items-center justify-center">
+            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#ff375f] to-[#ff6482] text-white flex items-center justify-center shadow-[0_6px_20px_rgba(255,55,95,0.4)]">
               <Headphones className="w-4 h-4 stroke-[2.5]" />
             </span>
-            <span className="text-lg font-bold tracking-tight text-white">Flick Music</span>
+            <span className="text-lg font-extrabold tracking-tight text-white">Flick Music</span>
           </Link>
         </div>
 
         <nav className="px-3 space-y-1" aria-label="Flick Music navigation">
-          {MUSIC_NAV.map((item) => {
+          {DESKTOP_NAV.map((item) => {
             const active = isActive(item);
             return (
               <Link
                 key={item.to}
                 to={item.to}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition whitespace-nowrap ${
+                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium transition whitespace-nowrap ${
                   active
-                    ? "bg-[#C5E863] text-[#090a0c] font-semibold"
+                    ? "bg-white/[0.14] text-white font-semibold border border-white/[0.15] shadow-sm backdrop-blur-xl"
                     : "text-zinc-400 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
-                <item.icon className="w-4 h-4 shrink-0" />
+                <item.icon className={`w-4 h-4 shrink-0 ${active ? "text-[#ff375f]" : ""}`} />
                 <span>{item.label}</span>
               </Link>
             );
@@ -88,12 +97,12 @@ export function MusicShell() {
 
         <div className="mt-6 px-4 flex-1 min-h-0 flex flex-col">
           <div className="flex items-center justify-between px-1 mb-2">
-            <span className="text-xs font-medium text-zinc-500">Your Playlists</span>
+            <span className="text-xs font-semibold text-zinc-400">Your Playlists</span>
             <button
               type="button"
               onClick={handleQuickCreatePlaylist}
               aria-label="Create playlist"
-              className="w-7 h-7 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white flex items-center justify-center transition"
+              className="w-7 h-7 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white flex items-center justify-center transition"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -108,10 +117,10 @@ export function MusicShell() {
                 <Link
                   key={pl.id}
                   to={`/music/playlist/${pl.id}`}
-                  className={`block px-2.5 py-2 rounded-lg text-sm truncate transition ${
+                  className={`block px-3 py-2 rounded-xl text-sm truncate transition ${
                     pathname === `/music/playlist/${pl.id}`
-                      ? "bg-white/10 text-white font-medium"
-                      : "text-zinc-400 hover:text-white hover:bg-white/[0.05]"
+                      ? "bg-white/[0.12] text-white font-medium"
+                      : "text-zinc-400 hover:text-white hover:bg-white/[0.06]"
                   }`}
                 >
                   {pl.name}
@@ -121,10 +130,10 @@ export function MusicShell() {
           </div>
         </div>
 
-        <div className="p-4 border-t border-white/[0.06] space-y-1">
+        <div className="p-4 border-t border-white/[0.07]">
           <Link
             to="/"
-            className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm text-zinc-400 hover:text-white hover:bg-white/[0.06] transition"
+            className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl text-sm text-zinc-300 hover:text-white bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] transition"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back to Flick</span>
@@ -132,56 +141,83 @@ export function MusicShell() {
         </div>
       </aside>
 
-      {/* Main Content Area */}
+      {/* Main Content Viewport */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
-        {/* Compact mobile top bar */}
-        <header className="lg:hidden shrink-0 flex items-center justify-between px-4 pb-2.5 pt-[max(0.75rem,env(safe-area-inset-top))] bg-[#090a0c]/95 backdrop-blur-md border-b border-white/[0.06]">
+        {/* Compact frosted mobile top bar */}
+        <header className="lg:hidden shrink-0 flex items-center justify-between px-4 pb-2.5 pt-[max(0.75rem,env(safe-area-inset-top))] bg-[#050608]/80 backdrop-blur-2xl border-b border-white/[0.07] z-20">
           <Link to="/music" className="flex items-center gap-2 whitespace-nowrap shrink-0">
-            <span className="w-7 h-7 rounded-lg bg-[#C5E863] text-[#090a0c] flex items-center justify-center">
-              <Headphones className="w-4 h-4 stroke-[2.5]" />
+            <span className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#ff375f] to-[#ff6482] text-white flex items-center justify-center shadow-[0_4px_14px_rgba(255,55,95,0.4)]">
+              <Headphones className="w-3.5 h-3.5 stroke-[2.5]" />
             </span>
-            <span className="text-base font-bold tracking-tight">Flick Music</span>
+            <span className="text-base font-extrabold tracking-tight">Flick Music</span>
           </Link>
           <Link
             to="/"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.08] text-xs font-medium text-zinc-200 hover:bg-white/15 whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.1] hover:bg-white/[0.18] backdrop-blur-xl border border-white/[0.12] text-xs font-semibold text-white whitespace-nowrap shrink-0 transition"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Flick</span>
           </Link>
         </header>
 
-        {/* Scrollable Music page viewport */}
+        {/* Scrollable Music page viewport (extra bottom padding clears floating dock & mini-player) */}
         <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 sm:px-6 lg:px-10 py-5 lg:py-8">
-          <div className="max-w-[1180px] mx-auto pb-8">
+          <div className="max-w-[1180px] mx-auto pb-40 lg:pb-24">
             <Outlet context={outletCtx} />
           </div>
         </main>
 
-        {/* Docked Mini-Player across all Music routes */}
-        <MusicMiniPlayer />
+        {/* Desktop docked Mini-Player */}
+        <div className="hidden lg:block pointer-events-none fixed bottom-4 right-8 left-[288px] z-40">
+          <MusicMiniPlayer />
+        </div>
 
-        {/* Mobile Music Bottom Navigation */}
-        <nav
-          aria-label="Mobile music navigation"
-          className="lg:hidden shrink-0 bg-[#0e1015]/95 backdrop-blur-xl border-t border-white/[0.08] px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-5"
+        {/* Mobile Floating Liquid-Glass Mini-Player + Bottom Pill Dock + Detached Search Orb */}
+        <div
+          className="lg:hidden fixed inset-x-0 bottom-0 z-40 px-3 sm:px-5 pointer-events-none flex flex-col gap-2"
+          style={{ paddingBottom: "max(0.7rem, env(safe-area-inset-bottom))" }}
         >
-          {MUSIC_NAV.map((item) => {
-            const active = isActive(item);
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={`flex flex-col items-center justify-center gap-1 min-h-[44px] rounded-xl text-[11px] font-medium transition ${
-                  active ? "text-[#C5E863]" : "text-zinc-500 hover:text-zinc-200"
-                }`}
-              >
-                <item.icon className="w-5 h-5" />
-                <span className="whitespace-nowrap">{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
+          <MusicMiniPlayer />
+
+          <div className="flex items-center gap-2.5 max-w-md w-full mx-auto">
+            <nav
+              aria-label="Mobile music navigation"
+              className="pointer-events-auto flex-1 h-[58px] rounded-full bg-[#16181f]/75 backdrop-blur-3xl border border-white/20 shadow-[0_14px_40px_rgba(0,0,0,0.65)] px-1.5 grid grid-cols-4 items-center"
+            >
+              {MOBILE_PILL_NAV.map((item) => {
+                const active = isActive(item);
+                return (
+                  <Link
+                    key={item.to}
+                    to={item.to}
+                    className={`flex flex-col items-center justify-center gap-0.5 h-11 rounded-full text-[10.5px] font-semibold transition ${
+                      active
+                        ? "bg-white/[0.15] text-white shadow-inner"
+                        : "text-zinc-300/80 hover:text-white"
+                    }`}
+                  >
+                    <item.icon
+                      className={`w-[19px] h-[19px] ${active ? "text-[#ff375f]" : ""}`}
+                    />
+                    <span className="leading-none">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+
+            <Link
+              to="/music/search"
+              aria-label="Search music"
+              className={`pointer-events-auto w-[58px] h-[58px] rounded-full backdrop-blur-3xl border shadow-[0_14px_40px_rgba(0,0,0,0.65)] flex items-center justify-center shrink-0 transition ${
+                searchActive
+                  ? "bg-white/25 border-white/40 text-[#ff375f]"
+                  : "bg-[#16181f]/75 border-white/20 text-white hover:bg-white/15"
+              }`}
+            >
+              <Search className="w-[22px] h-[22px] stroke-[2.3]" />
+            </Link>
+          </div>
+        </div>
       </div>
     </div>
   );

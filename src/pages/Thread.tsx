@@ -73,6 +73,7 @@ import { SpaceService } from "@/lib/space/spaceService";
 import { LiveWatchView } from "@/components/space/LiveWatchView";
 import type { LiveBroadcastSession } from "@/lib/space/types";
 import { FashionLookCard } from "@/components/chat/FashionLookCard";
+import { InlineChatMusicBar } from "@/components/music/InlineChatMusicBar";
 import { downloadMedia } from "@/lib/downloadMedia";
 import {
   saveChatTextDraft,
@@ -2719,6 +2720,9 @@ export default function ThreadPage() {
           />
         </div>
       </header>
+
+      {/* Inline Flick Music Bar directly below contact profile header (non-overlaying) */}
+      <InlineChatMusicBar />
 
       {/* Peer Live Stream Alert Banner */}
       {isPeerLive && peerLiveSession && (

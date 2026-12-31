@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ShieldAlert,
@@ -171,8 +172,9 @@ export function SecurityChallengeModal({ isOpen, evaluation, email, onSuccess, o
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[1200] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
       <motion.div
         initial={{ opacity: 0, scale: 0.94, y: 15 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -437,6 +439,7 @@ export function SecurityChallengeModal({ isOpen, evaluation, email, onSuccess, o
           <span className="font-mono text-zinc-600">{evaluation.incidentId || "FLK-SEC"}</span>
         </div>
       </motion.div>
-    </div>
+    </div>,
+    document.body
   );
 }

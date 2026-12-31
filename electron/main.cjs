@@ -38,6 +38,8 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+let currentUnreadCount = 0;
+let currentMusicState = null;
 const activeNotifications = new Map();
 
 // Ensure only one desktop instance runs so notification clicks always focus the active window
@@ -54,17 +56,66 @@ if (!gotSingleInstanceLock) {
   });
 }
 
-function createTray() {
-  if (tray) return;
-  const iconPath = path.join(__dirname, "../public/icon-512.png");
-  if (!fs.existsSync(iconPath)) {
-    console.warn("[Electron] Tray icon missing at:", iconPath);
-    return;
+function sendMusicAction(action) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("flick-music-action", { action });
   }
-  tray = new Tray(iconPath);
-  tray.setToolTip("Flick");
+}
+
+function updateTrayTooltip() {
+  if (!tray) return;
+  const parts = [];
+  if (currentMusicState && currentMusicState.title) {
+    const icon = currentMusicState.isPlaying ? "▶" : "⏸";
+    parts.push(`${icon} ${currentMusicState.title}${currentMusicState.artist ? ` — ${currentMusicState.artist}` : ""}`);
+  }
+  if (currentUnreadCount > 0) {
+    parts.push(`Flick (${currentUnreadCount} unread)`);
+  } else if (parts.length === 0) {
+    parts.push("Flick - Modern Social, Stories & Chat");
+  } else {
+    parts.push("Flick");
+  }
+  tray.setToolTip(parts.join(" · "));
+}
+
+function rebuildTrayMenu() {
+  if (!tray) return;
+
+  const musicItems = currentMusicState && currentMusicState.title
+    ? [
+        {
+          label: `${currentMusicState.isPlaying ? "▶ Now Playing" : "⏸ Paused"}: ${currentMusicState.title.slice(0, 36)}`,
+          enabled: false,
+        },
+        {
+          label: currentMusicState.isPlaying ? "Pause" : "Play",
+          click: () => sendMusicAction(currentMusicState.isPlaying ? "pause" : "play"),
+        },
+        {
+          label: "Previous Track",
+          click: () => sendMusicAction("previous"),
+        },
+        {
+          label: "Next Track",
+          click: () => sendMusicAction("next"),
+        },
+        {
+          label: "Shuffle",
+          type: "checkbox",
+          checked: Boolean(currentMusicState.shuffle),
+          click: () => sendMusicAction("shuffle"),
+        },
+        {
+          label: "Stop Music",
+          click: () => sendMusicAction("stop"),
+        },
+        { type: "separator" },
+      ]
+    : [];
 
   const contextMenu = Menu.buildFromTemplate([
+    ...musicItems,
     {
       label: "Open Flick",
       click: () => {
@@ -108,6 +159,19 @@ function createTray() {
   ]);
 
   tray.setContextMenu(contextMenu);
+  updateTrayTooltip();
+}
+
+function createTray() {
+  if (tray) return;
+  const iconPath = path.join(__dirname, "../public/icon-512.png");
+  if (!fs.existsSync(iconPath)) {
+    console.warn("[Electron] Tray icon missing at:", iconPath);
+    return;
+  }
+  tray = new Tray(iconPath);
+  rebuildTrayMenu();
+
   tray.on("double-click", () => {
     if (mainWindow) {
       mainWindow.show();
@@ -422,14 +486,38 @@ ipcMain.handle("get-window-state", async () => {
 ipcMain.on("set-badge-count", (_event, count) => {
   try {
     const num = typeof count === "number" ? count : 0;
+    currentUnreadCount = num;
     if (app.setBadgeCount) {
       app.setBadgeCount(num);
     }
-    if (tray) {
-      tray.setToolTip(num > 0 ? `Flick (${num} unread message${num > 1 ? "s" : ""})` : "Flick - Modern Social, Stories & Chat");
-    }
+    updateTrayTooltip();
   } catch (err) {
     console.warn("[Electron] setBadgeCount error:", err);
+  }
+});
+
+// IPC Handler: Live Flick Music playback state -> System Tray menu & tooltip
+ipcMain.on("sync-music-playback", (_event, payload) => {
+  try {
+    if (!payload || !payload.title) {
+      if (currentMusicState !== null) {
+        currentMusicState = null;
+        rebuildTrayMenu();
+      }
+      return;
+    }
+    const nextKey = `${payload.trackId || ""}:${payload.isPlaying ? "1" : "0"}:${payload.shuffle ? "1" : "0"}:${payload.title}`;
+    const prevKey = currentMusicState
+      ? `${currentMusicState.trackId || ""}:${currentMusicState.isPlaying ? "1" : "0"}:${currentMusicState.shuffle ? "1" : "0"}:${currentMusicState.title}`
+      : "";
+    currentMusicState = payload;
+    if (nextKey !== prevKey) {
+      rebuildTrayMenu();
+    } else {
+      updateTrayTooltip();
+    }
+  } catch (err) {
+    console.warn("[Electron] sync-music-playback error:", err);
   }
 });
 

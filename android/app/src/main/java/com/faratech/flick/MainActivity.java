@@ -46,6 +46,7 @@ public class MainActivity extends BridgeActivity {
     private BroadcastReceiver incomingCallPopupReceiver;
     private BroadcastReceiver audioRoutesReceiver;
     private BroadcastReceiver callAnsweredElsewhereReceiver;
+    private BroadcastReceiver musicControlReceiver;
     private volatile boolean callPipEligible = false;
     private volatile boolean callPipIsVideo = false;
 
@@ -216,6 +217,29 @@ public class MainActivity extends BridgeActivity {
             ContextCompat.registerReceiver(this, callAnsweredElsewhereReceiver, ansFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
         } catch (Throwable ignored) {}
 
+        // Lock-screen & notification transport controls from FlickMusicForegroundService
+        musicControlReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                try {
+                    String action = intent.getStringExtra("action");
+                    if (action == null || action.isEmpty()) return;
+                    JSONObject detail = new JSONObject();
+                    detail.put("action", action);
+                    if (intent.hasExtra("seek_sec")) {
+                        detail.put("seekSec", intent.getDoubleExtra("seek_sec", 0.0));
+                    }
+                    dispatchJsEvent(
+                        "window.dispatchEvent(new CustomEvent('flick:native-music-action',{detail:" + detail.toString() + "}));"
+                    );
+                } catch (Throwable ignored) {}
+            }
+        };
+        try {
+            IntentFilter musicFilter = new IntentFilter(FlickMusicForegroundService.ACTION_MUSIC_CONTROL);
+            ContextCompat.registerReceiver(this, musicControlReceiver, musicFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        } catch (Throwable ignored) {}
+
         // Keep Flick warm in RAM when pressing Back at the root screen instead of closing & reloading
         try {
             getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -300,6 +324,23 @@ public class MainActivity extends BridgeActivity {
         try {
             CookieManager.getInstance().flush();
             dispatchJsEvent("window.dispatchEvent(new Event('flick:system-pause'));");
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        try {
+            if (intent != null && intent.hasExtra("flick_music_deep_link")) {
+                String url = intent.getStringExtra("flick_music_deep_link");
+                if (url != null && !url.isEmpty()) {
+                    JSONObject detail = new JSONObject();
+                    detail.put("url", url);
+                    dispatchJsEvent(
+                        "window.dispatchEvent(new CustomEvent('flick:open-deep-link',{detail:" + detail.toString() + "}));"
+                    );
+                }
+            }
         } catch (Throwable ignored) {}
     }
 
@@ -422,6 +463,11 @@ public class MainActivity extends BridgeActivity {
         if (callAnsweredElsewhereReceiver != null) {
             try {
                 unregisterReceiver(callAnsweredElsewhereReceiver);
+            } catch (Throwable ignored) {}
+        }
+        if (musicControlReceiver != null) {
+            try {
+                unregisterReceiver(musicControlReceiver);
             } catch (Throwable ignored) {}
         }
         super.onDestroy();
@@ -910,6 +956,16 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void openInstallUnknownAppsSettings() {
             runOnUiThread(() -> FlickOtaManager.openInstallUnknownAppsSettings(getApplicationContext()));
+        }
+
+        @JavascriptInterface
+        public void syncMusicPlayback(String json) {
+            FlickMusicForegroundService.syncSafely(getApplicationContext(), json);
+        }
+
+        @JavascriptInterface
+        public void stopMusicPlayback() {
+            FlickMusicForegroundService.stopSafely(getApplicationContext());
         }
     }
 }

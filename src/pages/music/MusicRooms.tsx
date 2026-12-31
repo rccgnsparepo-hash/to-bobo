@@ -366,23 +366,22 @@ export default function MusicRooms() {
     return (
       <div className="space-y-8">
         <div>
-          <p className="text-xs font-semibold text-[#C5E863] flex items-center gap-1.5">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#ff375f] flex items-center gap-1.5">
             <Radio className="w-3.5 h-3.5" />
             <span>Listen Together</span>
           </p>
-          <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">
+          <h1 className="mt-1 text-3xl font-black tracking-tight text-white">
             Listening Rooms
           </h1>
           <p className="text-sm text-zinc-400 mt-1.5 max-w-2xl">
-            Host synchronized music sessions with Flick friends. Playback timestamps stay synced
-            in real time while every listener streams directly from Audius.
+            Host synchronized music sessions with Flick friends. Playback timestamps stay synced in real time across devices.
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {/* Create Room */}
-          <div className="rounded-3xl bg-[#13161c] border border-white/[0.07] p-6 space-y-4">
-            <div className="w-11 h-11 rounded-2xl bg-[#C5E863]/15 text-[#C5E863] flex items-center justify-center">
+          <div className="rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-white/[0.12] p-6 space-y-4">
+            <div className="w-11 h-11 rounded-2xl bg-[#ff375f]/15 text-[#ff375f] flex items-center justify-center">
               <Headphones className="w-5 h-5" />
             </div>
             <div>
@@ -397,20 +396,20 @@ export default function MusicRooms() {
               onChange={(e) => setRoomNameInput(e.target.value)}
               placeholder="Room name"
               maxLength={60}
-              className="w-full h-11 px-4 rounded-xl bg-[#0c0f14] border border-white/10 focus:border-[#C5E863] focus:outline-none text-sm text-white"
+              className="w-full h-11 px-4 rounded-xl bg-white/[0.06] border border-white/10 focus:border-[#ff375f] focus:outline-none text-sm text-white"
             />
             <button
               type="button"
               onClick={handleCreateRoom}
-              className="w-full h-11 rounded-full bg-[#C5E863] hover:bg-[#d2f07b] text-[#090a0c] font-bold text-sm transition"
+              className="w-full h-11 rounded-full bg-[#ff375f] hover:bg-[#ff4f73] text-white font-bold text-sm transition shadow-lg shadow-[#ff375f]/25"
             >
               Start Listening Room
             </button>
           </div>
 
           {/* Join Room */}
-          <div className="rounded-3xl bg-[#13161c] border border-white/[0.07] p-6 space-y-4">
-            <div className="w-11 h-11 rounded-2xl bg-white/[0.08] text-white flex items-center justify-center">
+          <div className="rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-white/[0.12] p-6 space-y-4">
+            <div className="w-11 h-11 rounded-2xl bg-white/[0.1] text-white flex items-center justify-center">
               <Users className="w-5 h-5" />
             </div>
             <div>
@@ -425,12 +424,12 @@ export default function MusicRooms() {
               onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
               placeholder="FLK-XXXXXX"
               maxLength={14}
-              className="w-full h-11 px-4 rounded-xl bg-[#0c0f14] border border-white/10 focus:border-[#C5E863] focus:outline-none text-sm text-white tracking-wider uppercase"
+              className="w-full h-11 px-4 rounded-xl bg-white/[0.06] border border-white/10 focus:border-[#ff375f] focus:outline-none text-sm text-white tracking-wider uppercase"
             />
             <button
               type="button"
               onClick={() => handleJoinRoom(joinCodeInput)}
-              className="w-full h-11 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-sm transition"
+              className="w-full h-11 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold text-sm transition"
             >
               Join Room
             </button>
@@ -452,7 +451,7 @@ export default function MusicRooms() {
                     setRoomId(r.roomId);
                     setSearchParams({ room: r.roomId }, { replace: true });
                   }}
-                  className="flex items-center gap-3 p-3 rounded-2xl bg-[#13161c] hover:bg-[#191d26] text-left transition"
+                  className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] text-left transition"
                 >
                   <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0">
                     <MusicArtwork
@@ -483,7 +482,7 @@ export default function MusicRooms() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/[0.08]">
         <div>
-          <p className="text-xs text-[#C5E863] font-semibold flex items-center gap-1.5">
+          <p className="text-xs text-[#ff375f] font-semibold flex items-center gap-1.5">
             <Radio className="w-3.5 h-3.5" />
             <span>
               {roomId} · {isHost ? "You are hosting" : "Synced listener"} ·{" "}
@@ -498,7 +497,7 @@ export default function MusicRooms() {
           <button
             type="button"
             onClick={copyInvite}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs sm:text-sm font-semibold text-white whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 backdrop-blur-xl text-xs sm:text-sm font-semibold text-white whitespace-nowrap"
           >
             <Copy className="w-4 h-4" />
             <span>Copy invite</span>
@@ -518,7 +517,7 @@ export default function MusicRooms() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left: Now Playing + Host Queue Picker */}
         <div className="lg:col-span-2 space-y-5">
-          <div className="relative rounded-3xl bg-[#13161c] border border-white/[0.08] p-6 overflow-hidden">
+          <div className="relative rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-white/[0.12] p-6 overflow-hidden">
             {/* Floating reactions */}
             {floatingReactions.length > 0 && (
               <div className="absolute right-5 top-4 flex gap-1.5 pointer-events-none">
@@ -544,7 +543,7 @@ export default function MusicRooms() {
                   />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-[#C5E863]">
+                  <p className="text-xs font-semibold text-[#ff375f]">
                     {roomState.isPlaying ? "Now Playing" : "Paused"}
                   </p>
                   <h2 className="text-2xl font-bold text-white truncate mt-0.5">
@@ -570,7 +569,7 @@ export default function MusicRooms() {
                         <button
                           type="button"
                           onClick={handleHostTogglePlay}
-                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#C5E863] text-[#090a0c] font-bold text-sm"
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white text-[#08090c] font-bold text-sm shadow-lg"
                         >
                           {roomState.isPlaying ? (
                             <>
@@ -587,7 +586,7 @@ export default function MusicRooms() {
                         <button
                           type="button"
                           onClick={handleHostSkip}
-                          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white"
+                          className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white"
                           aria-label="Skip track"
                         >
                           <SkipForward className="w-4 h-4" />
@@ -597,7 +596,7 @@ export default function MusicRooms() {
                       <button
                         type="button"
                         onClick={() => connRef.current?.requestSync()}
-                        className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white"
+                        className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-xs font-semibold text-white"
                       >
                         Re-sync with host
                       </button>
@@ -611,7 +610,7 @@ export default function MusicRooms() {
                 <p className="text-base font-bold text-white">No track playing yet</p>
                 <p className="text-sm text-zinc-400">
                   {isHost
-                    ? "Search below to pick a real Audius track for the room."
+                    ? "Search below to pick a track for the room."
                     : "Waiting for the host to start the music."}
                 </p>
               </div>
@@ -625,7 +624,7 @@ export default function MusicRooms() {
                   key={emoji}
                   type="button"
                   onClick={() => handleReaction(emoji)}
-                  className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.15] text-base flex items-center justify-center transition active:scale-90"
+                  className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.18] text-base flex items-center justify-center transition active:scale-90"
                 >
                   {emoji}
                 </button>
@@ -635,8 +634,8 @@ export default function MusicRooms() {
 
           {/* Host Track Search */}
           {isHost && (
-            <div className="rounded-3xl bg-[#13161c] border border-white/[0.07] p-5 space-y-3">
-              <h3 className="text-sm font-bold text-white">Pick a track from Audius</h3>
+            <div className="rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-white/[0.12] p-5 space-y-3">
+              <h3 className="text-sm font-bold text-white">Pick a track for the room</h3>
               <div className="relative">
                 <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
@@ -644,11 +643,11 @@ export default function MusicRooms() {
                   value={trackQuery}
                   onChange={(e) => setTrackQuery(e.target.value)}
                   placeholder="Search songs to play together..."
-                  className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#0c0f14] border border-white/10 focus:border-[#C5E863] focus:outline-none text-sm text-white"
+                  className="w-full h-11 pl-10 pr-4 rounded-xl bg-white/[0.06] border border-white/10 focus:border-[#ff375f] focus:outline-none text-sm text-white"
                 />
               </div>
               {searchingTracks && (
-                <p className="text-xs text-zinc-400">Searching Audius…</p>
+                <p className="text-xs text-zinc-400">Searching Flick Music…</p>
               )}
               {trackResults.length > 0 && (
                 <div className="space-y-1 max-h-72 overflow-y-auto">
@@ -657,7 +656,7 @@ export default function MusicRooms() {
                       key={track.id}
                       type="button"
                       onClick={() => handleHostPlayTrack(track)}
-                      className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-white/[0.07] text-left transition"
+                      className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-white/[0.08] text-left transition"
                     >
                       <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0">
                         <MusicArtwork
@@ -670,7 +669,7 @@ export default function MusicRooms() {
                         <p className="text-sm font-semibold text-white truncate">{track.title}</p>
                         <p className="text-xs text-zinc-400 truncate">{track.artist.name}</p>
                       </div>
-                      <span className="text-xs text-[#C5E863] font-semibold px-2.5 py-1 rounded-full bg-[#C5E863]/10">
+                      <span className="text-xs text-[#ff375f] font-semibold px-2.5 py-1 rounded-full bg-[#ff375f]/15">
                         Play
                       </span>
                     </button>
@@ -681,9 +680,9 @@ export default function MusicRooms() {
           )}
 
           {/* Participants */}
-          <div className="rounded-3xl bg-[#13161c] border border-white/[0.07] p-5 space-y-3">
+          <div className="rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-white/[0.12] p-5 space-y-3">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Users className="w-4 h-4 text-[#C5E863]" />
+              <Users className="w-4 h-4 text-[#ff375f]" />
               <span className="tabular-nums">Listeners ({participants.length || 1})</span>
             </h3>
             <div className="flex flex-wrap gap-2">
@@ -701,11 +700,11 @@ export default function MusicRooms() {
               ).map((p) => (
                 <div
                   key={p.userId}
-                  className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.06] text-xs text-zinc-200"
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.08] text-xs text-zinc-200"
                 >
-                  <span className="w-2 h-2 rounded-full bg-[#C5E863]" />
+                  <span className="w-2 h-2 rounded-full bg-[#ff375f]" />
                   <span className="font-medium">{p.name}</span>
-                  {p.isHost && <span className="text-[#C5E863] font-semibold">Host</span>}
+                  {p.isHost && <span className="text-[#ff375f] font-semibold">Host</span>}
                 </div>
               ))}
             </div>
@@ -713,8 +712,8 @@ export default function MusicRooms() {
         </div>
 
         {/* Right: Room Chat */}
-        <div className="rounded-3xl bg-[#13161c] border border-white/[0.07] p-4 flex flex-col h-[460px] lg:h-[560px]">
-          <h3 className="text-sm font-bold text-white pb-3 border-b border-white/[0.07]">
+        <div className="rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-white/[0.12] p-4 flex flex-col h-[460px] lg:h-[560px]">
+          <h3 className="text-sm font-bold text-white pb-3 border-b border-white/[0.08]">
             Room Chat
           </h3>
           <div className="flex-1 overflow-y-auto py-3 space-y-2.5">
@@ -729,7 +728,7 @@ export default function MusicRooms() {
                   <div
                     key={m.id}
                     className={`rounded-2xl px-3.5 py-2 text-sm ${
-                      mine ? "bg-[#C5E863]/15 text-white ml-6" : "bg-white/[0.06] text-zinc-200 mr-6"
+                      mine ? "bg-[#ff375f]/20 text-white ml-6" : "bg-white/[0.08] text-zinc-200 mr-6"
                     }`}
                   >
                     <p className="text-[11px] font-semibold text-zinc-400">
@@ -741,18 +740,18 @@ export default function MusicRooms() {
               })
             )}
           </div>
-          <form onSubmit={handleSendChat} className="pt-3 border-t border-white/[0.07] flex gap-2">
+          <form onSubmit={handleSendChat} className="pt-3 border-t border-white/[0.08] flex gap-2">
             <input
               type="text"
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               placeholder="Write a message..."
-              className="flex-1 h-10 px-3.5 rounded-full bg-[#0c0f14] border border-white/10 focus:border-[#C5E863] focus:outline-none text-sm text-white"
+              className="flex-1 h-10 px-3.5 rounded-full bg-white/[0.06] border border-white/10 focus:border-[#ff375f] focus:outline-none text-sm text-white"
             />
             <button
               type="submit"
               aria-label="Send message"
-              className="w-10 h-10 rounded-full bg-[#C5E863] text-[#090a0c] flex items-center justify-center shrink-0"
+              className="w-10 h-10 rounded-full bg-[#ff375f] text-white flex items-center justify-center shrink-0"
             >
               <Send className="w-4 h-4" />
             </button>

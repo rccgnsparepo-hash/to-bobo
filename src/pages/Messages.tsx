@@ -54,6 +54,7 @@ import {
 import { CreateGroupModal } from "@/components/chat/CreateGroupModal";
 import { listUserGroups, type GroupRecord } from "@/lib/groupsService";
 import { cacheConversations, readCachedConversations } from "@/lib/localDb";
+import { InlineChatMusicBar } from "@/components/music/InlineChatMusicBar";
 
 type Profile = {
   id: string;
@@ -1015,6 +1016,9 @@ export default function MessagesPage() {
             )}
           </div>
         </header>
+
+        {/* Inline Flick Music Bar directly below Messages header when inbox is active (non-overlaying) */}
+        {pathname === "/messages" && <InlineChatMusicBar />}
 
         {listMode === "calls" ? (
           <div className="flex-1 min-h-0 overflow-y-auto">

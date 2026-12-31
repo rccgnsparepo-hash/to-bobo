@@ -84,9 +84,9 @@ export default function MusicLibrary() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-white">Your Library</h1>
+          <h1 className="text-3xl font-black tracking-tight text-white">Your Library</h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Liked tracks, personal playlists, and listening history. Audio streams live from Audius.
+            Liked songs, personal playlists, and synced playback across all your devices.
           </p>
         </div>
         <button
@@ -95,7 +95,7 @@ export default function MusicLibrary() {
             selectTab("playlists");
             setCreating(true);
           }}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#C5E863] hover:bg-[#d2f07b] text-[#090a0c] text-sm font-bold transition self-start sm:self-auto whitespace-nowrap"
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#ff375f] hover:bg-[#ff4f73] text-white text-sm font-bold transition self-start sm:self-auto whitespace-nowrap shadow-lg shadow-[#ff375f]/25"
         >
           <Plus className="w-4 h-4 stroke-[2.5]" />
           <span>New Playlist</span>
@@ -103,7 +103,7 @@ export default function MusicLibrary() {
       </div>
 
       {/* Underline tabs */}
-      <div className="flex items-center gap-1 border-b border-white/[0.08] overflow-x-auto">
+      <div className="flex items-center gap-1 border-b border-white/[0.08] overflow-x-auto no-scrollbar">
         {tabs.map((t) => {
           const active = tab === t.id;
           return (
@@ -113,7 +113,7 @@ export default function MusicLibrary() {
               onClick={() => selectTab(t.id)}
               className={`flex items-center gap-2 px-3.5 py-2.5 text-sm font-semibold border-b-2 transition whitespace-nowrap ${
                 active
-                  ? "border-[#C5E863] text-[#C5E863]"
+                  ? "border-[#ff375f] text-[#ff375f]"
                   : "border-transparent text-zinc-400 hover:text-white"
               }`}
             >
@@ -129,7 +129,7 @@ export default function MusicLibrary() {
       {creating && (
         <form
           onSubmit={handleCreatePlaylist}
-          className="rounded-2xl bg-[#141820] border border-white/10 p-5 space-y-3"
+          className="rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-white/15 p-5 space-y-3"
         >
           <h2 className="text-base font-bold text-white">Create a personal playlist</h2>
           <input
@@ -139,7 +139,7 @@ export default function MusicLibrary() {
             placeholder="Playlist name"
             maxLength={80}
             autoFocus
-            className="w-full h-11 px-4 rounded-xl bg-[#0d1016] border border-white/10 focus:border-[#C5E863] focus:outline-none text-sm text-white"
+            className="w-full h-11 px-4 rounded-xl bg-white/[0.06] border border-white/10 focus:border-[#ff375f] focus:outline-none text-sm text-white"
           />
           <input
             type="text"
@@ -147,12 +147,12 @@ export default function MusicLibrary() {
             onChange={(e) => setNewDesc(e.target.value)}
             placeholder="Optional description"
             maxLength={240}
-            className="w-full h-11 px-4 rounded-xl bg-[#0d1016] border border-white/10 focus:border-[#C5E863] focus:outline-none text-sm text-white"
+            className="w-full h-11 px-4 rounded-xl bg-white/[0.06] border border-white/10 focus:border-[#ff375f] focus:outline-none text-sm text-white"
           />
           <div className="flex items-center gap-2 pt-1">
             <button
               type="submit"
-              className="px-5 py-2 rounded-full bg-[#C5E863] text-[#090a0c] text-sm font-bold"
+              className="px-5 py-2 rounded-full bg-[#ff375f] text-white text-sm font-bold"
             >
               Create
             </button>
@@ -191,12 +191,12 @@ export default function MusicLibrary() {
           {library.likedTracks.length === 0 ? (
             <EmptyBox
               title="No liked songs yet"
-              subtitle="Tap the heart icon on any Audius song to save it here."
+              subtitle="Tap the heart icon on any song to save it here."
               ctaLabel="Discover Music"
               ctaTo="/music"
             />
           ) : (
-            <div className="space-y-1">
+            <div className="rounded-3xl bg-white/[0.04] backdrop-blur-xl border border-white/[0.08] p-1.5 sm:p-2 space-y-0.5">
               {library.likedTracks.map((track, idx) => (
                 <MusicTrackRow
                   key={track.id}
@@ -238,7 +238,7 @@ export default function MusicLibrary() {
                 return (
                   <div
                     key={pl.id}
-                    className="group relative rounded-2xl bg-[#13161c] hover:bg-[#191d26] p-4 flex items-center gap-4 transition"
+                    className="group relative rounded-3xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] p-4 flex items-center gap-4 transition"
                   >
                     <Link
                       to={`/music/playlist/${pl.id}`}
@@ -288,7 +288,7 @@ export default function MusicLibrary() {
               ctaTo="/music"
             />
           ) : (
-            <div className="space-y-1">
+            <div className="rounded-3xl bg-white/[0.04] backdrop-blur-xl border border-white/[0.08] p-1.5 sm:p-2 space-y-0.5">
               {library.recentlyPlayed.map((track, idx) => (
                 <MusicTrackRow
                   key={track.id}
@@ -329,7 +329,7 @@ export default function MusicLibrary() {
                 <Link
                   key={artist.id}
                   to={`/music/artist/${artist.id}`}
-                  className="rounded-2xl bg-[#13161c] hover:bg-[#191d26] p-4 text-center transition"
+                  className="rounded-3xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] p-4 text-center transition"
                 >
                   <div className="w-24 h-24 mx-auto rounded-full overflow-hidden">
                     <MusicArtwork
@@ -352,8 +352,8 @@ export default function MusicLibrary() {
         <div>
           {library.savedPlaylists.length === 0 ? (
             <EmptyBox
-              title="No saved Audius playlists"
-              subtitle="Bookmark any Audius playlist or album to access it here."
+              title="No saved playlists"
+              subtitle="Bookmark any playlist or album to access it here."
               ctaLabel="Browse Playlists"
               ctaTo="/music/explore"
             />
@@ -363,9 +363,9 @@ export default function MusicLibrary() {
                 <Link
                   key={pl.id}
                   to={`/music/playlist/${pl.id}`}
-                  className="rounded-2xl bg-[#13161c] hover:bg-[#191d26] p-3 transition"
+                  className="rounded-3xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-xl border border-white/[0.1] p-3 transition"
                 >
-                  <div className="aspect-square rounded-xl overflow-hidden">
+                  <div className="aspect-square rounded-2xl overflow-hidden">
                     <MusicArtwork
                       src={pl.artworkUrl}
                       alt={pl.name}
@@ -399,13 +399,13 @@ function EmptyBox({
   onAction?: () => void;
 }) {
   return (
-    <div className="rounded-2xl bg-[#13161c] p-10 text-center space-y-3">
+    <div className="rounded-3xl bg-white/[0.05] backdrop-blur-xl border border-white/10 p-10 text-center space-y-3">
       <p className="text-base font-bold text-white">{title}</p>
       <p className="text-sm text-zinc-400 max-w-md mx-auto">{subtitle}</p>
       {ctaTo ? (
         <Link
           to={ctaTo}
-          className="inline-block mt-2 px-5 py-2.5 rounded-full bg-[#C5E863] text-[#090a0c] text-sm font-bold"
+          className="inline-block mt-2 px-5 py-2.5 rounded-full bg-[#ff375f] text-white text-sm font-bold"
         >
           {ctaLabel}
         </Link>
@@ -413,7 +413,7 @@ function EmptyBox({
         <button
           type="button"
           onClick={onAction}
-          className="mt-2 px-5 py-2.5 rounded-full bg-[#C5E863] text-[#090a0c] text-sm font-bold"
+          className="mt-2 px-5 py-2.5 rounded-full bg-[#ff375f] text-white text-sm font-bold"
         >
           {ctaLabel}
         </button>
