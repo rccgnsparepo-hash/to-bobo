@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { MusicArtwork } from "@/components/music/MusicArtwork";
 import { formatCompactCount, formatTrackDuration } from "@/lib/music/audiusClient";
+import { getProviderLabel } from "@/lib/music/providerAdapters";
 import { toggleLikeTrack, useMusicLibrary } from "@/lib/music/musicLibraryStore";
 import {
   addToQueue,
@@ -119,9 +120,18 @@ export function MusicTrackRow({
           >
             {track.artist.name}
           </button>
+          <span aria-hidden="true">·</span>
+          <span className="text-zinc-300 font-medium shrink-0">
+            {getProviderLabel(track.provider)}
+            {track.alternateProviders?.length
+              ? ` + ${track.alternateProviders.map(getProviderLabel).join(", ")}`
+              : ""}
+          </span>
           {track.genre && (
             <>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true" className="hidden sm:inline">
+                ·
+              </span>
               <span className="truncate hidden sm:inline">{track.genre}</span>
             </>
           )}
@@ -135,12 +145,23 @@ export function MusicTrackRow({
               </span>
             </>
           )}
-          {!track.streamable && (
+          {track.playbackStatus === "playback_not_authorized" ||
+          track.playbackStatus === "credentials_required" ? (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-amber-300">Unavailable</span>
+              <span className="text-amber-300 shrink-0">Needs auth</span>
             </>
-          )}
+          ) : track.isGated || track.playbackStatus === "gated" ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-amber-300 shrink-0">Gated</span>
+            </>
+          ) : !track.streamable ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-amber-300 shrink-0">Unavailable</span>
+            </>
+          ) : null}
         </div>
       </div>
 

@@ -1297,6 +1297,8 @@ export function subscribeToGroupRealtime(params: {
   onTyping: (evt: { userId: string; displayName: string; isTyping: boolean }) => void;
   onMembersChanged: () => void;
   onPresenceSync?: (onlineUserIds: string[]) => void;
+  onPollVote?: (evt: { pollId: string; optionId: string; userId: string; voted: boolean }) => void;
+  onPollClose?: (evt: { pollId: string; closedBy: string }) => void;
 }) {
   const channel = supabase.channel(`flick-group:${params.group.id}`, {
     config: {
@@ -1305,7 +1307,7 @@ export function subscribeToGroupRealtime(params: {
     },
   });
 
-  // Always listen for ephemeral typing indicators + online presence
+  // Always listen for ephemeral typing indicators, live poll events, and online presence
   channel
     .on("broadcast", { event: "group_typing" }, ({ payload }) => {
       if (!payload || typeof payload !== "object") return;
@@ -1316,6 +1318,23 @@ export function subscribeToGroupRealtime(params: {
         displayName: p.displayName || "Someone",
         isTyping: Boolean(p.isTyping),
       });
+    })
+    .on("broadcast", { event: "group_poll_vote" }, ({ payload }) => {
+      if (!params.onPollVote || !payload || typeof payload !== "object") return;
+      const p = payload as { pollId?: string; optionId?: string; userId?: string; voted?: boolean };
+      if (!p.pollId || !p.optionId || !p.userId || p.userId === params.currentUserId) return;
+      params.onPollVote({
+        pollId: p.pollId,
+        optionId: p.optionId,
+        userId: p.userId,
+        voted: Boolean(p.voted),
+      });
+    })
+    .on("broadcast", { event: "group_poll_close" }, ({ payload }) => {
+      if (!params.onPollClose || !payload || typeof payload !== "object") return;
+      const p = payload as { pollId?: string; closedBy?: string };
+      if (!p.pollId || !p.closedBy) return;
+      params.onPollClose({ pollId: p.pollId, closedBy: p.closedBy });
     })
     .on("presence", { event: "sync" }, () => {
       if (!params.onPresenceSync) return;

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
   ArrowLeft,
+  BarChart3,
   Check,
   CheckCheck,
   Clock,
@@ -11,11 +12,15 @@ import {
   FileText,
   Headphones,
   Info,
+  MessageSquare,
   Pencil,
+  Plus,
   RefreshCw,
   Reply,
   Search,
+  Send,
   SmilePlus,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -28,8 +33,19 @@ import { MessageActionMenu } from "@/components/chat/MessageActionMenu";
 import { ForwardMessageModal, type ForwardTargetMessage } from "@/components/chat/ForwardMessageModal";
 import { MediaViewerModal } from "@/components/chat/MediaViewerModal";
 import { GroupProfileSheet } from "@/components/chat/GroupProfileSheet";
+import { GroupPollCard } from "@/components/chat/GroupPollCard";
 import { MusicShareCard } from "@/components/music/MusicShareCard";
 import { parseMusicShareMessage, stripMusicShareToken } from "@/lib/music/musicShare";
+import {
+  applyPollVote,
+  encodeGroupPollMessage,
+  getPollPreviewLabel,
+  loadGroupPollStates,
+  parseGroupPollMessage,
+  saveGroupPollStates,
+  type GroupPollPayload,
+  type GroupPollStateMap,
+} from "@/lib/groups/groupPolls";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { tokenizeMessageLinks } from "@/lib/linkify";
@@ -263,11 +279,26 @@ export default function GroupThread() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [chatSearchQuery, setChatSearchQuery] = useState("");
 
+  // Inline Poll state (local persistence + Realtime broadcast sync)
+  const [pollStates, setPollStates] = useState<GroupPollStateMap>({});
+  const [pollModalOpen, setPollModalOpen] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState("");
+  const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
+  const [pollMultiSelect, setPollMultiSelect] = useState(false);
+  const [sendingPoll, setSendingPoll] = useState(false);
+
+  // Reply Threading drawer state
+  const [threadParentId, setThreadParentId] = useState<string | null>(null);
+  const [threadReplyText, setThreadReplyText] = useState("");
+  const [sendingThreadReply, setSendingThreadReply] = useState(false);
+
   const channelRef = useRef<ReturnType<typeof subscribeToGroupRealtime> | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const lastTypingEmitRef = useRef(0);
+  const messagesRef = useRef<GroupMessageRecord[]>([]);
+  messagesRef.current = messages;
 
   const memberMap = useMemo(() => {
     const m = new Map<string, GroupMemberProfile>();
@@ -325,8 +356,10 @@ export default function GroupThread() {
 
   useEffect(() => {
     setLoading(true);
+    setPollStates(loadGroupPollStates(groupId));
+    setThreadParentId(null);
     void loadAll();
-  }, [loadAll]);
+  }, [groupId, loadAll]);
 
   // Realtime subscription (Postgres Changes + typing broadcast + presence)
   useEffect(() => {
@@ -383,6 +416,35 @@ export default function GroupThread() {
       },
       onPresenceSync: (ids) => {
         setOnlineIds(new Set(ids));
+      },
+      onPollVote: ({ pollId, optionId, userId, voted }) => {
+        setPollStates((prev) => {
+          const msgWithPoll = messagesRef.current.find(
+            (m) => parseGroupPollMessage(m.content)?.id === pollId,
+          );
+          const poll = parseGroupPollMessage(msgWithPoll?.content);
+          if (!poll) return prev;
+          const next = {
+            ...prev,
+            [pollId]: applyPollVote(prev[pollId], poll, optionId, userId, voted),
+          };
+          saveGroupPollStates(group.id, next);
+          return next;
+        });
+      },
+      onPollClose: ({ pollId, closedBy }) => {
+        setPollStates((prev) => {
+          const next = {
+            ...prev,
+            [pollId]: {
+              votes: prev[pollId]?.votes || {},
+              closed: true,
+              closedBy,
+            },
+          };
+          saveGroupPollStates(group.id, next);
+          return next;
+        });
       },
     });
 
@@ -629,6 +691,120 @@ export default function GroupThread() {
     }
   };
 
+  const handleSendPoll = async () => {
+    if (!group || !user || !canSend) return;
+    const cleanQ = pollQuestion.trim();
+    const cleanOpts = pollOptions.map((o) => o.trim()).filter(Boolean).slice(0, 6);
+    if (!cleanQ) {
+      toast.error("Enter a poll question.");
+      return;
+    }
+    if (cleanOpts.length < 2) {
+      toast.error("Add at least 2 poll options.");
+      return;
+    }
+    setSendingPoll(true);
+    try {
+      const payload: GroupPollPayload = {
+        id: `poll-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        question: cleanQ,
+        options: cleanOpts.map((textOpt, i) => ({ id: `opt-${i}`, text: textOpt })),
+        multiSelect: pollMultiSelect,
+        createdBy: user.id,
+        createdAt: new Date().toISOString(),
+      };
+      const saved = await sendGroupMessage({
+        group,
+        senderId: user.id,
+        senderName: profile?.display_name || "Member",
+        senderHandle: profile?.handle || undefined,
+        senderAvatarUrl: profile?.avatar_url || null,
+        content: encodeGroupPollMessage(payload),
+        broadcastChannel: channelRef.current,
+      });
+      setMessages((prev) => (prev.some((m) => m.id === saved.id) ? prev : [...prev, saved]));
+      setPollModalOpen(false);
+      setPollQuestion("");
+      setPollOptions(["", ""]);
+      setPollMultiSelect(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not create poll");
+    } finally {
+      setSendingPoll(false);
+    }
+  };
+
+  const handleVotePoll = (poll: GroupPollPayload, optionId: string) => {
+    if (!group || !user) return;
+    let voted = false;
+    setPollStates((prev) => {
+      if (prev[poll.id]?.closed) return prev;
+      const updated = applyPollVote(prev[poll.id], poll, optionId, user.id);
+      voted = Boolean(updated.votes[optionId]?.includes(user.id));
+      const next = { ...prev, [poll.id]: updated };
+      saveGroupPollStates(group.id, next);
+      return next;
+    });
+    void channelRef.current?.send({
+      type: "broadcast",
+      event: "group_poll_vote",
+      payload: { pollId: poll.id, optionId, userId: user.id, voted },
+    });
+  };
+
+  const handleClosePoll = (poll: GroupPollPayload) => {
+    if (!group || !user) return;
+    setPollStates((prev) => {
+      const next = {
+        ...prev,
+        [poll.id]: {
+          votes: prev[poll.id]?.votes || {},
+          closed: true,
+          closedBy: user.id,
+        },
+      };
+      saveGroupPollStates(group.id, next);
+      return next;
+    });
+    void channelRef.current?.send({
+      type: "broadcast",
+      event: "group_poll_close",
+      payload: { pollId: poll.id, closedBy: user.id },
+    });
+    toast.success("Poll closed");
+  };
+
+  const handleSendThreadReply = async () => {
+    if (!group || !user || !threadParentId || !canSend) return;
+    const clean = threadReplyText.trim();
+    if (!clean) return;
+    const parent = messages.find((m) => m.id === threadParentId);
+    if (!parent) return;
+    setSendingThreadReply(true);
+    try {
+      const snippet =
+        getPollPreviewLabel(parent.content) ||
+        (parent.content?.trim() || parent.mediaType || "Attachment").slice(0, 120);
+      const saved = await sendGroupMessage({
+        group,
+        senderId: user.id,
+        senderName: profile?.display_name || "Member",
+        senderHandle: profile?.handle || undefined,
+        senderAvatarUrl: profile?.avatar_url || null,
+        content: clean,
+        replyToId: parent.id,
+        replySnippet: snippet,
+        broadcastChannel: channelRef.current,
+      });
+      setMessages((prev) => (prev.some((m) => m.id === saved.id) ? prev : [...prev, saved]));
+      setThreadReplyText("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not send reply");
+    } finally {
+      setSendingThreadReply(false);
+    }
+  };
+
   const handleDeleteForEveryone = async (msg: ManageableMessageLike) => {
     if (!group) return;
     try {
@@ -824,6 +1000,27 @@ export default function GroupThread() {
     if (!q) return true;
     return p.display_name.toLowerCase().includes(q) || p.handle.toLowerCase().includes(q);
   });
+
+  const threadRepliesMap = useMemo(() => {
+    const map = new Map<string, GroupMessageRecord[]>();
+    for (const m of messages) {
+      if (!m.replyToId || m.deletedForEveryoneAt) continue;
+      const list = map.get(m.replyToId) || [];
+      list.push(m);
+      map.set(m.replyToId, list);
+    }
+    return map;
+  }, [messages]);
+
+  const activeThreadParent = useMemo(
+    () => (threadParentId ? messages.find((m) => m.id === threadParentId) || null : null),
+    [messages, threadParentId],
+  );
+
+  const activeThreadReplies = useMemo(
+    () => (threadParentId ? threadRepliesMap.get(threadParentId) || [] : []),
+    [threadRepliesMap, threadParentId],
+  );
 
   const visibleMessages = useMemo(() => {
     const q = chatSearchQuery.trim().toLowerCase();
@@ -1121,6 +1318,20 @@ export default function GroupThread() {
                           />
 
                           {(() => {
+                            const pollPayload = parseGroupPollMessage(msg.content);
+                            if (pollPayload) {
+                              return (
+                                <GroupPollCard
+                                  poll={pollPayload}
+                                  state={pollStates[pollPayload.id]}
+                                  currentUserId={user?.id || ""}
+                                  isMine={isMine}
+                                  isAdmin={isAdmin}
+                                  onVote={(optId) => handleVotePoll(pollPayload, optId)}
+                                  onClose={() => handleClosePoll(pollPayload)}
+                                />
+                              );
+                            }
                             const musicPayload = parseMusicShareMessage(msg.content);
                             const cleaned = musicPayload ? stripMusicShareToken(msg.content) : msg.content;
                             return (
@@ -1202,6 +1413,21 @@ export default function GroupThread() {
                       </div>
                     </div>
 
+                    {/* Reply-threading summary button */}
+                    {!isDeleted && (threadRepliesMap.get(msg.id)?.length || 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setThreadParentId(msg.id)}
+                        className="mt-1 px-2.5 py-1 rounded-full bg-secondary/70 hover:bg-secondary border border-border/70 text-[11px] font-medium text-snap flex items-center gap-1.5 transition"
+                      >
+                        <MessageSquare className="w-3 h-3" />
+                        <span className="tabular-nums">
+                          {threadRepliesMap.get(msg.id)!.length}{" "}
+                          {threadRepliesMap.get(msg.id)!.length === 1 ? "reply" : "replies"} · View thread
+                        </span>
+                      </button>
+                    )}
+
                     {/* Reaction pills */}
                     {rxEntries.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1 px-1">
@@ -1227,16 +1453,23 @@ export default function GroupThread() {
                     )}
                   </div>
 
-                  {/* Quick hover reaction trigger (desktop) */}
+                  {/* Quick reaction & reply triggers (always visible for voice notes on touch + hover-revealed on desktop for others) */}
                   {!isDeleted && !msg.id.startsWith("queued-") && (
-                    <div className="relative opacity-0 group-hover/row:opacity-100 transition hidden sm:flex items-center gap-0.5">
+                    <div
+                      className={`relative flex items-center gap-0.5 transition ${
+                        msg.mediaType === "audio"
+                          ? "opacity-100"
+                          : "opacity-0 group-hover/row:opacity-100 hidden sm:flex"
+                      }`}
+                    >
                       <button
                         type="button"
                         onClick={() => setReactionTargetId(reactionTargetId === msg.id ? null : msg.id)}
-                        className="p-1.5 rounded-full hover:bg-secondary text-muted-foreground"
-                        title="React"
+                        className="p-1.5 rounded-full hover:bg-secondary text-muted-foreground hover:text-snap"
+                        title={msg.mediaType === "audio" ? "React to voice note" : "React"}
+                        aria-label={msg.mediaType === "audio" ? "React to voice note" : "React"}
                       >
-                        <SmilePlus className="w-3.5 h-3.5" />
+                        <SmilePlus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                       </button>
                       <button
                         type="button"
@@ -1244,8 +1477,9 @@ export default function GroupThread() {
                           setReplyTo(msg);
                           inputRef.current?.focus();
                         }}
-                        className="p-1.5 rounded-full hover:bg-secondary text-muted-foreground"
+                        className="hidden sm:inline-flex p-1.5 rounded-full hover:bg-secondary text-muted-foreground"
                         title="Reply"
+                        aria-label="Reply"
                       >
                         <Reply className="w-3.5 h-3.5" />
                       </button>
@@ -1352,6 +1586,17 @@ export default function GroupThread() {
             onCancelRecord={() => finishRecord("cancel")}
             onDraftVoice={() => finishRecord("draft")}
             onSendVoice={() => finishRecord("send")}
+            extraAction={
+              <button
+                type="button"
+                onClick={() => setPollModalOpen(true)}
+                className="p-2 text-muted-foreground hover:text-snap rounded-full transition shrink-0 cursor-pointer mb-0.5"
+                title="Create poll"
+                aria-label="Create poll"
+              >
+                <BarChart3 className="w-5 h-5" />
+              </button>
+            }
             inputRef={inputRef}
           />
         </div>
@@ -1504,6 +1749,231 @@ export default function GroupThread() {
         }}
         onJumpToMessage={handleScrollToMessage}
       />
+
+      {/* Inline Poll Creator Modal */}
+      {pollModalOpen && (
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+            onClick={() => setPollModalOpen(false)}
+          />
+          <div className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-card border border-border p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="w-5 h-5 text-snap" />
+                <h3 className="text-base font-bold text-foreground">Create poll</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPollModalOpen(false)}
+                className="p-1.5 rounded-full hover:bg-secondary"
+                aria-label="Close poll creator"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-muted-foreground">Question</label>
+              <input
+                type="text"
+                value={pollQuestion}
+                onChange={(e) => setPollQuestion(e.target.value)}
+                maxLength={220}
+                placeholder="Ask the group something…"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-secondary border border-border text-sm text-foreground focus:outline-none focus:border-snap"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-muted-foreground">
+                Options ({pollOptions.length}/6)
+              </label>
+              <div className="space-y-2 max-h-52 overflow-y-auto pr-0.5">
+                {pollOptions.map((opt, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={opt}
+                      onChange={(e) => {
+                        const next = [...pollOptions];
+                        next[idx] = e.target.value;
+                        setPollOptions(next);
+                      }}
+                      maxLength={120}
+                      placeholder={`Option ${idx + 1}`}
+                      className="flex-1 px-3 py-2 rounded-xl bg-secondary border border-border text-sm text-foreground focus:outline-none focus:border-snap"
+                    />
+                    {pollOptions.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => setPollOptions(pollOptions.filter((_, i) => i !== idx))}
+                        className="p-2 rounded-lg text-muted-foreground hover:text-rose-400 hover:bg-secondary"
+                        aria-label={`Remove option ${idx + 1}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {pollOptions.length < 6 && (
+                <button
+                  type="button"
+                  onClick={() => setPollOptions([...pollOptions, ""])}
+                  className="text-xs font-semibold text-snap flex items-center gap-1 hover:underline"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add option</span>
+                </button>
+              )}
+            </div>
+
+            <label className="flex items-center justify-between text-xs text-foreground cursor-pointer py-1">
+              <span>Allow multiple answers</span>
+              <input
+                type="checkbox"
+                checked={pollMultiSelect}
+                onChange={(e) => setPollMultiSelect(e.target.checked)}
+                className="accent-[#C5E863] w-4 h-4"
+              />
+            </label>
+
+            <button
+              type="button"
+              disabled={sendingPoll}
+              onClick={() => void handleSendPoll()}
+              className="w-full py-2.5 rounded-xl bg-snap text-black font-bold text-sm hover:opacity-90 disabled:opacity-50 transition"
+            >
+              {sendingPoll ? "Posting poll…" : "Post poll"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Reply Thread View Slide-Over Drawer */}
+      {activeThreadParent && (
+        <div className="fixed inset-0 z-[85] flex justify-end">
+          <div
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            onClick={() => setThreadParentId(null)}
+          />
+          <aside className="relative w-full max-w-md h-full bg-card border-l border-border flex flex-col shadow-2xl">
+            <div className="px-4 py-3 border-b border-border flex items-center justify-between pt-[max(0.75rem,env(safe-area-inset-top))]">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-foreground">Thread</h3>
+                <p className="text-[11px] text-muted-foreground tabular-nums">
+                  {activeThreadReplies.length}{" "}
+                  {activeThreadReplies.length === 1 ? "reply" : "replies"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setThreadParentId(null)}
+                className="p-2 rounded-full hover:bg-secondary"
+                aria-label="Close thread"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {/* Parent message */}
+              <div className="rounded-2xl bg-secondary/60 border border-border/80 p-3 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <Avatar
+                    url={
+                      memberMap.get(activeThreadParent.senderId)?.avatar_url ??
+                      activeThreadParent.senderAvatarUrl ??
+                      null
+                    }
+                    name={
+                      activeThreadParent.senderId === user?.id
+                        ? "You"
+                        : memberMap.get(activeThreadParent.senderId)?.display_name ||
+                          activeThreadParent.senderName ||
+                          "Member"
+                    }
+                    size={24}
+                  />
+                  <span className="text-xs font-bold text-foreground">
+                    {activeThreadParent.senderId === user?.id
+                      ? "You"
+                      : memberMap.get(activeThreadParent.senderId)?.display_name ||
+                        activeThreadParent.senderName ||
+                        "Member"}
+                  </span>
+                  <span className="text-[10px] text-muted-foreground ml-auto">
+                    {formatMsgTime(activeThreadParent.createdAt)}
+                  </span>
+                </div>
+                <p className="text-sm text-foreground/95 whitespace-pre-wrap break-words">
+                  {getPollPreviewLabel(activeThreadParent.content) ||
+                    activeThreadParent.content ||
+                    activeThreadParent.mediaType ||
+                    "Attachment"}
+                </p>
+              </div>
+
+              <div className="h-px bg-border/70" />
+
+              {/* Chronological thread replies */}
+              <div className="space-y-3">
+                {activeThreadReplies.map((reply) => {
+                  const rSender = memberMap.get(reply.senderId);
+                  const rName =
+                    reply.senderId === user?.id
+                      ? "You"
+                      : rSender?.display_name || reply.senderName || "Member";
+                  const rAvatar = rSender?.avatar_url ?? reply.senderAvatarUrl ?? null;
+                  return (
+                    <div key={reply.id} className="flex items-start gap-2.5">
+                      <Avatar url={rAvatar} name={rName} size={26} />
+                      <div className="min-w-0 flex-1 rounded-2xl bg-background/70 border border-border/70 px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-snap truncate">{rName}</span>
+                          <span className="text-[10px] text-muted-foreground shrink-0">
+                            {formatMsgTime(reply.createdAt)}
+                          </span>
+                        </div>
+                        <p className="text-xs sm:text-sm text-foreground mt-0.5 whitespace-pre-wrap break-words">
+                          {reply.content || reply.mediaType || "Attachment"}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {canSend && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSendThreadReply();
+                }}
+                className="p-3 border-t border-border bg-card flex items-center gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+              >
+                <input
+                  type="text"
+                  value={threadReplyText}
+                  onChange={(e) => setThreadReplyText(e.target.value)}
+                  placeholder="Reply to thread…"
+                  className="flex-1 px-3.5 py-2.5 rounded-full bg-secondary border border-border text-sm text-foreground focus:outline-none focus:border-snap"
+                />
+                <button
+                  type="submit"
+                  disabled={!threadReplyText.trim() || sendingThreadReply}
+                  aria-label="Send thread reply"
+                  className="w-10 h-10 rounded-full bg-snap text-black grid place-items-center disabled:opacity-40 shrink-0"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+            )}
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

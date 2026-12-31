@@ -1,22 +1,32 @@
 import { useEffect, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
-import { Clock, Loader2, Search, Trash2, X } from "lucide-react";
+import { AlertCircle, Clock, Loader2, Search, Trash2, X } from "lucide-react";
 import { MusicArtwork } from "@/components/music/MusicArtwork";
 import { MusicTrackRow } from "@/components/music/MusicTrackRow";
 import type { MusicOutletContext } from "@/components/music/MusicShell";
 import {
   MUSIC_SEARCH_SUGGESTIONS,
   formatCompactCount,
-  searchAudiusCatalog,
 } from "@/lib/music/audiusClient";
+import { getProviderLabel, unifiedMusicSearch } from "@/lib/music/providerAdapters";
 import {
   addRecentSearch,
   clearRecentSearches,
   useMusicLibrary,
 } from "@/lib/music/musicLibraryStore";
-import type { MusicSearchResults } from "@/lib/music/types";
+import type {
+  MusicProviderFilter,
+  MusicSearchResults,
+  ProviderSearchOutcome,
+} from "@/lib/music/types";
 
 type SearchTab = "all" | "tracks" | "artists" | "playlists";
+
+const PROVIDER_FILTERS: Array<{ id: MusicProviderFilter; label: string }> = [
+  { id: "all", label: "All providers" },
+  { id: "audius", label: "Audius" },
+  { id: "audiomack", label: "Audiomack" },
+];
 
 export default function MusicSearch() {
   const { openAddToPlaylist, openShare } = useOutletContext<MusicOutletContext>();
@@ -24,13 +34,18 @@ export default function MusicSearch() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialQ = searchParams.get("q") || "";
+  const initialProvider = (searchParams.get("provider") || "all") as MusicProviderFilter;
   const [query, setQuery] = useState(initialQ);
+  const [providerFilter, setProviderFilter] = useState<MusicProviderFilter>(
+    initialProvider === "audius" || initialProvider === "audiomack" ? initialProvider : "all",
+  );
   const [tab, setTab] = useState<SearchTab>("all");
   const [results, setResults] = useState<MusicSearchResults>({
     tracks: [],
     artists: [],
     playlists: [],
   });
+  const [outcomes, setOutcomes] = useState<ProviderSearchOutcome[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
@@ -39,6 +54,7 @@ export default function MusicSearch() {
     const trimmed = query.trim();
     if (!trimmed) {
       setResults({ tracks: [], artists: [], playlists: [] });
+      setOutcomes([]);
       setLoading(false);
       setError(null);
       setHasSearched(false);
@@ -49,12 +65,19 @@ export default function MusicSearch() {
     const timer = window.setTimeout(() => {
       setLoading(true);
       setError(null);
-      setSearchParams({ q: trimmed }, { replace: true });
+      const nextParams: Record<string, string> = { q: trimmed };
+      if (providerFilter !== "all") nextParams.provider = providerFilter;
+      setSearchParams(nextParams, { replace: true });
 
-      searchAudiusCatalog(trimmed, controller.signal)
+      unifiedMusicSearch(trimmed, providerFilter, controller.signal)
         .then((res) => {
           if (controller.signal.aborted) return;
-          setResults(res);
+          setResults({
+            tracks: res.tracks,
+            artists: res.artists,
+            playlists: res.playlists,
+          });
+          setOutcomes(res.outcomes);
           setHasSearched(true);
           setLoading(false);
           addRecentSearch(trimmed);
@@ -71,7 +94,7 @@ export default function MusicSearch() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, setSearchParams]);
+  }, [query, providerFilter, setSearchParams]);
 
   const totalCount =
     results.tracks.length + results.artists.length + results.playlists.length;
@@ -88,34 +111,57 @@ export default function MusicSearch() {
       <div>
         <h1 className="text-3xl font-extrabold tracking-tight text-white">Search</h1>
         <p className="text-sm text-zinc-400 mt-1">
-          Search full-length songs, artists, and playlists on Audius.
+          Search across Audius and Audiomack independently.
         </p>
       </div>
 
       {/* Search bar */}
-      <div className="relative">
-        <Search className="w-5 h-5 text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Songs, artists, moods, or playlists..."
-          autoFocus
-          className="w-full h-12 pl-12 pr-11 rounded-2xl bg-[#141820] border border-white/[0.08] focus:border-[#C5E863] focus:outline-none text-white placeholder:text-zinc-500 text-sm sm:text-base transition"
-        />
-        {query && (
-          <button
-            type="button"
-            onClick={() => {
-              setQuery("");
-              setSearchParams({}, { replace: true });
-            }}
-            aria-label="Clear search"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-400 hover:text-white absolute right-2 top-1/2 -translate-y-1/2"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
+      <div className="space-y-3">
+        <div className="relative">
+          <Search className="w-5 h-5 text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Songs, artists, moods, or playlists..."
+            autoFocus
+            className="w-full h-12 pl-12 pr-11 rounded-2xl bg-[#141820] border border-white/[0.08] focus:border-[#C5E863] focus:outline-none text-white placeholder:text-zinc-500 text-sm sm:text-base transition"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setSearchParams({}, { replace: true });
+              }}
+              aria-label="Clear search"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-400 hover:text-white absolute right-2 top-1/2 -translate-y-1/2"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Provider filter switcher */}
+        <div className="flex items-center gap-1.5" role="group" aria-label="Music provider filter">
+          {PROVIDER_FILTERS.map((pf) => {
+            const active = providerFilter === pf.id;
+            return (
+              <button
+                key={pf.id}
+                type="button"
+                onClick={() => setProviderFilter(pf.id)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
+                  active
+                    ? "bg-[#C5E863] text-[#090a0c]"
+                    : "bg-[#141820] text-zinc-400 hover:text-white hover:bg-white/10"
+                }`}
+              >
+                {pf.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Empty query state: Recent searches & Suggestions */}
@@ -196,10 +242,40 @@ export default function MusicSearch() {
             })}
           </div>
 
+          {/* Per-provider authorization / status notice when a provider could not return results */}
+          {hasSearched && !loading && outcomes.some((o) => !o.ok) && (
+            <div className="space-y-2">
+              {outcomes
+                .filter((o) => !o.ok)
+                .map((o) => (
+                  <div
+                    key={o.provider}
+                    className="rounded-2xl bg-amber-500/10 border border-amber-400/25 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-200"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-amber-100">
+                        {getProviderLabel(o.provider)}{" "}
+                        {o.authorizationStatus === "credentials_required"
+                          ? "requires official API credentials"
+                          : "could not complete this search"}
+                      </div>
+                      <p className="text-amber-200/85">
+                        {o.error ||
+                          "No results were returned from this provider. Other connected providers remain available."}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+
           {loading ? (
             <div className="py-12 flex items-center justify-center gap-2.5 text-zinc-400">
               <Loader2 className="w-5 h-5 animate-spin text-[#C5E863]" />
-              <span className="text-sm">Searching Audius…</span>
+              <span className="text-sm">
+                Searching {providerFilter === "all" ? "Audius and Audiomack" : getProviderLabel(providerFilter)}…
+              </span>
             </div>
           ) : error ? (
             <div className="rounded-2xl bg-red-500/10 border border-red-500/20 p-5 text-sm text-red-200">
@@ -209,7 +285,10 @@ export default function MusicSearch() {
             <div className="rounded-2xl bg-[#13161c] p-10 text-center">
               <p className="text-base font-semibold text-white">No results for “{query.trim()}”</p>
               <p className="text-sm text-zinc-400 mt-1">
-                Try checking your spelling or searching a broader genre or artist name.
+                {providerFilter === "audiomack" &&
+                outcomes.some((o) => o.provider === "audiomack" && o.authorizationStatus === "credentials_required")
+                  ? "Audiomack search stays empty until official OAuth 1.0a credentials are configured on the server. Switch to Audius or All providers to browse playable tracks."
+                  : "Try checking your spelling or searching a broader genre or artist name."}
               </p>
             </div>
           ) : (

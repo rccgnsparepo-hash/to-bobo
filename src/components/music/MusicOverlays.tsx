@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlignLeft,
   ArrowDown,
   ArrowUp,
   Check,
@@ -51,6 +52,7 @@ import {
   useMusicPlayer,
 } from "@/lib/music/musicPlayerEngine";
 import { encodeMusicShareMessage } from "@/lib/music/musicShare";
+import { getProviderLabel } from "@/lib/music/providerAdapters";
 import type { MusicSharePayload, MusicTrack } from "@/lib/music/types";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -92,6 +94,8 @@ export function MusicMiniPlayer() {
               <div className="text-sm font-semibold text-white truncate">{track.title}</div>
               <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
                 <span className="truncate">{track.artist.name}</span>
+                <span aria-hidden="true">·</span>
+                <span className="shrink-0 text-zinc-500">{getProviderLabel(track.provider)}</span>
                 {player.error && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -153,12 +157,18 @@ export function MusicFullPlayer({
   const navigate = useNavigate();
   const player = useMusicPlayer();
   const library = useMusicLibrary();
+  const [lyricsOpen, setLyricsOpen] = useState(false);
   const track = player.currentTrack;
+
+  useEffect(() => {
+    setLyricsOpen(false);
+  }, [track?.id]);
 
   if (!track || !player.fullPlayerOpen) return null;
 
   const liked = library.likedTracks.some((t) => t.id === track.id);
   const dur = player.duration > 0 ? player.duration : track.durationSec || 0;
+  const providerLabel = getProviderLabel(track.provider);
 
   return (
     <AnimatePresence>
@@ -197,8 +207,8 @@ export function MusicFullPlayer({
           </button>
 
           <div className="text-center min-w-0 px-3">
-            <div className="text-xs text-zinc-400">Now playing</div>
-            <div className="text-sm font-semibold truncate">{track.genre || "Audius Catalog"}</div>
+            <div className="text-xs text-zinc-400">Playing from {providerLabel}</div>
+            <div className="text-sm font-semibold truncate">{track.genre || `${providerLabel} Catalog`}</div>
           </div>
 
           <button
@@ -213,19 +223,51 @@ export function MusicFullPlayer({
 
         {/* Main content */}
         <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 sm:px-10 gap-6 sm:gap-8 min-h-0">
-          <motion.div
-            key={track.id}
-            initial={{ scale: 0.94, opacity: 0.5 }}
-            animate={{ scale: player.isPlaying ? 1 : 0.96, opacity: 1 }}
-            transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-[320px] sm:max-w-[380px] aspect-square rounded-3xl overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.65)]"
-          >
-            <MusicArtwork
-              src={track.artworkLargeUrl || track.artworkUrl}
-              alt={track.title}
-              className="w-full h-full"
-            />
-          </motion.div>
+          {lyricsOpen ? (
+            <div className="w-full max-w-[460px] h-[300px] sm:h-[360px] rounded-3xl bg-white/[0.06] border border-white/10 backdrop-blur-xl p-6 overflow-y-auto flex flex-col">
+              <div className="flex items-center justify-between mb-4">
+                <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Lyrics
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLyricsOpen(false)}
+                  className="text-xs text-[#C5E863] hover:underline"
+                >
+                  Show artwork
+                </button>
+              </div>
+              {track.lyrics?.trim() ? (
+                <p className="whitespace-pre-wrap text-base leading-relaxed text-zinc-100">
+                  {track.lyrics.trim()}
+                </p>
+              ) : (
+                <div className="flex-1 flex flex-col items-center justify-center text-center gap-2">
+                  <AlignLeft className="w-7 h-7 text-zinc-500" />
+                  <p className="text-sm font-semibold text-zinc-200">
+                    Lyrics aren&apos;t provided for this track
+                  </p>
+                  <p className="text-xs text-zinc-400 max-w-[260px]">
+                    {providerLabel} did not include licensed lyrics metadata with this song.
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <motion.div
+              key={track.id}
+              initial={{ scale: 0.94, opacity: 0.5 }}
+              animate={{ scale: player.isPlaying ? 1 : 0.96, opacity: 1 }}
+              transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+              className="w-full max-w-[320px] sm:max-w-[380px] aspect-square rounded-3xl overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.65)]"
+            >
+              <MusicArtwork
+                src={track.artworkLargeUrl || track.artworkUrl}
+                alt={track.title}
+                className="w-full h-full"
+              />
+            </motion.div>
+          )}
 
           <div className="w-full max-w-[460px] space-y-5">
             {/* Title + Artist + Like */}
@@ -351,6 +393,18 @@ export function MusicFullPlayer({
             {/* Secondary actions & desktop volume */}
             <div className="flex items-center justify-between pt-2 border-t border-white/10 pb-[max(1rem,env(safe-area-inset-bottom))]">
               <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setLyricsOpen((v) => !v)}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition ${
+                    lyricsOpen
+                      ? "bg-[#C5E863]/20 text-[#C5E863]"
+                      : "text-zinc-300 hover:text-white hover:bg-white/10"
+                  }`}
+                >
+                  <AlignLeft className="w-4 h-4" />
+                  <span>Lyrics</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => onAddToPlaylist(track)}

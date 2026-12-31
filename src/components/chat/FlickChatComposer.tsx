@@ -4,6 +4,7 @@ import {
   useRef,
   type ClipboardEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { Bookmark, Camera, Mic, Paperclip, Send, Smile, X } from "lucide-react";
@@ -31,6 +32,7 @@ export interface FlickChatComposerProps {
   onCancelRecord: () => void;
   onDraftVoice: () => void;
   onSendVoice: () => void;
+  extraAction?: ReactNode;
   inputRef?: RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
 }
 
@@ -61,6 +63,7 @@ export const FlickChatComposer = memo(function FlickChatComposer({
   onCancelRecord,
   onDraftVoice,
   onSendVoice,
+  extraAction,
   inputRef,
 }: FlickChatComposerProps) {
   const { prefs } = useAppPrefs();
@@ -209,6 +212,8 @@ export const FlickChatComposer = memo(function FlickChatComposer({
           >
             <Paperclip className="w-5 h-5" />
           </button>
+
+          {extraAction}
 
           {/* Auto-expanding bordered message container with emoji toggle inside */}
           <div className="flex-1 min-w-0 min-h-[46px] sm:min-h-[48px] flex items-end bg-secondary/90 dark:bg-[#181c24] border border-border dark:border-white/15 rounded-[24px] pl-4 pr-2 py-2 focus-within:border-snap/70 focus-within:ring-1 focus-within:ring-snap/30 transition">

@@ -42,6 +42,9 @@ const MusicRoomsPage = lazy(() => import("@/pages/music/MusicRooms"));
 const MusicArtistPage = lazy(() => import("@/pages/music/MusicArtist"));
 const MusicTrackPage = lazy(() => import("@/pages/music/MusicTrack"));
 const MusicPlaylistPage = lazy(() => import("@/pages/music/MusicPlaylist"));
+const MusicDevComparePage = import.meta.env.DEV
+  ? lazy(() => import("@/pages/music/MusicDevCompare"))
+  : null;
 import HomePage from "@/pages/Home";
 import AuthPage from "@/pages/Auth";
 import IntroPage from "@/pages/Intro";
@@ -322,6 +325,9 @@ function AnimatedRoutes() {
           <Route path="artist/:artistId" element={<MusicArtistPage />} />
           <Route path="track/:trackId" element={<MusicTrackPage />} />
           <Route path="playlist/:playlistId" element={<MusicPlaylistPage />} />
+          {import.meta.env.DEV && MusicDevComparePage && (
+            <Route path="dev-compare" element={<MusicDevComparePage />} />
+          )}
         </Route>
         <Route
           path="*"

@@ -2,10 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build:ota",
   "functions": {
-    "api/gemini/*.ts": {
+    "api/gemini.ts": {
       "maxDuration": 30
     },
-    "api/presence/*.ts": {
+    "api/presence.ts": {
       "maxDuration": 10
     },
     "api/security/*.ts": {
@@ -14,7 +14,7 @@
     "api/osint/*.ts": {
       "maxDuration": 25
     },
-    "api/notify/*.ts": {
+    "api/notify.ts": {
       "maxDuration": 15
     }
   },
@@ -57,6 +57,9 @@
     }
   ],
   "rewrites": [
+    { "source": "/api/notify/health", "destination": "/api/notify?__subpath=health" },
+    { "source": "/api/gemini/:path*", "destination": "/api/gemini?__subpath=:path*" },
+    { "source": "/api/presence/:path*", "destination": "/api/presence?__subpath=:path*" },
     { "source": "/((?!api/.*|ota/.*|version\\.json$).*)", "destination": "/index.html" }
   ]
 }

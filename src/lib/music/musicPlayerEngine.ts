@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { buildAudiusStreamUrl } from "@/lib/music/audiusClient";
+import { getProviderLabel, resolveAuthorizedStreamUrl } from "@/lib/music/providerAdapters";
 import { recordTrackPlayed } from "@/lib/music/musicLibraryStore";
 import { closeGlobalAudio } from "@/lib/globalAudio";
 import { videoPlaybackManager } from "@/lib/videoPlaybackManager";
@@ -63,11 +63,6 @@ function patch(partial: Partial<MusicPlayerSnapshot>): void {
   emit();
 }
 
-function resolveStreamUrl(track: MusicTrack): string | null {
-  if (!track.streamable) return null;
-  return track.streamUrl || buildAudiusStreamUrl(track.id);
-}
-
 function syncMediaSession(track: MusicTrack | null): void {
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
   try {
@@ -83,7 +78,7 @@ function syncMediaSession(track: MusicTrack | null): void {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.title,
       artist: track.artist.name,
-      album: track.genre || "Flick Music · Audius",
+      album: track.genre || `Flick Music · ${getProviderLabel(track.provider)}`,
       artwork,
     });
   } catch {
@@ -249,20 +244,20 @@ async function startTrackAudio(track: MusicTrack, startAtSec = 0): Promise<void>
   closeGlobalAudio();
   videoPlaybackManager.pauseAll();
 
-  const streamUrl = resolveStreamUrl(track);
-  if (!streamUrl) {
+  const resolution = await resolveAuthorizedStreamUrl(track);
+  if (!resolution.url) {
     patch({
       currentTrack: track,
       isPlaying: false,
       isBuffering: false,
       currentTime: 0,
       duration: track.durationSec || 0,
-      error: track.isGated
-        ? "This track is gated on Audius and cannot be streamed directly."
-        : "This track is currently unavailable for streaming.",
+      error: resolution.error || "This track is currently unavailable for streaming.",
     });
     return;
   }
+
+  const streamUrl = resolution.url;
 
   const el = ensureAudio();
   el.src = streamUrl;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
+  Activity,
   ArrowLeft,
   Compass,
   Headphones,
@@ -136,7 +137,20 @@ export function MusicShell() {
           </div>
         </div>
 
-        <div className="p-4 border-t border-white/[0.06]">
+        <div className="p-4 border-t border-white/[0.06] space-y-1">
+          {import.meta.env.DEV && (
+            <Link
+              to="/music/dev-compare"
+              className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition ${
+                pathname === "/music/dev-compare"
+                  ? "bg-amber-400/20 text-amber-200 font-semibold"
+                  : "text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]"
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>Compare (Dev)</span>
+            </Link>
+          )}
           <Link
             to="/"
             className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm text-zinc-400 hover:text-white hover:bg-white/[0.06] transition"
