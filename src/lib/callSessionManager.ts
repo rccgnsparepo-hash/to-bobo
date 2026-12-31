@@ -21,7 +21,9 @@ import {
   CALL_AUDIO_CONSTRAINTS,
   CALL_VIDEO_CONSTRAINTS,
   getRtcConfiguration,
+  hasTurnRelayConfigured,
 } from "@/lib/webrtcConfig";
+import { LiveKitCallController, fetchLiveKitToken } from "@/lib/livekit/livekitCallEngine";
 import {
   dismissNativeIncomingCall,
   enterNativeCallPipMode,
@@ -176,6 +178,9 @@ class CallSessionManager {
   private lastPeerHeartbeat = 0;
   private persistentAudioEl: HTMLAudioElement | null = null;
   private globalListenersAttached = false;
+  private livekit: LiveKitCallController | null = null;
+  private livekitActive = false;
+  private livekitAttempted = false;
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -392,6 +397,9 @@ class CallSessionManager {
 
     this.currentUser = caller;
     this.resetInternalState();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("flick:stop-music"));
+    }
 
     let signal: CallSignal;
     try {
@@ -481,6 +489,9 @@ class CallSessionManager {
 
     this.currentUser = currentUser;
     this.resetInternalState();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("flick:stop-music"));
+    }
 
     const callPrefs = getCallPrefs();
     const peer: CallPeerInfo = {
@@ -529,8 +540,10 @@ class CallSessionManager {
     setNativeCallAudioRoute(this.snap.audioRoute);
 
     // Acquire mic/camera cleanly first (bounded wait) before announcing call:ready
+    // Also attempt LiveKit Cloud room join when server credentials are configured
     this.localMediaPromise = this.initLocalMedia(signal.callType);
     this.patch({ status: "connecting" });
+    void this.tryConnectLiveKit();
     this.setupSignalingChannel(signal.callId);
     this.startTimersAndWatchdogs();
     this.startConnectingTimeout();
@@ -546,6 +559,90 @@ class CallSessionManager {
     this.outgoingQueue = [];
     this.iceRestartAttempts = 0;
     this.lastPeerHeartbeat = Date.now();
+    this.livekitActive = false;
+    this.livekitAttempted = false;
+    if (this.livekit) {
+      void this.livekit.disconnect();
+      this.livekit = null;
+    }
+  }
+
+  /**
+   * Attempts to establish the call over LiveKit Cloud (managed TURN/TLS + auto-reconnect).
+   * Returns true if LiveKit handled the call, or false if server credentials aren't configured yet.
+   */
+  private async tryConnectLiveKit(): Promise<boolean> {
+    if (this.livekitActive) return true;
+    if (this.livekitAttempted || this.endedFlag || !this.snap.callId) return false;
+    this.livekitAttempted = true;
+
+    const tokenRes = await fetchLiveKitToken({
+      callId: this.snap.callId,
+      peerId: this.snap.peer?.id,
+      displayName: this.currentUser?.display_name || this.currentUser?.handle || "Flick User",
+      callType: this.snap.callType,
+    });
+
+    if (!tokenRes.available || !tokenRes.token || !tokenRes.url || this.endedFlag) {
+      return false;
+    }
+
+    const controller = new LiveKitCallController();
+    this.livekit = controller;
+    this.livekitActive = true;
+    this.stopRingback();
+    this.stopHandshakeRetries();
+
+    try {
+      await controller.connect(
+        {
+          callId: this.snap.callId,
+          peerId: this.snap.peer?.id,
+          roomName: tokenRes.roomName,
+          displayName: this.currentUser?.display_name || "Flick User",
+          callType: this.snap.callType,
+          facingMode: this.snap.facingMode,
+          onConnected: () => {
+            this.markConnected();
+          },
+          onReconnecting: () => {
+            this.patch({ reconnecting: true, status: this.snap.connectedAt ? "reconnecting" : "connecting" });
+          },
+          onReconnected: () => {
+            this.patch({ reconnecting: false, status: "connected" });
+          },
+          onDisconnected: (reason) => {
+            if (!this.endedFlag) {
+              this.terminate(false, reason || "Call ended.");
+            }
+          },
+          onRemoteStream: (stream) => {
+            this.attachRemoteStream(stream);
+          },
+          onLocalStream: (stream) => {
+            this.localStream = stream;
+            this.patch({ streamVersion: this.snap.streamVersion + 1 });
+          },
+          onPeerMediaState: ({ hasVideo, micMuted }) => {
+            this.patch({
+              hasRemoteVideo: hasVideo,
+              peerVideoOff: !hasVideo,
+              peerMicMuted: micMuted,
+              ...(hasVideo && this.snap.callType === "audio" ? { callType: "video" } : {}),
+            });
+          },
+        },
+        tokenRes.token,
+        tokenRes.url,
+      );
+      return true;
+    } catch (err) {
+      console.warn("[CallSessionManager] LiveKit connect failed, falling back:", err);
+      this.livekitActive = false;
+      this.livekit = null;
+      await controller.disconnect();
+      return false;
+    }
   }
 
   private sendOnChannel(event: string, payload: Record<string, unknown>): void {
@@ -886,8 +983,9 @@ class CallSessionManager {
               this.patch({
                 status: "failed",
                 reconnecting: false,
-                failureReason:
-                  "Could not establish audio/video connection. Check your internet and tap Retry.",
+                failureReason: hasTurnRelayConfigured()
+                  ? "Could not establish audio/video connection. Check your internet and tap Retry."
+                  : "Could not connect directly on this network. Switching between Wi-Fi and mobile data or configuring a call relay can help.",
                 canRetry: true,
               });
             }
@@ -897,12 +995,13 @@ class CallSessionManager {
         this.patch({
           status: "failed",
           reconnecting: false,
-          failureReason:
-            "Connection timed out. Both devices may be on restrictive networks — tap Retry.",
+          failureReason: hasTurnRelayConfigured()
+            ? "Connection timed out. Both devices may be on restrictive networks — tap Retry."
+            : "Connection timed out on a restrictive network. Try switching networks and tapping Retry.",
           canRetry: true,
         });
       }
-    }, 22_000);
+    }, 20_000);
   }
 
   private async waitForLocalMediaBounded(timeoutMs = 2500): Promise<void> {
@@ -942,6 +1041,10 @@ class CallSessionManager {
 
   private async createAndSendOffer(): Promise<void> {
     if (this.endedFlag || this.makingOffer) return;
+    // Prefer LiveKit Cloud (managed TURN/TLS) whenever server credentials are configured
+    if (await this.tryConnectLiveKit()) {
+      return;
+    }
     // Wait briefly for local mic/camera so the first SDP offer always includes media senders
     await this.waitForLocalMediaBounded(2500);
     if (this.endedFlag) return;
@@ -1085,6 +1188,7 @@ class CallSessionManager {
         // Wait briefly for local tracks before creating SDP answer so caller receives our audio/video
         await this.waitForLocalMediaBounded(2500);
         if (this.endedFlag) return;
+        this.startConnectingTimeout();
         const pc = this.ensurePeerConnection();
         const polite = !this.snap.isInitiator;
         const offerCollision = this.makingOffer || pc.signalingState !== "stable";
@@ -1287,9 +1391,13 @@ class CallSessionManager {
 
   public toggleMic(): void {
     const nextMuted = !this.snap.micMuted;
-    this.localStream?.getAudioTracks().forEach((t) => {
-      t.enabled = !nextMuted;
-    });
+    if (this.livekitActive && this.livekit) {
+      void this.livekit.setMicEnabled(!nextMuted);
+    } else {
+      this.localStream?.getAudioTracks().forEach((t) => {
+        t.enabled = !nextMuted;
+      });
+    }
     this.patch({ micMuted: nextMuted });
     this.sendOnChannel("call:media-state", {
       micMuted: nextMuted,
@@ -1300,6 +1408,21 @@ class CallSessionManager {
   }
 
   public async toggleVideo(): Promise<void> {
+    if (this.livekitActive && this.livekit) {
+      const nextVideoOff = this.snap.callType === "audio" ? false : !this.snap.videoOff;
+      try {
+        await this.livekit.setCameraEnabled(!nextVideoOff);
+        this.patch({
+          callType: "video",
+          videoOff: nextVideoOff,
+          streamVersion: this.snap.streamVersion + 1,
+        });
+        toast.info(nextVideoOff ? "Video paused" : "Video enabled");
+      } catch {
+        toast.error("Camera permission denied");
+      }
+      return;
+    }
     const existingTrack = this.localStream?.getVideoTracks().find((t) => t.readyState === "live");
     if (this.snap.callType === "audio" || !existingTrack) {
       try {
@@ -1369,6 +1492,16 @@ class CallSessionManager {
   }
 
   public async switchCamera(): Promise<void> {
+    if (this.livekitActive && this.livekit) {
+      try {
+        const nextFacing = await this.livekit.switchCamera();
+        this.patch({ facingMode: nextFacing, streamVersion: this.snap.streamVersion + 1 });
+        toast.info(nextFacing === "user" ? "Front camera" : "Back camera");
+      } catch {
+        toast.error("Could not switch camera on this device");
+      }
+      return;
+    }
     if (!this.localStream || this.snap.videoOff) return;
     const nextFacing = this.snap.facingMode === "user" ? "environment" : "user";
     try {
@@ -1446,6 +1579,13 @@ class CallSessionManager {
     setNativeCallPipEligible(false, false);
     if (callId) dismissNativeIncomingCall(callId);
     stopNativeActiveCallService();
+
+    if (this.livekit) {
+      const lk = this.livekit;
+      this.livekit = null;
+      this.livekitActive = false;
+      void lk.disconnect();
+    }
 
     if (this.localStream) {
       this.localStream.getTracks().forEach((t) => t.stop());

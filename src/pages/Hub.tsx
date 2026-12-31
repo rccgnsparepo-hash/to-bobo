@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Compass,
   MapPin,
+  Headphones,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { openNearbyDiscovery } from "@/lib/location/userLocation";
@@ -106,6 +107,14 @@ export default function HubPage() {
       {
         title: "Spaces, Calls & Live",
         items: [
+          {
+            title: "Flick Music",
+            description: "Full-length Audius streaming, personal playlists, and synced listening rooms.",
+            to: "/music",
+            icon: Headphones,
+            accent: "text-[#C5E863] bg-[#C5E863]/15 border-[#C5E863]/30",
+            badge: "New",
+          },
           {
             title: "Go Live & Spaces",
             description: "Widescreen video broadcasts, screen share, and viewer chat.",

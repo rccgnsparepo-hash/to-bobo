@@ -1,40 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useNavigate, useParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
-  Camera,
   Check,
   CheckCheck,
   Clock,
-  Crown,
   Download,
   ExternalLink,
   FileText,
+  Headphones,
   Info,
-  LogOut,
   Pencil,
   RefreshCw,
   Reply,
   Search,
-  Shield,
-  ShieldOff,
   SmilePlus,
-  Trash2,
-  UserMinus,
-  UserPlus,
   Users,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar } from "@/components/Avatar";
+import { VoiceMessage } from "@/components/VoiceMessage";
 import { FlickChatComposer } from "@/components/chat/FlickChatComposer";
 import { FlickLivePresence } from "@/components/presence/FlickLivePresence";
 import { MessageActionMenu } from "@/components/chat/MessageActionMenu";
 import { ForwardMessageModal, type ForwardTargetMessage } from "@/components/chat/ForwardMessageModal";
 import { MediaViewerModal } from "@/components/chat/MediaViewerModal";
+import { GroupProfileSheet } from "@/components/chat/GroupProfileSheet";
+import { MusicShareCard } from "@/components/music/MusicShareCard";
+import { parseMusicShareMessage, stripMusicShareToken } from "@/lib/music/musicShare";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { tokenizeMessageLinks } from "@/lib/linkify";
@@ -66,7 +61,6 @@ import {
 } from "@/lib/groupsService";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
-const GROUP_EMOJIS = ["🔥", "💬", "🎉", "⚡", "🌍", "🎧", "🏆", "📸"];
 const COMPOSER_EMOJIS = ["🔥", "😂", "❤️", "👍", "🙌", "😍", "🎉", "💯", "✨", "👏", "😮", "🙏"];
 
 function formatDateDivider(iso: string): string {
@@ -115,11 +109,15 @@ function GroupMediaBubble({
   msg,
   source,
   senderName,
+  senderAvatar,
+  isMine,
   onOpenViewer,
 }: {
   msg: GroupMessageRecord;
   source: "cloud" | "local";
   senderName: string;
+  senderAvatar?: string | null;
+  isMine: boolean;
   onOpenViewer: (url: string, type: string, senderName: string, ts: string, msg: GroupMessageRecord) => void;
 }) {
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(
@@ -183,8 +181,13 @@ function GroupMediaBubble({
 
   if (msg.mediaType === "audio") {
     return (
-      <div className="mb-1.5 min-w-[200px] max-w-[260px]">
-        <audio src={resolvedUrl} controls className="w-full h-9" preload="metadata" />
+      <div className="mb-1 min-w-[215px] max-w-[280px]">
+        <VoiceMessage
+          src={resolvedUrl}
+          mine={isMine}
+          senderName={senderName}
+          senderAvatar={senderAvatar}
+        />
       </div>
     );
   }
@@ -257,12 +260,12 @@ export default function GroupThread() {
   const [addSearch, setAddSearch] = useState("");
   const [candidateProfiles, setCandidateProfiles] = useState<GroupMemberProfile[]>([]);
   const [selectedToAdd, setSelectedToAdd] = useState<Set<string>>(new Set());
-  const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState("");
 
   const channelRef = useRef<ReturnType<typeof subscribeToGroupRealtime> | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  const avatarFileRef = useRef<HTMLInputElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const lastTypingEmitRef = useRef(0);
 
@@ -822,6 +825,18 @@ export default function GroupThread() {
     return p.display_name.toLowerCase().includes(q) || p.handle.toLowerCase().includes(q);
   });
 
+  const visibleMessages = useMemo(() => {
+    const q = chatSearchQuery.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter(
+      (m) =>
+        !m.deletedForEveryoneAt &&
+        ((m.content && m.content.toLowerCase().includes(q)) ||
+          (m.fileName && m.fileName.toLowerCase().includes(q)) ||
+          (m.senderName && m.senderName.toLowerCase().includes(q))),
+    );
+  }, [messages, chatSearchQuery]);
+
   if (loading) {
     return (
       <div className="flex flex-col h-[100dvh] bg-background items-center justify-center gap-3 text-muted-foreground">
@@ -915,6 +930,31 @@ export default function GroupThread() {
 
         <button
           type="button"
+          onClick={() =>
+            navigate(`/music/rooms?create=1&name=${encodeURIComponent(group.name)}`)
+          }
+          className="p-2 rounded-full hover:bg-secondary transition"
+          aria-label="Start listening room"
+          title="Listen together on Flick Music"
+        >
+          <Headphones className="w-5 h-5 text-snap" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSearchOpen((v) => !v);
+            if (searchOpen) setChatSearchQuery("");
+          }}
+          className={`p-2 rounded-full transition ${searchOpen ? "bg-secondary text-snap" : "hover:bg-secondary text-muted-foreground"}`}
+          aria-label="Search messages"
+          title="Search messages"
+        >
+          <Search className="w-5 h-5" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => setInfoOpen(true)}
           className="p-2 rounded-full hover:bg-secondary transition"
           aria-label="Group info"
@@ -923,17 +963,54 @@ export default function GroupThread() {
         </button>
       </header>
 
+      {/* Collapsible in-chat message search bar */}
+      {searchOpen && (
+        <div className="shrink-0 px-3 py-2 bg-card border-b border-border/70 flex items-center gap-2">
+          <Search className="w-4 h-4 text-muted-foreground shrink-0" />
+          <input
+            type="text"
+            value={chatSearchQuery}
+            onChange={(e) => setChatSearchQuery(e.target.value)}
+            placeholder="Search messages, files, or sender…"
+            autoFocus
+            className="flex-1 bg-transparent text-sm focus:outline-none text-foreground placeholder:text-muted-foreground"
+          />
+          {chatSearchQuery && (
+            <span className="text-[11px] tabular-nums text-muted-foreground">
+              {visibleMessages.length} found
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setChatSearchQuery("");
+              setSearchOpen(false);
+            }}
+            className="p-1 rounded-full hover:bg-secondary"
+            aria-label="Close search"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Messages area */}
       <main className="flex-1 overflow-y-auto px-3 sm:px-4 py-3 space-y-2">
-        {messages.length === 0 ? (
+        {visibleMessages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-2 py-12 text-muted-foreground">
             <div className="text-4xl">{group.avatarEmoji || "🔥"}</div>
-            <p className="text-sm font-semibold text-foreground">{group.name}</p>
-            <p className="text-xs max-w-xs">Say hello to kick off the conversation.</p>
+            <p className="text-sm font-semibold text-foreground">
+              {chatSearchQuery ? "No matching messages" : group.name}
+            </p>
+            <p className="text-xs max-w-xs">
+              {chatSearchQuery
+                ? `No messages matched “${chatSearchQuery}”.`
+                : "Say hello to kick off the conversation."}
+            </p>
           </div>
         ) : (
-          messages.map((msg, idx) => {
-            const prev = idx > 0 ? messages[idx - 1] : null;
+          visibleMessages.map((msg, idx) => {
+            const prev = idx > 0 ? visibleMessages[idx - 1] : null;
             const dayLabel = formatDateDivider(msg.createdAt);
             const prevDayLabel = prev ? formatDateDivider(prev.createdAt) : "";
             const showDate = dayLabel && dayLabel !== prevDayLabel;
@@ -1036,31 +1113,46 @@ export default function GroupThread() {
                             msg={msg}
                             source={group.source}
                             senderName={senderName}
+                            senderAvatar={senderAvatar}
+                            isMine={isMine}
                             onOpenViewer={(url, type, sName, ts, targetMsg) =>
                               setViewerState({ url, type, senderName: sName, ts, msg: targetMsg })
                             }
                           />
 
-                          {msg.content && !(msg.mediaType === "file" && msg.content === msg.fileName) && (
-                            <p className="text-[14px] leading-snug whitespace-pre-wrap break-words">
-                              {tokenizeMessageLinks(msg.content).map((tok, i) =>
-                                tok.type === "link" ? (
-                                  <a
-                                    key={i}
-                                    href={tok.href}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(e) => e.stopPropagation()}
-                                    className={`underline font-medium break-all ${isMine ? "text-black" : "text-snap"}`}
-                                  >
-                                    {tok.display}
-                                  </a>
-                                ) : (
-                                  <span key={i}>{tok.value}</span>
-                                ),
-                              )}
-                            </p>
-                          )}
+                          {(() => {
+                            const musicPayload = parseMusicShareMessage(msg.content);
+                            const cleaned = musicPayload ? stripMusicShareToken(msg.content) : msg.content;
+                            return (
+                              <>
+                                {musicPayload && (
+                                  <div className="my-1">
+                                    <MusicShareCard payload={musicPayload} compact />
+                                  </div>
+                                )}
+                                {cleaned && !(msg.mediaType === "file" && cleaned === msg.fileName) && (
+                                  <p className="text-[14px] leading-snug whitespace-pre-wrap break-words">
+                                    {tokenizeMessageLinks(cleaned).map((tok, i) =>
+                                      tok.type === "link" ? (
+                                        <a
+                                          key={i}
+                                          href={tok.href}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          onClick={(e) => e.stopPropagation()}
+                                          className={`underline font-medium break-all ${isMine ? "text-black" : "text-snap"}`}
+                                        >
+                                          {tok.display}
+                                        </a>
+                                      ) : (
+                                        <span key={i}>{tok.value}</span>
+                                      ),
+                                    )}
+                                  </p>
+                                )}
+                              </>
+                            );
+                          })()}
 
                           {linkPreview && (
                             <a
@@ -1367,364 +1459,51 @@ export default function GroupThread() {
         }
       />
 
-      {/* Group Info & Admin Drawer */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {infoOpen && (
-              <div
-                className="fixed inset-0 z-[10070] flex justify-end bg-black/65 backdrop-blur-sm"
-                onClick={() => {
-                  setInfoOpen(false);
-                  setShowAddMembers(false);
-                  setConfirmDeleteGroup(false);
-                }}
-              >
-                <motion.aside
-                  initial={{ x: "100%" }}
-                  animate={{ x: 0 }}
-                  exit={{ x: "100%" }}
-                  transition={{ type: "spring", stiffness: 380, damping: 36 }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-md h-full bg-[#111318] text-white border-l border-white/10 flex flex-col overflow-hidden"
-                >
-                  <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/10 pt-[max(0.875rem,env(safe-area-inset-top))]">
-                    <h2 className="text-sm font-bold flex items-center gap-2">
-                      <Users className="w-4 h-4 text-snap" />
-                      Group info
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setInfoOpen(false)}
-                      className="p-1.5 rounded-full hover:bg-white/10"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto p-4 space-y-5">
-                    {/* Group photo / emoji / name / description */}
-                    <div className="flex flex-col items-center text-center gap-3">
-                      <div className="relative">
-                        {group.avatarUrl ? (
-                          <img
-                            src={group.avatarUrl}
-                            alt={group.name}
-                            className="w-20 h-20 rounded-full object-cover border-2 border-snap/40"
-                          />
-                        ) : (
-                          <div className="w-20 h-20 rounded-full bg-snap/15 border-2 border-snap/40 grid place-items-center text-4xl">
-                            {editEmoji || group.avatarEmoji}
-                          </div>
-                        )}
-                        {canEditInfo && (
-                          <button
-                            type="button"
-                            onClick={() => avatarFileRef.current?.click()}
-                            className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-snap text-black grid place-items-center shadow"
-                            title="Change group photo"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        <input
-                          ref={avatarFileRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = "";
-                            if (f) void handleSaveMeta(f);
-                          }}
-                        />
-                      </div>
-
-                      {canEditInfo ? (
-                        <div className="w-full space-y-2">
-                          <div className="flex justify-center gap-1.5 flex-wrap">
-                            {GROUP_EMOJIS.map((em) => (
-                              <button
-                                key={em}
-                                type="button"
-                                onClick={() => setEditEmoji(em)}
-                                className={`w-8 h-8 rounded-lg text-base grid place-items-center ${
-                                  editEmoji === em ? "bg-snap/25 ring-2 ring-snap" : "bg-white/[0.06]"
-                                }`}
-                              >
-                                {em}
-                              </button>
-                            ))}
-                          </div>
-                          <input
-                            value={editName}
-                            onChange={(e) => setEditName(e.target.value)}
-                            maxLength={64}
-                            className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/10 text-sm text-center font-bold focus:outline-none focus:border-snap/60"
-                          />
-                          <textarea
-                            value={editDesc}
-                            onChange={(e) => setEditDesc(e.target.value)}
-                            maxLength={280}
-                            rows={2}
-                            placeholder="Add a group description…"
-                            className="w-full px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-xs focus:outline-none focus:border-snap/50 resize-none"
-                          />
-                          <button
-                            type="button"
-                            disabled={savingMeta}
-                            onClick={() => void handleSaveMeta()}
-                            className="px-4 py-1.5 rounded-full bg-snap text-black font-bold text-xs disabled:opacity-50"
-                          >
-                            {savingMeta ? "Saving…" : "Save changes"}
-                          </button>
-                        </div>
-                      ) : (
-                        <div>
-                          <h3 className="text-base font-bold">{group.name}</h3>
-                          {group.description && (
-                            <p className="text-xs text-zinc-400 mt-1">{group.description}</p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Owner-only Permissions */}
-                    {isOwner && (
-                      <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3 space-y-2.5">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                          Group permissions
-                        </div>
-                        {(
-                          [
-                            ["allowMemberSend", "Members can send messages"],
-                            ["allowMemberAdd", "Members can add participants"],
-                            ["allowMemberEditInfo", "Members can edit group info"],
-                            ["allowNewMemberHistory", "New members see earlier history"],
-                          ] as const
-                        ).map(([key, label]) => (
-                          <button
-                            key={key}
-                            type="button"
-                            onClick={() => void handleTogglePermission(key)}
-                            className="w-full flex items-center justify-between text-xs py-1"
-                          >
-                            <span className="text-zinc-200">{label}</span>
-                            <span
-                              className={`w-9 h-5 rounded-full p-0.5 transition ${
-                                group[key] ? "bg-snap" : "bg-white/20"
-                              }`}
-                            >
-                              <span
-                                className={`block w-4 h-4 rounded-full bg-black transition-transform ${
-                                  group[key] ? "translate-x-4" : "translate-x-0"
-                                }`}
-                              />
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Members list */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                          Participants ({members.length})
-                        </span>
-                        {canAddMembers && (
-                          <button
-                            type="button"
-                            onClick={() => void openAddMembersPicker()}
-                            className="flex items-center gap-1 text-xs font-semibold text-snap hover:opacity-80"
-                          >
-                            <UserPlus className="w-3.5 h-3.5" />
-                            Add members
-                          </button>
-                        )}
-                      </div>
-
-                      {showAddMembers && (
-                        <div className="rounded-2xl bg-white/[0.04] border border-snap/30 p-3 space-y-2">
-                          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.06]">
-                            <Search className="w-3.5 h-3.5 text-zinc-400" />
-                            <input
-                              value={addSearch}
-                              onChange={(e) => setAddSearch(e.target.value)}
-                              placeholder="Search users to add…"
-                              className="flex-1 bg-transparent text-xs focus:outline-none"
-                            />
-                          </div>
-                          <div className="max-h-40 overflow-y-auto space-y-1">
-                            {filteredCandidates.map((c) => {
-                              const checked = selectedToAdd.has(c.id);
-                              return (
-                                <button
-                                  key={c.id}
-                                  type="button"
-                                  onClick={() =>
-                                    setSelectedToAdd((prev) => {
-                                      const next = new Set(prev);
-                                      if (next.has(c.id)) next.delete(c.id);
-                                      else next.add(c.id);
-                                      return next;
-                                    })
-                                  }
-                                  className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left text-xs ${
-                                    checked ? "bg-snap/20" : "hover:bg-white/[0.06]"
-                                  }`}
-                                >
-                                  <Avatar url={c.avatar_url} name={c.display_name} size={28} />
-                                  <span className="flex-1 truncate font-medium">{c.display_name}</span>
-                                  {checked && <Check className="w-3.5 h-3.5 text-snap" />}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setShowAddMembers(false)}
-                              className="flex-1 py-1.5 rounded-lg bg-white/10 text-xs font-semibold"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              disabled={selectedToAdd.size === 0}
-                              onClick={() => void handleAddSelectedMembers()}
-                              className="flex-1 py-1.5 rounded-lg bg-snap text-black text-xs font-bold disabled:opacity-40"
-                            >
-                              Add ({selectedToAdd.size})
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="space-y-1">
-                        {members.map((m) => {
-                          const isMe = m.id === user?.id;
-                          const canRemove =
-                            !isMe &&
-                            m.role !== "owner" &&
-                            (isOwner || (isAdmin && m.role === "member"));
-                          return (
-                            <div
-                              key={m.id}
-                              className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/[0.05] transition"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!isMe) {
-                                    setInfoOpen(false);
-                                    navigate(`/messages/${m.id}`);
-                                  }
-                                }}
-                                className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
-                              >
-                                <Avatar url={m.avatar_url} name={m.display_name} size={36} />
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-sm font-semibold truncate flex items-center gap-1.5">
-                                    <span>{isMe ? "You" : m.display_name}</span>
-                                    {onlineIds.has(m.id) && (
-                                      <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                                    )}
-                                  </div>
-                                  <div className="text-[11px] text-zinc-400 truncate">@{m.handle}</div>
-                                </div>
-                              </button>
-
-                              {m.role === "owner" && (
-                                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-bold flex items-center gap-1">
-                                  <Crown className="w-3 h-3" /> Owner
-                                </span>
-                              )}
-                              {m.role === "admin" && (
-                                <span className="px-2 py-0.5 rounded-full bg-snap/20 text-snap text-[10px] font-bold flex items-center gap-1">
-                                  <Shield className="w-3 h-3" /> Admin
-                                </span>
-                              )}
-
-                              {isOwner && !isMe && m.role !== "owner" && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleToggleAdminRole(m)}
-                                  className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-300"
-                                  title={m.role === "admin" ? "Demote to member" : "Make admin"}
-                                >
-                                  {m.role === "admin" ? (
-                                    <ShieldOff className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <Shield className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
-                              )}
-
-                              {canRemove && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleRemoveMember(m)}
-                                  className="p-1.5 rounded-lg hover:bg-rose-500/20 text-rose-400"
-                                  title="Remove member"
-                                >
-                                  <UserMinus className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Leave / Delete actions */}
-                    <div className="pt-2 border-t border-white/10 space-y-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
-                      <button
-                        type="button"
-                        onClick={() => void handleLeave()}
-                        className="w-full py-2.5 rounded-xl bg-white/[0.06] hover:bg-rose-500/20 text-rose-300 text-xs font-bold flex items-center justify-center gap-2 transition"
-                      >
-                        <LogOut className="w-4 h-4" />
-                        Leave group
-                      </button>
-
-                      {isOwner && (
-                        confirmDeleteGroup ? (
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteGroup(false)}
-                              className="flex-1 py-2.5 rounded-xl bg-white/10 text-xs font-semibold"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteGroup()}
-                              className="flex-1 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold"
-                            >
-                              Confirm delete
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteGroup(true)}
-                            className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold flex items-center justify-center gap-2 transition"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                            Delete group
-                          </button>
-                        )
-                      )}
-                    </div>
-                  </div>
-                </motion.aside>
-              </div>
-            )}
-          </AnimatePresence>,
-          document.body,
-        )}
+      {/* Redesigned Group Profile Sheet (Sprouts + FunFlix inspired) */}
+      <GroupProfileSheet
+        open={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        group={group}
+        members={members}
+        messages={messages}
+        onlineIds={onlineIds}
+        currentUserId={user?.id || ""}
+        isOwner={isOwner}
+        isAdmin={isAdmin}
+        canEditInfo={canEditInfo}
+        canAddMembers={canAddMembers}
+        editName={editName}
+        setEditName={setEditName}
+        editDesc={editDesc}
+        setEditDesc={setEditDesc}
+        editEmoji={editEmoji}
+        setEditEmoji={setEditEmoji}
+        savingMeta={savingMeta}
+        onSaveMeta={handleSaveMeta}
+        onTogglePermission={handleTogglePermission}
+        showAddMembers={showAddMembers}
+        setShowAddMembers={setShowAddMembers}
+        addSearch={addSearch}
+        setAddSearch={setAddSearch}
+        filteredCandidates={filteredCandidates}
+        selectedToAdd={selectedToAdd}
+        setSelectedToAdd={setSelectedToAdd}
+        onOpenAddMembersPicker={openAddMembersPicker}
+        onAddSelectedMembers={handleAddSelectedMembers}
+        onRemoveMember={handleRemoveMember}
+        onToggleAdminRole={handleToggleAdminRole}
+        onLeave={handleLeave}
+        onDeleteGroup={handleDeleteGroup}
+        onOpenDm={(memberId) => {
+          setInfoOpen(false);
+          navigate(`/messages/${memberId}`);
+        }}
+        onStartListeningRoom={() => {
+          setInfoOpen(false);
+          navigate(`/music/rooms?create=1&name=${encodeURIComponent(group.name)}`);
+        }}
+        onJumpToMessage={handleScrollToMessage}
+      />
     </div>
   );
 }

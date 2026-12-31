@@ -10,6 +10,9 @@ import { handleGeminiGroundingMiddleware } from "./src/server/geminiGroundingHan
 import { handlePresenceMiddleware } from "./src/server/presenceHandler";
 import { handleFyopOsintMiddleware } from "./src/server/fyopOsintHandler";
 import { handleNotifyMiddleware } from "./src/server/notifyHandler";
+import { handleNewsWireVideosMiddleware } from "./src/server/newsWireVideosHandler";
+import { handleLiveKitTokenMiddleware } from "./src/server/livekitTokenHandler";
+import { handleAudiusMiddleware } from "./src/server/audiusProxyHandler";
 
 function wallpaperApiProxyPlugin() {
   return {
@@ -254,6 +257,75 @@ function notifyApiPlugin() {
   };
 }
 
+function newsWireVideosApiPlugin() {
+  const handler = async (req: any, res: any, next: any) => {
+    try {
+      const handled = await handleNewsWireVideosMiddleware(req, res);
+      if (!handled) {
+        next();
+      }
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  return {
+    name: "flick-newswire-videos-api",
+    configureServer(server: any) {
+      server.middlewares.use(handler);
+    },
+    configurePreviewServer(server: any) {
+      server.middlewares.use(handler);
+    },
+  };
+}
+
+function livekitTokenApiPlugin() {
+  const handler = async (req: any, res: any, next: any) => {
+    try {
+      const handled = await handleLiveKitTokenMiddleware(req, res);
+      if (!handled) {
+        next();
+      }
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  return {
+    name: "flick-livekit-token-api",
+    configureServer(server: any) {
+      server.middlewares.use(handler);
+    },
+    configurePreviewServer(server: any) {
+      server.middlewares.use(handler);
+    },
+  };
+}
+
+function audiusApiPlugin() {
+  const handler = async (req: any, res: any, next: any) => {
+    try {
+      const handled = await handleAudiusMiddleware(req, res);
+      if (!handled) {
+        next();
+      }
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  return {
+    name: "flick-audius-api",
+    configureServer(server: any) {
+      server.middlewares.use(handler);
+    },
+    configurePreviewServer(server: any) {
+      server.middlewares.use(handler);
+    },
+  };
+}
+
 function readBaseVersionManifest(): {
   version: string;
   build: number;
@@ -358,6 +430,9 @@ export default defineConfig({
     registrationSecurityPlugin(),
     presenceApiPlugin(),
     notifyApiPlugin(),
+    newsWireVideosApiPlugin(),
+    livekitTokenApiPlugin(),
+    audiusApiPlugin(),
     fyopOsintApiPlugin(),
     wallpaperApiProxyPlugin(),
     react(),

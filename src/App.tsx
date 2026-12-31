@@ -31,6 +31,17 @@ const VerificationPage = lazy(() => import("@/pages/Verification"));
 const CreatorInsightsPage = lazy(() => import("@/pages/CreatorInsights"));
 const PostDetailPage = lazy(() => import("@/pages/PostDetail"));
 const OAuthConsentPage = lazy(() => import("@/pages/OAuthConsent"));
+const MusicShellPage = lazy(() =>
+  import("@/components/music/MusicShell").then((m) => ({ default: m.MusicShell })),
+);
+const MusicHomePage = lazy(() => import("@/pages/music/MusicHome"));
+const MusicSearchPage = lazy(() => import("@/pages/music/MusicSearch"));
+const MusicExplorePage = lazy(() => import("@/pages/music/MusicExplore"));
+const MusicLibraryPage = lazy(() => import("@/pages/music/MusicLibrary"));
+const MusicRoomsPage = lazy(() => import("@/pages/music/MusicRooms"));
+const MusicArtistPage = lazy(() => import("@/pages/music/MusicArtist"));
+const MusicTrackPage = lazy(() => import("@/pages/music/MusicTrack"));
+const MusicPlaylistPage = lazy(() => import("@/pages/music/MusicPlaylist"));
 import HomePage from "@/pages/Home";
 import AuthPage from "@/pages/Auth";
 import IntroPage from "@/pages/Intro";
@@ -294,6 +305,23 @@ function AnimatedRoutes() {
               </PageTransition>
             }
           />
+        </Route>
+        <Route
+          path="/music"
+          element={
+            <Protected>
+              <MusicShellPage />
+            </Protected>
+          }
+        >
+          <Route index element={<MusicHomePage />} />
+          <Route path="search" element={<MusicSearchPage />} />
+          <Route path="explore" element={<MusicExplorePage />} />
+          <Route path="library" element={<MusicLibraryPage />} />
+          <Route path="rooms" element={<MusicRoomsPage />} />
+          <Route path="artist/:artistId" element={<MusicArtistPage />} />
+          <Route path="track/:trackId" element={<MusicTrackPage />} />
+          <Route path="playlist/:playlistId" element={<MusicPlaylistPage />} />
         </Route>
         <Route
           path="*"

@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Publicly readable Flick user handle, display name, and avatar.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supabaseUserId": { "type": "string", "maxLength": 128 },
+        "handle": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 1024 },
+        "showActivityStatus": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "handle", "displayName", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Owner-only PII and identity mapping record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "supabaseUserId": { "type": "string", "maxLength": 128 },
+        "pushPlayerIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "1:1 direct message conversation summary and metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-:]+$" },
+        "participantIds": { "type": "array" },
+        "lastMessageId": { "type": "string", "maxLength": 128 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessagePreview": { "type": "string", "maxLength": 280 },
+        "lastMessageType": { "type": "string", "enum": ["text", "image", "video", "audio", "file", "call", "deleted"] },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "createdAt", "updatedAt"]
+    },
+    "ConversationMessage": {
+      "title": "ConversationMessage",
+      "description": "Direct message record with idempotent clientId, edit/redaction metadata, and voice-note duration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "maxLength": 8000 },
+        "mediaType": { "type": "string", "enum": ["none", "text", "image", "video", "audio", "file", "fashion_look", "call"] },
+        "mediaUrl": { "type": "string", "maxLength": 2048 },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "durationSec": { "type": "number" },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replySnippet": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["sent", "delivered", "read", "deleted"] },
+        "readAt": { "type": "string", "format": "date-time" },
+        "deliveredAt": { "type": "string", "format": "date-time" },
+        "editedAt": { "type": "string", "format": "date-time" },
+        "deletedForEveryoneAt": { "type": "string", "format": "date-time" },
+        "deletedForEveryoneBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "senderId", "recipientId", "mediaType", "status", "createdAt"]
+    },
+    "MessageDeletionTombstone": {
+      "title": "MessageDeletionTombstone",
+      "description": "Per-user delete-for-myself marker so deleted messages never resurrect on offline sync.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messageId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deletedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "messageId", "deletedAt"]
+    },
+    "Group": {
+      "title": "Group",
+      "description": "Persistent group metadata. Members are stored in the /members subcollection for scalability.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "avatarEmoji": { "type": "string", "maxLength": 16 },
+        "avatarUrl": { "type": "string", "maxLength": 1024 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowMemberAdd": { "type": "boolean" },
+        "allowMemberEditInfo": { "type": "boolean" },
+        "allowMemberSend": { "type": "boolean" },
+        "allowNewMemberHistory": { "type": "boolean" },
+        "lastMessagePreview": { "type": "string", "maxLength": 280 },
+        "lastMessageSenderName": { "type": "string", "maxLength": 100 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerId", "createdAt", "updatedAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Subcollection membership document controlling instant RBAC and unread state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "status": { "type": "string", "enum": ["active", "left", "removed"] },
+        "unreadCount": { "type": "number" },
+        "lastReadAt": { "type": "string", "format": "date-time" },
+        "addedBy": { "type": "string", "maxLength": 128 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "status", "joinedAt", "updatedAt"]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Message inside a group conversation with idempotent clientId and 5-minute edit/delete window.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "senderHandle": { "type": "string", "maxLength": 64 },
+        "senderAvatarUrl": { "type": "string", "maxLength": 1024 },
+        "content": { "type": "string", "maxLength": 8000 },
+        "mediaType": { "type": "string", "enum": ["none", "text", "image", "video", "audio", "file"] },
+        "mediaUrl": { "type": "string", "maxLength": 2048 },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "durationSec": { "type": "number" },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replySnippet": { "type": "string", "maxLength": 240 },
+        "isSystem": { "type": "boolean" },
+        "editedAt": { "type": "string", "format": "date-time" },
+        "deletedForEveryoneAt": { "type": "string", "format": "date-time" },
+        "deletedForEveryoneBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "groupId", "senderId", "mediaType", "createdAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "LiveKit voice/video call session metadata and lifecycle state.",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomName": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "calleeIds": { "type": "array" },
+        "callType": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["calling", "ringing", "accepting", "connecting", "connected", "reconnecting", "ended", "declined", "missed", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "connectedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callId", "roomName", "callerId", "calleeIds", "callType", "status", "createdAt"]
+    },
+    "TypingEvent": {
+      "title": "TypingEvent",
+      "description": "Ephemeral typing state without draft text or message length.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "isTyping": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sessionId", "isTyping", "updatedAt"]
+    },
+    "UserInboxEntry": {
+      "title": "UserInboxEntry",
+      "description": "Per-user denormalized conversation index for fast recent-chat ordering and unread counts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["dm", "group"] },
+        "peerId": { "type": "string", "maxLength": 128 },
+        "groupId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 100 },
+        "lastMessagePreview": { "type": "string", "maxLength": 280 },
+        "lastMessageType": { "type": "string", "maxLength": 32 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageStatus": { "type": "string", "enum": ["sent", "delivered", "read", "deleted"] },
+        "unreadCount": { "type": "number" },
+        "muted": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "unreadCount", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/public/profile": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public profile visible to authenticated Flick users without exposing PII."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only private account data and Supabase-to-Firebase UID mapping."
+    },
+    "/users/{userId}/inbox/{entryId}": {
+      "schema": { "$ref": "#/entities/UserInboxEntry" },
+      "description": "Per-user recent conversations index with unread counter, pin/mute, and delivery state."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Direct message conversation parent doc with exactly two participant IDs."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ConversationMessage" },
+      "description": "Direct messages with server-time 5-minute edit/delete-for-everyone enforcement."
+    },
+    "/conversations/{conversationId}/deletions/{deletionId}": {
+      "schema": { "$ref": "#/entities/MessageDeletionTombstone" },
+      "description": "Per-user delete-for-myself tombstones scoped strictly to the requesting user."
+    },
+    "/conversations/{conversationId}/typing/{userId}": {
+      "schema": { "$ref": "#/entities/TypingEvent" },
+      "description": "Ephemeral typing presence (never stores drafts)."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/Group" },
+      "description": "Group metadata parent document."
+    },
+    "/groups/{groupId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Scalable subcollection of group participants, roles, and read cursors."
+    },
+    "/groups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Group messages gated synchronously on active membership in /members."
+    },
+    "/groups/{groupId}/deletions/{deletionId}": {
+      "schema": { "$ref": "#/entities/MessageDeletionTombstone" },
+      "description": "Per-user delete-for-myself tombstones for group messages."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "LiveKit voice/video call metadata and lifecycle state."
+    }
+  }
+}

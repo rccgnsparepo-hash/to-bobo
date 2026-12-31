@@ -14,6 +14,8 @@ import {
   BellOff,
   Phone,
   PhoneMissed,
+  Check,
+  CheckCheck,
 } from "lucide-react";
 import { formatDistanceToNowStrict } from "date-fns";
 import { Avatar } from "@/components/Avatar";
@@ -226,16 +228,21 @@ export function ChatDeckView({
     }
 
     if (meta?.isMine) {
+      const isOpened = Boolean(meta.isRead);
       return (
-        <div className="flex items-center gap-1.5 text-[14px] text-muted-foreground truncate">
-          {meta.isCameraFlick ? (
-            <Camera className="w-4 h-4 shrink-0" />
+        <div className="flex items-center gap-1.5 text-[14px] font-semibold text-emerald-500 truncate">
+          {isOpened ? (
+            <CheckCheck className="w-4 h-4 shrink-0 text-emerald-500 stroke-[2.4]" />
+          ) : meta.isCameraFlick ? (
+            <Camera className="w-4 h-4 shrink-0 text-emerald-500" />
           ) : (
-            <Send className="w-3.5 h-3.5 shrink-0" />
+            <Check className="w-4 h-4 shrink-0 text-emerald-500 stroke-[2.4]" />
           )}
           <span className="truncate">
-            {meta.isRead ? "Opened" : "Delivered"}
-            {meta.snippet ? ` · ${meta.snippet}` : ""}
+            {isOpened ? "Opened" : "Delivered"}
+            {meta.snippet ? (
+              <span className="font-normal text-muted-foreground"> · {meta.snippet}</span>
+            ) : null}
           </span>
         </div>
       );

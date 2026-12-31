@@ -23,6 +23,8 @@ import {
   Layers,
   LayoutList,
   Users,
+  Check,
+  CheckCheck,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -51,6 +53,7 @@ import {
 } from "@/lib/messageActions";
 import { CreateGroupModal } from "@/components/chat/CreateGroupModal";
 import { listUserGroups, type GroupRecord } from "@/lib/groupsService";
+import { cacheConversations, readCachedConversations } from "@/lib/localDb";
 
 type Profile = {
   id: string;
@@ -350,9 +353,10 @@ export default function MessagesPage() {
 
   const cacheKey = user?.id ? `flick:chat-list-cache:${user.id}` : null;
 
-  // Hydrate cached conversations immediately so /messages never flashes empty
+  // Hydrate cached conversations immediately from IndexedDB + localStorage so /messages never flashes empty or "Start a chat"
   useEffect(() => {
-    if (!cacheKey) return;
+    if (!cacheKey || !user?.id) return;
+    let cancelled = false;
     try {
       const raw = localStorage.getItem(cacheKey);
       if (raw) {
@@ -372,7 +376,31 @@ export default function MessagesPage() {
     } catch {
       /* ignore corrupted cache */
     }
-  }, [cacheKey]);
+    void readCachedConversations<{ id: string; profile?: Profile; meta?: ConversationMeta; userId?: string }>()
+      .then((rows) => {
+        if (cancelled || !Array.isArray(rows) || rows.length === 0) return;
+        const mine = rows.filter((r) => !r.userId || r.userId === user.id);
+        if (mine.length === 0) return;
+        const cachedPeople: Profile[] = [];
+        const cachedMetas: Record<string, ConversationMeta> = {};
+        for (const r of mine) {
+          if (r.profile?.id) cachedPeople.push(r.profile);
+          if (r.id && r.meta) cachedMetas[r.id] = r.meta;
+        }
+        if (cachedPeople.length > 0) {
+          setPeople((prev) => (prev.length === 0 ? cachedPeople : prev));
+          setAllDbProfiles((prev) => (prev.length === 0 ? cachedPeople : prev));
+          setLoadingChats(false);
+        }
+        if (Object.keys(cachedMetas).length > 0) {
+          setMetaMap((prev) => (Object.keys(prev).length === 0 ? cachedMetas : { ...cachedMetas, ...prev }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [cacheKey, user?.id]);
 
   // Keep muted peer indicators in sync synchronously with muteStore
   useEffect(() => {
@@ -400,6 +428,36 @@ export default function MessagesPage() {
       const nowMs = Date.now();
       const now = new Date(nowMs).toISOString();
       const cutoffIso = new Date(nowMs - INACTIVE_CUTOFF_MS).toISOString();
+      // Query messages with automatic fallback to core columns if optional migration columns are absent
+      const fetchMessagesResilient = async () => {
+        const full = await supabase
+          .from("messages")
+          .select("id, sender_id, recipient_id, content, media_type, media_url, created_at, read_at, reply_snippet, deleted_for_everyone_at, edited_at")
+          .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
+          .or(`expires_at.is.null,expires_at.gt.${now}`)
+          .order("created_at", { ascending: false })
+          .limit(350);
+        if (!full.error) return full;
+
+        // Fallback 1: omit deleted_for_everyone_at / edited_at when migration hasn't been deployed yet
+        const mid = await supabase
+          .from("messages")
+          .select("id, sender_id, recipient_id, content, media_type, media_url, created_at, read_at, reply_snippet")
+          .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
+          .or(`expires_at.is.null,expires_at.gt.${now}`)
+          .order("created_at", { ascending: false })
+          .limit(350);
+        if (!mid.error) return mid;
+
+        // Fallback 2: guaranteed minimal core columns (no expires_at / reply_snippet filter)
+        return await supabase
+          .from("messages")
+          .select("id, sender_id, recipient_id, content, media_type, media_url, created_at, read_at")
+          .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
+          .order("created_at", { ascending: false })
+          .limit(350);
+      };
+
       const [profilesRes, messagesRes, recentPostsRes, recentStoriesRes, deletedForMeIds] =
         await Promise.all([
           supabase
@@ -407,13 +465,7 @@ export default function MessagesPage() {
             .select("id, handle, display_name, avatar_url, created_at")
             .neq("id", user.id)
             .limit(200),
-          supabase
-            .from("messages")
-            .select("id, sender_id, recipient_id, content, media_type, media_url, created_at, read_at, reply_snippet, deleted_for_everyone_at, edited_at")
-            .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
-            .or(`expires_at.is.null,expires_at.gt.${now}`)
-            .order("created_at", { ascending: false })
-            .limit(300),
+          fetchMessagesResilient(),
           supabase
             .from("posts")
             .select("author_id, created_at")
@@ -578,17 +630,27 @@ export default function MessagesPage() {
       }
 
       if (cacheKey && profileList.length > 0) {
+        const mergedMetas = nextMetas ?? metaMap;
         try {
           localStorage.setItem(
             cacheKey,
             JSON.stringify({
               people: profileList.slice(0, 120),
-              metaMap: nextMetas ?? undefined,
+              metaMap: mergedMetas,
             })
           );
         } catch {
           /* ignore quota */
         }
+        // Mirror into IndexedDB for reliable offline-first cold starts on APK/EXE/Web
+        void cacheConversations(
+          profileList.slice(0, 150).map((prof) => ({
+            id: prof.id,
+            userId: user.id,
+            profile: prof,
+            meta: mergedMetas[prof.id] ?? undefined,
+          })),
+        ).catch(() => {});
       }
     } finally {
       loadingConvRef.current = false;
@@ -1347,14 +1409,20 @@ export default function MessagesPage() {
                   }
 
                   if (meta?.isMine) {
+                    const isOpened = Boolean(meta.isRead);
                     return (
-                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground truncate">
-                        {meta.isCameraFlick ? (
-                          <Camera className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                      <div className="flex items-center gap-1.5 text-xs font-semibold truncate text-emerald-500">
+                        {isOpened ? (
+                          <CheckCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0 stroke-[2.4]" />
+                        ) : meta.isCameraFlick ? (
+                          <Camera className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                         ) : (
-                          <Send className="w-3 h-3 text-muted-foreground shrink-0" />
+                          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0 stroke-[2.4]" />
                         )}
-                        <span className="truncate">{meta.isRead ? "Opened" : "Delivered"}</span>
+                        <span className="truncate">{isOpened ? "Opened" : "Delivered"}</span>
+                        {meta.snippet && !meta.isCameraFlick && (
+                          <span className="truncate font-normal text-muted-foreground">· {meta.snippet}</span>
+                        )}
                       </div>
                     );
                   }
@@ -1390,13 +1458,8 @@ export default function MessagesPage() {
                   }
 
                   return (
-                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground/70 truncate">
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          isOnline ? "bg-emerald-400 animate-pulse" : "bg-muted-foreground/30"
-                        }`}
-                      />
-                      <span>{isOnline ? "Online" : "Start a chat"}</span>
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground/75 truncate">
+                      <span>{isOnline ? "Active" : "Start a chat"}</span>
                     </div>
                   );
                 };

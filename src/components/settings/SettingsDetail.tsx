@@ -1394,6 +1394,102 @@ export function SettingsDetail({
                     className="w-5 h-5 accent-[hsl(var(--snap))]"
                   />
                 </label>
+
+                {/* Enter key behavior */}
+                <div className="rounded-2xl border border-border bg-card/60 p-4 space-y-2">
+                  <div className="text-sm font-semibold">Enter Key Behavior</div>
+                  <div className="text-xs text-muted-foreground mb-3">
+                    Choose whether pressing Enter sends your message or adds a new line
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {([
+                      { id: "send" as const, label: "Enter to send" },
+                      { id: "newline" as const, label: "Enter for a new line" },
+                    ]).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          update({ enterKeyMode: opt.id });
+                          toast.success(
+                            opt.id === "send"
+                              ? "Press Enter to send messages"
+                              : "Press Enter for a new line (Ctrl+Enter to send)"
+                          );
+                        }}
+                        className={`px-3.5 py-2 rounded-xl text-xs border font-medium transition cursor-pointer ${
+                          (prefs.enterKeyMode || "send") === opt.id
+                            ? "bg-snap text-snap-foreground border-transparent shadow-[0_0_12px_rgba(197,232,99,0.4)]"
+                            : "border-border hover:bg-secondary"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Typing activity alerts */}
+                <label className="flex items-center gap-3 rounded-2xl border border-border bg-card/40 p-4 cursor-pointer">
+                  <div className="flex-1">
+                    <div className="text-sm font-semibold">Typing Activity Alerts</div>
+                    <div className="text-xs text-muted-foreground">
+                      Receive alerts when someone is typing or paused without sending
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(prefs.typingPushAlerts)}
+                    onChange={(e) => {
+                      const val = e.target.checked;
+                      update({ typingPushAlerts: val });
+                      toast.success(val ? "Typing alerts enabled" : "Typing alerts muted");
+                    }}
+                    className="w-5 h-5 accent-[hsl(var(--snap))]"
+                  />
+                </label>
+
+                {/* Media auto-download */}
+                <label className="flex items-center gap-3 rounded-2xl border border-border bg-card/40 p-4 cursor-pointer">
+                  <div className="flex-1">
+                    <div className="text-sm font-semibold">Auto-Download Chat Media</div>
+                    <div className="text-xs text-muted-foreground">
+                      Automatically load photos, videos, and voice notes when you open a chat
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={prefs.mediaAutoDownload !== false}
+                    onChange={(e) => {
+                      update({ mediaAutoDownload: e.target.checked });
+                    }}
+                    className="w-5 h-5 accent-[hsl(var(--snap))]"
+                  />
+                </label>
+
+                {/* Default voice note playback speed */}
+                <div className="rounded-2xl border border-border bg-card/60 p-4 space-y-2">
+                  <div className="text-sm font-semibold">Voice Note Playback Speed</div>
+                  <div className="text-xs text-muted-foreground mb-3">
+                    Default speed when playing voice notes in any chat
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {([1, 1.25, 1.5, 2] as const).map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        onClick={() => update({ voicePlaybackSpeed: spd })}
+                        className={`px-3.5 py-2 rounded-xl text-xs border font-medium transition cursor-pointer ${
+                          (prefs.voicePlaybackSpeed || 1) === spd
+                            ? "bg-snap text-snap-foreground border-transparent shadow-[0_0_12px_rgba(197,232,99,0.4)]"
+                            : "border-border hover:bg-secondary"
+                        }`}
+                      >
+                        {spd}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 

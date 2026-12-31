@@ -202,6 +202,22 @@ export async function listUserGroups(userId?: string | null): Promise<GroupRecor
       return localItems.filter((g) => g.source !== "cloud");
     }
 
+    const fetchRecentGroupMsgs = async () => {
+      const full = await sb
+        .from("group_messages")
+        .select("id, group_id, sender_id, content, media_type, is_system, created_at, deleted_for_everyone_at")
+        .in("group_id", ids)
+        .order("created_at", { ascending: false })
+        .limit(250);
+      if (!full.error) return full;
+      return await sb
+        .from("group_messages")
+        .select("id, group_id, sender_id, content, media_type, is_system, created_at")
+        .in("group_id", ids)
+        .order("created_at", { ascending: false })
+        .limit(250);
+    };
+
     const [{ data: groupRows }, { data: allMemberRows }, { data: recentMsgRows }] = await Promise.all([
       sb
         .from("groups")
@@ -213,12 +229,7 @@ export async function listUserGroups(userId?: string | null): Promise<GroupRecor
         .select("group_id, user_id")
         .in("group_id", ids)
         .eq("status", "active"),
-      sb
-        .from("group_messages")
-        .select("id, group_id, sender_id, content, media_type, is_system, created_at, deleted_for_everyone_at")
-        .in("group_id", ids)
-        .order("created_at", { ascending: false })
-        .limit(250),
+      fetchRecentGroupMsgs(),
     ]);
 
     const memberIdsByGroup = new Map<string, string[]>();

@@ -47,7 +47,7 @@ export interface TypingPushLifecycleOptions {
   isEnabled?: () => boolean;
 }
 
-const DEFAULT_IDLE_STOP_MS = 4500;
+const DEFAULT_IDLE_STOP_MS = 9000;
 const DEFAULT_START_COOLDOWN_MS = 25000;
 
 export class TypingPushLifecycle {

@@ -37,6 +37,11 @@ export function getIceServers(): RTCIceServer[] {
   return servers;
 }
 
+export function hasTurnRelayConfigured(): boolean {
+  const turnUrlsRaw = (import.meta.env.VITE_TURN_URLS as string | undefined)?.trim();
+  return Boolean(turnUrlsRaw && turnUrlsRaw.length > 0);
+}
+
 export function getRtcConfiguration(): RTCConfiguration {
   return {
     iceServers: getIceServers(),

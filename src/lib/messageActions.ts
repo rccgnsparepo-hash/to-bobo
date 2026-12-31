@@ -226,6 +226,46 @@ export async function fetchDeletedForMeIds(userId: string): Promise<Set<string>>
   return local;
 }
 
+// ---------- Error classification & safe fallbacks ----------
+
+const FIVE_MIN_MS = 5 * 60 * 1000;
+
+export function isMissingRpcOrSchemaError(err: { message?: string; code?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || "").toUpperCase();
+  const msg = String(err.message || "").toLowerCase();
+  return (
+    code === "PGRST202" ||
+    code === "PGRST204" ||
+    code === "42883" ||
+    code === "42P01" ||
+    code === "42703" ||
+    msg.includes("schema cache") ||
+    msg.includes("could not find the function") ||
+    msg.includes("does not exist")
+  );
+}
+
+function toFriendlyMessageError(raw: string | undefined, fallback: string): string {
+  const msg = (raw || "").toLowerCase();
+  if (
+    msg.includes("schema cache") ||
+    msg.includes("could not find the function") ||
+    msg.includes("pgrst") ||
+    msg.includes("relation ") ||
+    msg.includes("column ")
+  ) {
+    return fallback;
+  }
+  if (msg.includes("5-minute") || msg.includes("window has expired")) {
+    return "Messages can only be changed within 5 minutes of sending.";
+  }
+  if (msg.includes("only the sender")) {
+    return "Only the sender can do that.";
+  }
+  return raw || fallback;
+}
+
 // ---------- Mutations ----------
 
 export async function editDmMessage(params: {
@@ -244,7 +284,7 @@ export async function editDmMessage(params: {
     const { data, error } = await (supabase.rpc as unknown as (
       fn: string,
       args: Record<string, unknown>,
-    ) => Promise<{ data: Record<string, unknown> | null; error: { message: string } | null }>)(
+    ) => Promise<{ data: Record<string, unknown> | null; error: { message: string; code?: string } | null }>)(
       "edit_dm_message",
       {
         p_message_id: params.messageId,
@@ -252,11 +292,49 @@ export async function editDmMessage(params: {
       },
     );
 
+    let updated: Record<string, unknown> | null = data;
+
     if (error) {
-      return { data: null, error: error.message || "Could not edit message." };
+      if (!isMissingRpcOrSchemaError(error)) {
+        return { data: null, error: toFriendlyMessageError(error.message, "Could not edit message right now.") };
+      }
+
+      // Safe fallback when edit_dm_message isn't deployed yet: verify sender ownership + 5-min window
+      const { data: existing, error: fetchErr } = await supabase
+        .from("messages")
+        .select("id, sender_id, created_at")
+        .eq("id", params.messageId)
+        .maybeSingle();
+
+      if (fetchErr || !existing) {
+        return { data: null, error: "Could not find that message to edit." };
+      }
+      if (existing.sender_id !== params.senderId) {
+        return { data: null, error: "Only the sender can edit this message." };
+      }
+      if (getAuthoritativeNowMs() - new Date(existing.created_at).getTime() > FIVE_MIN_MS) {
+        return { data: null, error: "Messages can only be edited within 5 minutes of sending." };
+      }
+
+      const nowIso = new Date(getAuthoritativeNowMs()).toISOString();
+      const { data: directData, error: directErr } = await supabase
+        .from("messages")
+        .update({ content: trimmed })
+        .eq("id", params.messageId)
+        .eq("sender_id", params.senderId)
+        .select("id, content, created_at")
+        .single();
+
+      if (directErr) {
+        return { data: null, error: toFriendlyMessageError(directErr.message, "Could not edit message right now.") };
+      }
+      updated = {
+        ...(directData as Record<string, unknown>),
+        edited_at: nowIso,
+      };
     }
 
-    const updated = data || {
+    const finalUpdated = updated || {
       id: params.messageId,
       content: trimmed,
       edited_at: new Date(getAuthoritativeNowMs()).toISOString(),
@@ -268,21 +346,21 @@ export async function editDmMessage(params: {
       sender_id: params.senderId,
       recipient_id: params.peerId,
       content: trimmed,
-      edited_at: (updated as { edited_at?: string }).edited_at || new Date().toISOString(),
+      edited_at: (finalUpdated as { edited_at?: string }).edited_at || new Date().toISOString(),
     });
     void sendDmBroadcast(params.senderId, "message-edited", {
       id: params.messageId,
       sender_id: params.senderId,
       recipient_id: params.peerId,
       content: trimmed,
-      edited_at: (updated as { edited_at?: string }).edited_at || new Date().toISOString(),
+      edited_at: (finalUpdated as { edited_at?: string }).edited_at || new Date().toISOString(),
     });
 
-    return { data: updated, error: null };
+    return { data: finalUpdated, error: null };
   } catch (err) {
     return {
       data: null,
-      error: err instanceof Error ? err.message : "Could not edit message.",
+      error: toFriendlyMessageError(err instanceof Error ? err.message : undefined, "Could not edit message right now."),
     };
   }
 }
@@ -316,23 +394,66 @@ export async function deleteDmMessageForEveryone(params: {
       args: Record<string, unknown>,
     ) => Promise<{
       data: { message?: Record<string, unknown>; previous_media_url?: string | null } | null;
-      error: { message: string } | null;
+      error: { message: string; code?: string } | null;
     }>)("delete_dm_message_for_everyone", {
       p_message_id: params.messageId,
     });
 
-    if (error) {
-      return { error: error.message || "Could not delete message.", deletedAt: null };
-    }
+    let deletedAt: string | null = null;
+    let prevMediaUrl = params.previousMediaUrl || "";
 
-    const deletedAt =
-      (data?.message?.deleted_for_everyone_at as string | undefined) ||
-      new Date(getAuthoritativeNowMs()).toISOString();
+    if (error) {
+      if (!isMissingRpcOrSchemaError(error)) {
+        return { error: toFriendlyMessageError(error.message, "Could not delete message right now."), deletedAt: null };
+      }
+
+      // Safe fallback when delete_dm_message_for_everyone isn't deployed yet: verify ownership + 5-min window
+      const { data: existing, error: fetchErr } = await supabase
+        .from("messages")
+        .select("id, sender_id, created_at, media_url")
+        .eq("id", params.messageId)
+        .maybeSingle();
+
+      if (fetchErr || !existing) {
+        return { error: "Could not find that message to delete.", deletedAt: null };
+      }
+      if (existing.sender_id !== params.senderId) {
+        return { error: "Only the sender can delete this message for everyone.", deletedAt: null };
+      }
+      if (getAuthoritativeNowMs() - new Date(existing.created_at).getTime() > FIVE_MIN_MS) {
+        return { error: "Messages can only be deleted for everyone within 5 minutes of sending.", deletedAt: null };
+      }
+      if (existing.media_url) prevMediaUrl = existing.media_url;
+
+      // Try redacting via UPDATE first; if RLS disallows UPDATE, fall back to DELETE
+      const { error: updErr } = await supabase
+        .from("messages")
+        .update({ content: null, media_url: null, media_type: null })
+        .eq("id", params.messageId)
+        .eq("sender_id", params.senderId);
+
+      if (updErr) {
+        const { error: delErr } = await supabase
+          .from("messages")
+          .delete()
+          .eq("id", params.messageId)
+          .eq("sender_id", params.senderId);
+        if (delErr) {
+          return { error: toFriendlyMessageError(delErr.message, "Could not delete message right now."), deletedAt: null };
+        }
+      }
+      deletedAt = new Date(getAuthoritativeNowMs()).toISOString();
+    } else {
+      deletedAt =
+        (data?.message?.deleted_for_everyone_at as string | undefined) ||
+        new Date(getAuthoritativeNowMs()).toISOString();
+      if (data?.previous_media_url) prevMediaUrl = data.previous_media_url;
+    }
 
     markDeletedForEveryoneLocal(params.messageId);
 
     // Best-effort cleanup of the attached storage object so deleted media isn't left behind
-    const mediaTarget = tryParseStorageObject(data?.previous_media_url || params.previousMediaUrl || "");
+    const mediaTarget = tryParseStorageObject(prevMediaUrl);
     if (mediaTarget && mediaTarget.bucket && mediaTarget.path) {
       void supabase.storage
         .from(mediaTarget.bucket)
@@ -354,7 +475,7 @@ export async function deleteDmMessageForEveryone(params: {
     return { error: null, deletedAt };
   } catch (err) {
     return {
-      error: err instanceof Error ? err.message : "Could not delete message.",
+      error: toFriendlyMessageError(err instanceof Error ? err.message : undefined, "Could not delete message right now."),
       deletedAt: null,
     };
   }
@@ -364,7 +485,7 @@ export async function deleteDmMessageForMe(params: {
   messageId: string;
   userId: string;
 }): Promise<{ error: string | null }> {
-  // Always persist locally immediately so UI updates instantaneously
+  // Always persist locally immediately so UI updates instantaneously and survives refreshes
   addDeletedForMeLocal(params.userId, params.messageId);
 
   if (!isValidUuid(params.messageId)) {
@@ -375,18 +496,21 @@ export async function deleteDmMessageForMe(params: {
     const { error } = await (supabase.rpc as unknown as (
       fn: string,
       args: Record<string, unknown>,
-    ) => Promise<{ data: unknown; error: { message: string } | null }>)(
+    ) => Promise<{ data: unknown; error: { message: string; code?: string } | null }>)(
       "delete_dm_message_for_me",
       { p_message_id: params.messageId },
     );
 
     if (error) {
-      return { error: error.message || "Could not remove message from your history." };
+      // If the cloud function hasn't been deployed yet, keep the local removal cleanly without surfacing technical errors
+      if (isMissingRpcOrSchemaError(error)) {
+        return { error: null };
+      }
+      return { error: toFriendlyMessageError(error.message, "Could not remove message right now.") };
     }
     return { error: null };
-  } catch (err) {
-    return {
-      error: err instanceof Error ? err.message : "Could not remove message from your history.",
-    };
+  } catch {
+    // Offline or temporarily unavailable — local removal already applied
+    return { error: null };
   }
 }

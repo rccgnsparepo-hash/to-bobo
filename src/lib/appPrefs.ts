@@ -67,6 +67,12 @@ export type AppPrefs = {
   newsCreatorVideoAlerts: boolean;
   /** News Wire trending video & story digests */
   newsTrendingAlerts: boolean;
+  /** Enter key behavior in chat composer */
+  enterKeyMode: "send" | "newline";
+  /** Automatically download incoming chat media */
+  mediaAutoDownload: boolean;
+  /** Default playback speed for voice notes */
+  voicePlaybackSpeed: 1 | 1.25 | 1.5 | 2;
 };
 
 export const DEFAULT_APP_PREFS: AppPrefs = {
@@ -102,6 +108,9 @@ export const DEFAULT_APP_PREFS: AppPrefs = {
   newsBreakingAlerts: true,
   newsCreatorVideoAlerts: true,
   newsTrendingAlerts: true,
+  enterKeyMode: "send",
+  mediaAutoDownload: true,
+  voicePlaybackSpeed: 1,
 };
 
 const KEY = "flick:app-prefs";

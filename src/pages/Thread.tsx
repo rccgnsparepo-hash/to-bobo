@@ -51,6 +51,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { Avatar } from "@/components/Avatar";
 import { VoiceMessage } from "@/components/VoiceMessage";
+import {
+  formatVoiceTime,
+  parseVoiceDurationFromContent,
+  rememberVoiceDuration,
+} from "@/lib/globalAudio";
 import { notify } from "@/lib/notify";
 import { ChatProfileSheet } from "@/components/ChatProfileSheet";
 import { type CallType } from "@/lib/callService";
@@ -90,6 +95,8 @@ import { FullEmojiPicker } from "@/components/common/FullEmojiPicker";
 import { AutocorrectBar } from "@/components/common/AutocorrectBar";
 import { applySmartSpaceAutocorrect } from "@/lib/smartAutocorrect";
 import { tokenizeMessageLinks } from "@/lib/linkify";
+import { MusicShareCard } from "@/components/music/MusicShareCard";
+import { parseMusicShareMessage, stripMusicShareToken } from "@/lib/music/musicShare";
 import { parseStoryReplySnippet, storyDeepLinkPath } from "@/lib/storyReply";
 import { ForwardMessageModal } from "@/components/chat/ForwardMessageModal";
 import { cacheMessagesForThread, readCachedMessagesForThread } from "@/lib/localDb";
@@ -187,7 +194,7 @@ export default function ThreadPage() {
   const [pendingImages, setPendingImages] = useState<Array<{ id: string; file: File; url: string }>>([]);
   const [sendingPendingImages, setSendingPendingImages] = useState(false);
   const pendingImagesRef = useRef<Array<{ id: string; file: File; url: string }>>([]);
-  const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null);
 
   const textRef = useRef<string>(text);
   const isRecordingRef = useRef<boolean>(false);
@@ -554,7 +561,7 @@ export default function ThreadPage() {
     if (!user || !userId || !typingRoomId) return;
     const senderName = profile?.display_name || (profile?.handle ? `@${profile.handle}` : "Someone");
     const lifecycle = new TypingPushLifecycle({
-      idleStopMs: 4500,
+      idleStopMs: 9000,
       startCooldownMs: 25000,
       isEnabled: () => typingPresenceService.isTypingEnabled() && readAppPrefs().typingPushAlerts,
       onDispatch: ({ kind, conversationId, sessionId, recipientIds, timestamp }) => {
@@ -1338,6 +1345,7 @@ export default function ThreadPage() {
       setPendingImages([]);
       setText("");
       textRef.current = "";
+      setAutocorrectUndo(null);
       if (userId) {
         clearChatTextDraft(userId);
       }
@@ -1379,6 +1387,7 @@ export default function ThreadPage() {
       : null;
     setText("");
     textRef.current = "";
+    setAutocorrectUndo(null);
     if (userId) {
       clearChatTextDraft(userId);
     }
@@ -1888,7 +1897,9 @@ export default function ThreadPage() {
         ? customCaption
         : options?.hideFilenameCaption
           ? ""
-          : f.name;
+          : detected === "audio" && options && "durationSec" in options
+            ? `Voice note · ${formatVoiceTime((options as { durationSec?: number }).durationSec || 0)}`
+            : f.name;
     const replyTarget = options?.replyToMsg ?? null;
     const reply_to_id = toServerUuidOrNull(replyTarget?.id);
     const reply_snippet = reply_to_id && replyTarget
@@ -1905,6 +1916,13 @@ export default function ThreadPage() {
       return;
     }
     const url = path;
+    const recordedDur =
+      detected === "audio" && options && "durationSec" in options
+        ? Number((options as { durationSec?: number }).durationSec || 0)
+        : 0;
+    if (recordedDur > 0) {
+      rememberVoiceDuration(url, recordedDur);
+    }
     const expires_at = disappearSec ? new Date(Date.now() + disappearSec * 1000).toISOString() : null;
     const optimistic: Msg = {
       id: `local-${crypto.randomUUID()}`,
@@ -2100,12 +2118,15 @@ export default function ThreadPage() {
         audioStreamRef.current.getTracks().forEach((t) => t.stop());
         audioStreamRef.current = null;
       }
+      const recordedDurationSec = Math.max(1, recordSecondsRef.current || 1);
       const { mimeType, extension } = getSupportedAudioMimeType();
       const blob = new Blob(chunksRef.current, { type: mimeType || "audio/webm" });
       const file = new File([blob], `voice-${Date.now()}.${extension}`, {
         type: mimeType || "audio/webm",
       });
-      await uploadAndSend(file, "audio");
+      await uploadAndSend(file, "audio", false, {
+        durationSec: recordedDurationSec,
+      } as { caption?: string; hideFilenameCaption?: boolean; replyToMsg?: Msg | null });
       await clearChatVnDraft(userId);
       setVnDraft(null);
       chunksRef.current = [];
@@ -2242,7 +2263,39 @@ export default function ThreadPage() {
   };
 
   const renderMessageContentWithLinks = (content: string, mine: boolean) => {
-    const tokens = tokenizeMessageLinks(content);
+    const musicPayload = parseMusicShareMessage(content);
+    const cleaned = musicPayload ? stripMusicShareToken(content) : content;
+    const tokens = tokenizeMessageLinks(cleaned);
+
+    if (musicPayload) {
+      return (
+        <div className="px-2.5 py-2 space-y-2">
+          <MusicShareCard payload={musicPayload} compact />
+          {cleaned && (
+            <div className="px-1.5 break-words text-[14px] font-normal leading-relaxed select-text cursor-text text-inherit">
+              {tokens.map((tok, i) =>
+                tok.type === "link" ? (
+                  <a
+                    key={i}
+                    href={tok.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`underline font-semibold ${
+                      mine ? "text-current decoration-current/70" : "text-blue-500 dark:text-sky-400"
+                    }`}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {tok.display}
+                  </a>
+                ) : (
+                  <span key={i}>{tok.value}</span>
+                ),
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
 
     return (
       <div className="px-4 py-2 break-words text-[14px] font-normal leading-relaxed select-text cursor-text text-inherit">
@@ -3233,6 +3286,7 @@ export default function ThreadPage() {
                           mine={mine}
                           senderName={mine ? "You" : (other?.display_name || (other?.handle ? `@${other.handle}` : "Voice Note"))}
                           senderAvatar={mine ? profile?.avatar_url : other?.avatar_url}
+                          durationSec={parseVoiceDurationFromContent(m.content) || undefined}
                         />
                       </div>
                     ) : m.media_type === "image" && mediaSrc(m.media_url) ? (

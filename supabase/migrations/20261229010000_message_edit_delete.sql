@@ -333,3 +333,7 @@ CREATE POLICY "participants delete messages"
     auth.uid() = sender_id
     AND (now() - created_at) <= interval '5 minutes'
   );
+
+-- Refresh API schema cache so RPCs are immediately discoverable
+NOTIFY pgrst, 'reload schema';
+

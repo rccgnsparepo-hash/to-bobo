@@ -1,0 +1,969 @@
+# FLICK — CRITICAL SYSTEM-WIDE REPAIR, OFFLINE-FIRST ARCHITECTURE & MESSAGING OVERHAUL
+
+You are working on the existing Flick application. This is a production-level repair and architectural improvement task, not a request to redesign a few screens or apply superficial UI changes.
+
+Several core features are still unreliable. I need you to investigate the existing codebase, identify the actual root causes, repair the underlying architecture, implement the necessary changes, and verify them through real tests.
+
+**Do not tell me something is fixed simply because you changed the frontend. Do not create mock functionality. Do not replace working systems unnecessarily. Preserve existing users, conversations, messages, media, accounts, authentication and data.**
+
+Flick is a hybrid application with Android Capacitor support and an existing cloud backend. Inspect the actual project and reuse its existing architecture wherever possible.
+
+---
+
+# 1. IMPLEMENT A REAL OFFLINE-FIRST HYBRID MESSAGING SYSTEM
+
+This is one of the most important requirements.
+
+I want Flick to behave like WhatsApp in terms of offline messaging and local conversation access.
+
+Currently, Flick feels too dependent on an active internet connection. This is not acceptable.
+
+## A. Local device storage
+
+Implement persistent, encrypted local storage for:
+
+- Direct messages.
+- Group messages.
+- Conversation metadata.
+- Sender and recipient information.
+- Message delivery and read states.
+- Voice notes and their metadata.
+- Images, videos and other attachments.
+- Stories and relevant story metadata.
+- Posts and relevant feed data.
+- User profile information.
+- Recently accessed content.
+- Unsent messages and pending attachments.
+
+Use an appropriate reliable device-side database and file-storage architecture compatible with Capacitor and Android.
+
+Do not simply cache the visible screen temporarily. The data must remain available after:
+
+- Closing Flick.
+- Swiping Flick away.
+- Restarting the phone.
+- Losing internet connectivity.
+- Reopening a conversation.
+- Navigating between different sections.
+
+The user should be able to open an existing conversation, scroll through previously downloaded messages, view available media and read conversation history without internet access.
+
+## B. Local-first reading
+
+When I open a chat, read the messages from the local device store first.
+
+Do not make the chat screen wait for a cloud request before rendering existing messages.
+
+The correct behaviour should be:
+
+1. Open conversation.
+2. Immediately display locally stored messages.
+3. Display locally available attachments.
+4. Silently check for newer cloud messages.
+5. Synchronize changes.
+6. Update the conversation without unnecessarily reloading or disrupting the interface.
+
+The cloud should update the local store, not replace the local store as the only source from which the interface reads.
+
+## C. Hybrid synchronization and recovery
+
+Every message and relevant piece of content must have a reliable synchronization lifecycle.
+
+Implement:
+
+- Local persistence.
+- Cloud persistence.
+- Synchronization checkpoints.
+- Reliable message identifiers.
+- Message versioning where necessary.
+- Last synchronized timestamps or cursors.
+- Conflict resolution.
+- Retry mechanisms.
+- Offline queues.
+- Duplicate detection.
+- Recovery after application reinstall or device change, subject to account backup and authentication.
+- Safe reconciliation between local and cloud copies.
+
+If the cloud is temporarily unavailable, locally stored conversations must remain accessible.
+
+If local data is missing or corrupted, the application should be able to recover available account data from the cloud.
+
+If the phone reconnects after being offline, synchronize the outstanding changes without losing or duplicating messages.
+
+**Important:** Local storage and cloud storage must not become two competing databases that overwrite each other unpredictably. Define clear ownership, message identity, versioning and reconciliation rules.
+
+## D. Offline message composition and sending
+
+I must be able to:
+
+- Type and save messages offline.
+- Send voice notes offline.
+- Select and queue files offline.
+- Select and queue images and videos offline.
+- Send other supported Flick attachments offline.
+- Continue using the application without connection errors.
+
+When I press send while offline:
+
+- Save the outgoing item locally immediately.
+- Show it in the conversation immediately.
+- Mark it as pending or waiting for connection.
+- Do not show a fake delivered or read state.
+- Automatically upload and send it when connectivity returns.
+- Update the message state accurately.
+
+A pending voice note must remain playable locally.
+
+A pending attachment must remain available until its upload succeeds or the user cancels it.
+
+If an upload fails, provide a sensible retry option without forcing the user to select the file again.
+
+Use background-capable upload mechanisms where supported, respecting Android lifecycle and platform restrictions.
+
+## E. Encryption and privacy
+
+Sensitive local conversation data must be protected.
+
+Use secure encryption at rest with appropriate Android Keystore-backed key protection where supported.
+
+Do not store private keys or encryption secrets in plain text.
+
+Do not expose private messages, drafts, voice notes or attachment contents in unnecessary logs.
+
+Keep existing authentication and access-control rules intact.
+
+If end-to-end encryption already exists, preserve it and ensure the local storage architecture does not weaken it.
+
+Do not falsely describe ordinary encrypted local storage as end-to-end encryption.
+
+---
+
+# 2. FIX GROUP CHAT MEMBERSHIP AND REAL-TIME NOTIFICATIONS
+
+Group chat is still unreliable.
+
+I received a report that users are not seeing that they have been added to a group.
+
+This must be fixed at the actual membership and notification level.
+
+## Required behaviour
+
+When a group creator adds a user:
+
+1. Persist the group membership successfully.
+2. Notify the added user.
+3. Make the group appear in their conversation list.
+4. Update their group membership state.
+5. Synchronize the group locally and in the cloud.
+6. Allow the user to open the group immediately.
+7. Make group messages visible to all authorized members in real time.
+
+The group must not exist only on the creator's device.
+
+Every group must have:
+
+- A unique group ID.
+- A creator/owner.
+- Persistent member records.
+- Proper membership roles.
+- Group metadata.
+- A shared message history.
+- Membership and removal events.
+- Reliable synchronization.
+
+If the user is added while offline, they should receive the membership update when they reconnect.
+
+If the user is online, the notification and group-list update should happen promptly.
+
+Ensure group membership notifications are not dependent on the recipient currently having Flick open.
+
+## Group chat interface
+
+Group conversations should use the same familiar Flick messaging interface as normal direct messages.
+
+Do not create a completely different or disconnected group-chat experience.
+
+Support:
+
+- Group avatar.
+- Group name.
+- Member list.
+- Group information.
+- Group owner/admin controls.
+- Group message delivery and read states where supported.
+- Voice notes.
+- Media and file sharing.
+- Replies and reactions.
+- Message editing and deletion.
+- Offline sending.
+- Group notifications.
+
+Do not create a second messaging engine just for groups. Integrate groups with the existing messaging architecture.
+
+---
+
+# 3. FIX CALLS THAT REMAIN STUCK ON "CONNECTING..."
+
+The call system is still not working properly.
+
+Calls continue to remain on "Connecting..." even after the recipient accepts.
+
+Stop applying cosmetic fixes. Investigate the actual WebRTC and signaling implementation.
+
+## Investigate
+
+- Offer and answer exchange.
+- ICE candidate delivery.
+- Candidate ordering.
+- STUN/TURN configuration.
+- Peer connection state.
+- Media track readiness.
+- Audio/video permission handling.
+- Call acceptance events.
+- Backend signaling.
+- Network transitions.
+- Call session cleanup.
+- Duplicate call sessions.
+- Race conditions.
+- Android lifecycle handling.
+
+## Correct call lifecycle
+
+Implement a reliable state machine:
+
+- Calling.
+- Ringing.
+- Accepting.
+- Connecting.
+- Connected.
+- Reconnecting.
+- Ended.
+- Declined.
+- Missed.
+- Cancelled.
+- Failed.
+
+Do not display "Connected" until a real connection is established and the required media state is ready.
+
+Do not leave users indefinitely on "Connecting...".
+
+If a connection fails, show a meaningful error and allow retry.
+
+If a connection is temporarily interrupted, attempt recovery without unnecessarily terminating the call.
+
+## Audio and video controls
+
+Ensure every control works:
+
+- Mute/unmute microphone.
+- Camera on/off.
+- Switch camera.
+- Speaker.
+- Earpiece.
+- Bluetooth/headset routing where supported.
+- End call.
+
+Ensure the interface reflects the actual media state.
+
+## Background and minimized calls
+
+Preserve the previous requirement:
+
+- Connected voice calls should continue in the background.
+- Connected video calls should support Android picture-in-picture where available.
+- The call timer must remain synchronized.
+- Navigating away from the conversation must not terminate a connected call.
+- Pressing Home must not automatically terminate a connected call.
+
+Use the necessary native Android/Capacitor integration, foreground execution and lifecycle handling where appropriate.
+
+Respect Android permission and full-screen notification restrictions.
+
+Test on actual Android devices, not just the browser simulator.
+
+---
+
+# 4. REPAIR THE TYPING NOTIFICATION SYSTEM
+
+The current "was typing but didn't send a message" notification is broken.
+
+It sometimes appears before the sender has even finished typing.
+
+This must be corrected.
+
+## Correct typing lifecycle
+
+Typing notifications should represent genuine typing sessions.
+
+Implement a typing-session system with:
+
+- Unique typing-session identifiers.
+- Debouncing.
+- Inactivity detection.
+- Server-side event validation.
+- Session expiry.
+- Duplicate suppression.
+- Cancellation when a message is sent.
+- Reliable recipient-state synchronization.
+
+A typing session must not be treated as ended just because the user pauses briefly.
+
+Use a sensible inactivity timeout, for example 8–10 seconds, and ensure that the timeout is applied consistently.
+
+## Notification behaviour
+
+When someone starts typing:
+
+"Emmanuel is typing…"
+
+Do not send a separate push for every keystroke.
+
+While typing continues, maintain the active typing state.
+
+When a message is sent:
+
+"Emmanuel sent you a message"
+
+Cancel any pending "was typing" event immediately.
+
+When the user genuinely stops typing without sending anything:
+
+"Emmanuel was typing but didn't send a message"
+
+This should happen only after the inactivity threshold has elapsed.
+
+Do not generate this notification if:
+
+- The sender has already sent a message.
+- The typing session has been cancelled.
+- The recipient is already actively viewing the conversation, unless their preferences explicitly allow it.
+- The session has expired because of an unreliable connection.
+- A newer typing session has replaced the old one.
+
+Use stable notification identifiers and native notification updates where possible. If Android cannot update an already delivered notification, use a clean replacement strategy.
+
+Never expose unfinished message drafts or actual typed content through push notifications.
+
+---
+
+# 5. FIX THE CHAT PRESENCE AND GREEN INDICATOR OVERLOAD
+
+There are currently too many green indicators in the chat interface.
+
+The interface is becoming visually noisy.
+
+Reduce unnecessary green indicators.
+
+Review:
+
+- Active now.
+- Online status.
+- Typing.
+- Active in chat.
+- Message delivery.
+- Unread states.
+
+Use a restrained visual hierarchy.
+
+Do not show multiple green labels and indicators simultaneously when one clear indicator is sufficient.
+
+Presence should be subtle and useful.
+
+Typing should appear only when there is genuine active typing.
+
+Do not make every user activity look like a notification.
+
+Respect user privacy and presence visibility settings.
+
+---
+
+# 6. NEWS WIRE MUST INCLUDE OPEN-SOURCE NEWS VIDEOS IN REAL TIME
+
+News Wire must not be restricted to videos uploaded by Flick users.
+
+I specifically want a continuously refreshed news and video discovery experience using legitimate open-source and openly accessible news-video sources.
+
+I want to discover videos from actual news publishers and other legitimate public sources, even when no Flick users are uploading content.
+
+## Content sources
+
+Investigate and integrate legitimate sources such as:
+
+- Public RSS feeds that include video.
+- Open news APIs with genuinely free access.
+- Publisher-provided video feeds.
+- Publicly embeddable news videos.
+- Openly licensed video repositories.
+- Public broadcaster feeds.
+- Publisher-authorized video embeds.
+- Other legitimate open-source news-video distribution systems.
+
+Prioritize free and open-source solutions.
+
+Do not assume that a website is open-source simply because its videos are publicly viewable.
+
+Do not scrape restricted platforms, bypass access controls, download unauthorized copyrighted content or redistribute content without permission.
+
+Respect source licensing, attribution, embedding rules, rate limits and terms.
+
+## News Wire experience
+
+Create a continuously refreshed, vertical video discovery feed.
+
+Users should be able to:
+
+- Swipe vertically between videos.
+- Autoplay the active video.
+- Pause and resume.
+- Mute and unmute.
+- View playback progress.
+- Like.
+- Comment where supported.
+- Share.
+- Save.
+- Follow publishers or creators where supported.
+- View source and publication details.
+- Open the original publisher's article.
+
+Use appropriate categories:
+
+- For You.
+- Breaking News.
+- World.
+- Nigeria.
+- Politics.
+- Technology.
+- Business.
+- Sports.
+- Entertainment.
+- Education.
+- Science.
+- Trending.
+
+Use real content metadata and clearly identify the original publisher.
+
+Do not show fake live updates or fabricate publication timestamps.
+
+Build a refresh and ranking system that can keep the feed useful without requiring a Flick user to upload something first.
+
+If a source is unavailable, handle it gracefully.
+
+Do not claim millions of videos or unlimited live content unless the actual content pipeline supports that claim.
+
+---
+
+# 7. FIX EDIT, DELETE FOR EVERYONE AND DELETE FOR MYSELF
+
+These actions currently throw backend errors.
+
+One exact error reported is:
+
+`Could not find the function public.delete_dm_message_for_me(p_message_id) in the schema cache`
+
+This strongly suggests a mismatch between the frontend RPC call and the deployed backend function/schema.
+
+Do not simply hide the error or disable the action.
+
+Investigate the actual database functions, deployed schema, permissions and frontend calls.
+
+## Required actions
+
+- Edit message.
+- Delete for everyone.
+- Delete for myself.
+
+## Edit
+
+Allow the original sender to edit their own message within the configured five-minute editing window.
+
+Update the message consistently across authorized participants' devices.
+
+Display an edited indicator.
+
+Prevent unauthorized users from editing someone else's message.
+
+## Delete for everyone
+
+Allow the original sender to delete their message for everyone within the configured five-minute window.
+
+Ensure that:
+
+- The operation is authorized server-side.
+- The message is updated or removed consistently.
+- Other participants receive the change.
+- Local caches update correctly.
+- Offline devices reconcile the deletion when they reconnect.
+- Deleted content is not accidentally restored by an older cached copy.
+
+## Delete for myself
+
+Remove the message from the requesting user's conversation view only.
+
+It must remain visible to other participants.
+
+Persist this per-user deletion state so it does not return after synchronization or reopening the app.
+
+## Critical backend repair
+
+Inspect:
+
+- Existing RPC function names.
+- Function signatures.
+- Parameter names and types.
+- Actual deployed database schema.
+- Schema cache state.
+- Function permissions.
+- Authentication context.
+- Row-level security policies.
+- Frontend function calls.
+- Migration history.
+
+If a required function is missing, create a correct, secure migration.
+
+If the function exists but the frontend is calling the wrong signature, fix the frontend.
+
+If the deployed database has not received the migration, deploy it through the appropriate authorized process.
+
+Do not assume creating a migration file means the database has been updated.
+
+Verify that the exact function can be called successfully in the real environment.
+
+Do not introduce insecure shortcuts or disable row-level security to make the errors disappear.
+
+---
+
+# 8. FIX THE CHAT LIST AND UNREAD MESSAGE COUNTERS
+
+The current chat list is seriously broken.
+
+Sometimes all I see is "Start a chat", even though conversations and messages already exist.
+
+New messages do not reliably update recent conversations or unread counters.
+
+I should never have to open the notification centre just to discover who sent me a message.
+
+## Required behaviour
+
+The conversation list must display actual existing conversations.
+
+Each conversation should show:
+
+- Contact or group avatar.
+- Contact or group name.
+- Most recent message preview.
+- Latest message time.
+- Unread message counter.
+- Delivery/read information where applicable.
+- Relevant muted or pinned state.
+
+When a new message arrives:
+
+1. Update the local conversation immediately.
+2. Move the conversation to the appropriate recent position.
+3. Update the latest message preview.
+4. Increase the unread counter.
+5. Update the conversation timestamp.
+6. Synchronize the change with the cloud.
+7. Maintain the correct state across other devices.
+
+When I open a conversation:
+
+- Mark the appropriate messages as read.
+- Update the unread counter.
+- Synchronize the read state.
+- Keep the local and cloud states consistent.
+
+When a conversation has no messages, show a sensible empty state.
+
+Do not display "Start a chat" as the entire chat list simply because an online request failed.
+
+## Chat list architecture
+
+Build the conversation list from persisted local conversation records and synchronize it with cloud updates.
+
+Ensure the list survives:
+
+- Offline use.
+- App restarts.
+- Reconnection.
+- Incoming messages.
+- Group membership updates.
+- Account restoration.
+
+Support real-time updates without requiring users to leave and reopen the screen.
+
+---
+
+# 9. ELIMINATE DUPLICATE MESSAGES
+
+Messages sometimes send twice, especially on weak networks.
+
+Voice notes can also be affected.
+
+Fix this at the architecture level.
+
+Implement:
+
+- Client-generated unique message IDs.
+- Idempotency keys.
+- Reliable upload/send states.
+- Duplicate request protection.
+- Server-side uniqueness enforcement where appropriate.
+- Safe retry logic.
+- Acknowledgement handling.
+- Correct synchronization reconciliation.
+
+A retry must reuse the original logical message ID.
+
+Do not generate a brand-new message record every time a network request is retried.
+
+Ensure that one user action produces one logical message, even if the network is unstable or an acknowledgement is delayed.
+
+Test by deliberately interrupting network connectivity during message sending.
+
+---
+
+# 10. FIX VOICE NOTE DURATION AND PLAYBACK
+
+Voice-note duration currently displays incorrectly.
+
+Sometimes I send a voice note and see 0.00 until the internet loads it.
+
+When someone sends me a voice note, I also see 0.00 instead of its real duration.
+
+This is unacceptable.
+
+## Recording
+
+When recording begins:
+
+- Track recording duration locally.
+- Display a live recording timer.
+- Finalize the actual audio file before upload.
+- Calculate and persist the actual media duration.
+- Save the voice note locally.
+
+Do not depend on the cloud upload to calculate the duration.
+
+## Sending
+
+After recording stops:
+
+- Display the actual duration immediately.
+- Display the locally saved audio.
+- Queue upload if offline.
+- Keep the correct duration while pending.
+- Preserve the audio file until successful synchronization.
+
+## Receiving
+
+When a voice note arrives:
+
+- Display its actual duration immediately from message metadata.
+- Do not show 0.00 merely because the audio file has not finished downloading.
+- Display download/pending states appropriately.
+- Retrieve and cache the audio file.
+- Allow playback once available.
+
+## Playback timer
+
+During playback, show a real-time elapsed playback timer.
+
+For example:
+
+`00:08 / 00:34`
+
+The timer must progress according to the actual audio playback position, not an artificial JavaScript counter.
+
+Ensure the progress bar and timer remain synchronized.
+
+Support:
+
+- Pause.
+- Resume.
+- Seek.
+- Replay.
+- Playback speed where already supported.
+
+Do not reset the duration to 0.00 during synchronization.
+
+---
+
+# 11. IMPROVE THE CHAT COMPOSER, KEYBOARD AND SETTINGS
+
+The chat composer and keyboard need better sizing and user control.
+
+## Chat composer
+
+Increase the usability of:
+
+- Message text area.
+- Send button.
+- Attachment button.
+- Voice-note recording button.
+- Input padding.
+- Touch targets.
+
+The composer should feel comfortable on Android phones.
+
+The text area should expand naturally when a user types longer messages, without taking over the entire screen.
+
+Do not make the controls excessively large or distort the chat layout.
+
+## Enter-key behaviour
+
+I want this controlled by the user.
+
+Create a Chat Settings option:
+
+**Enter key behaviour**
+
+Option A: Enter to send.
+
+Option B: Enter for a new line.
+
+When "Enter for a new line" is selected:
+
+- Pressing Enter inserts a line break.
+- It must not send the message.
+- The send button remains the way to send.
+
+When "Enter to send" is selected:
+
+- Pressing Enter sends the message.
+- Use the appropriate keyboard action where supported.
+- Provide a clear way to insert a line break if the platform supports it.
+
+Persist this preference per user and restore it across sessions and devices where appropriate.
+
+Do not override the device keyboard in a way that breaks accessibility or other input behaviour.
+
+---
+
+# 12. IMPROVE CHAT SETTINGS AND USER PREFERENCES
+
+Expand chat settings into a proper preference area.
+
+Allow users to configure:
+
+- Enter key behaviour.
+- Chat notification preferences.
+- Typing notification visibility.
+- Online/presence visibility.
+- Read receipt preferences, if supported by the existing privacy architecture.
+- Media auto-download.
+- Voice-note playback preferences.
+- Chat appearance where already supported.
+
+Every setting must actually control its feature.
+
+Do not create decorative toggles that do nothing.
+
+Persist preferences and apply them consistently.
+
+---
+
+# 13. REAL-TIME SYNCHRONIZATION AND NOTIFICATION RELIABILITY
+
+Ensure the whole system works across multiple devices and app states.
+
+The following must synchronize correctly:
+
+- Direct messages.
+- Group messages.
+- Group membership.
+- Unread counters.
+- Read states.
+- Message edits.
+- Message deletions.
+- Voice notes.
+- Attachment uploads.
+- Story updates.
+- Relevant post updates.
+- Call events.
+- Typing states.
+- Presence.
+
+Push delivery must not depend on the user keeping the Flick screen open.
+
+Continue using the established OneSignal + FCM push-delivery architecture where appropriate.
+
+Do not introduce Supabase as an alternative push-delivery service.
+
+The cloud backend can continue managing application data and events, but OneSignal/FCM should handle push delivery.
+
+Keep actual private message bodies out of third-party push-provider payloads. Use generic notification text and retrieve authorized content through Flick.
+
+Remember Android restrictions: a force-stopped app, revoked notification permission, disabled notifications or certain device battery restrictions can prevent delivery. Do not claim impossible always-on behaviour.
+
+---
+
+# 14. USER INTERFACE AND EXPERIENCE QUALITY
+
+Do not make Flick look like a debugging interface.
+
+The user should never see technical implementation details such as:
+
+- Supabase.
+- IndexedDB.
+- SQL.
+- Database migrations.
+- RPC functions.
+- Schema cache.
+- Backend tables.
+- Synchronization cursors.
+- Internal storage engines.
+
+Use natural user-facing language:
+
+- "Waiting for connection…"
+- "Sending…"
+- "Sent"
+- "Delivered"
+- "Couldn't send. Tap to retry."
+- "Syncing conversations…"
+- "Your group is ready."
+- "Downloading voice note…"
+
+Developer diagnostics may exist in a protected developer area, but ordinary users must not see them.
+
+Preserve Flick's existing identity, design language and navigation.
+
+Do not replace the interface with generic AI-generated designs.
+
+---
+
+# 15. TESTING — DO NOT SKIP THIS
+
+Before declaring the work complete, run real tests against the implementation.
+
+## Offline messaging tests
+
+1. Open Flick online and load existing conversations.
+2. Turn off Wi-Fi and mobile data.
+3. Open existing conversations.
+4. Scroll through previous messages.
+5. Play locally available voice notes.
+6. Compose a text message.
+7. Record a voice note.
+8. Select an attachment.
+9. Confirm that all pending items remain saved.
+10. Restore internet.
+11. Confirm successful synchronization.
+12. Confirm there are no duplicates.
+
+## Group tests
+
+1. Create a group with multiple real test accounts.
+2. Add a user.
+3. Verify the added user receives a notification.
+4. Verify the group appears in their conversation list.
+5. Send messages from different members.
+6. Verify everyone sees the same conversation.
+7. Test while one member is offline.
+8. Reconnect and verify synchronization.
+
+## Call tests
+
+1. Call between two real devices.
+2. Accept an incoming call.
+3. Verify that it transitions from connecting to connected.
+4. Test voice and video.
+5. Test speaker and earpiece.
+6. Minimize the call.
+7. Navigate away from the conversation.
+8. Test network interruption and reconnection.
+9. Verify synchronized call duration.
+10. End the call and verify complete cleanup.
+
+## Typing tests
+
+1. Start typing.
+2. Pause briefly.
+3. Continue typing.
+4. Confirm no premature "was typing" notification.
+5. Send the message.
+6. Confirm the pending typing notification is cancelled.
+7. Stop typing without sending.
+8. Wait for the actual inactivity threshold.
+9. Confirm the correct notification appears once.
+
+## Message management tests
+
+1. Edit a recent message.
+2. Delete a recent message for everyone.
+3. Delete a message for myself.
+4. Verify the five-minute restrictions.
+5. Verify other participants see the correct result.
+6. Verify the operation works after app restart.
+7. Verify no message is restored by stale local synchronization.
+
+## Chat list tests
+
+1. Receive a new direct message.
+2. Confirm the conversation appears at the top.
+3. Confirm unread count increases.
+4. Receive multiple messages.
+5. Confirm counts are correct.
+6. Open the conversation.
+7. Confirm read state and counters update.
+8. Repeat with a group.
+
+## Voice note tests
+
+1. Record a voice note offline.
+2. Confirm duration appears immediately.
+3. Send it.
+4. Restore connectivity.
+5. Confirm upload.
+6. Receive it on another device.
+7. Confirm the correct duration is visible before playback.
+8. Play and confirm live elapsed time.
+9. Pause, resume and seek.
+
+## News Wire tests
+
+1. Confirm external legitimate news-video sources populate the feed.
+2. Confirm videos play.
+3. Confirm source attribution.
+4. Confirm unavailable content is handled gracefully.
+5. Confirm feed refresh does not duplicate videos endlessly.
+6. Confirm the feed works independently of Flick user uploads.
+
+---
+
+# 16. IMPLEMENTATION RULES AND FINAL REPORT
+
+Work in the following order:
+
+**Phase 1:** Inspect the complete existing project and map the current architecture.
+
+**Phase 2:** Identify root causes and dependencies. Check frontend, native Android code, local storage, cloud backend, database functions, policies and synchronization logic.
+
+**Phase 3:** Design the hybrid offline-first architecture and migration strategy without destroying existing data.
+
+**Phase 4:** Implement the changes, including required native Android and backend modifications.
+
+**Phase 5:** Apply and verify backend migrations through the authorized deployment process. Do not leave critical migrations as unapplied files.
+
+**Phase 6:** Run the testing scenarios above and resolve discovered regressions.
+
+**Phase 7:** Provide a detailed report.
+
+The report must distinguish:
+
+- Fully implemented and tested.
+- Implemented but not tested on a physical device.
+- Requires an external service or configuration.
+- Blocked by missing credentials or deployment access.
+- Still unresolved.
+
+List every modified file, database function, migration and native Android component.
+
+Do not invent test results.
+
+Do not claim that offline recovery, group membership, calls, notifications or message deletion work unless you have verified the actual implementation.
+
+**Final objective:** Flick should feel like a mature, dependable messaging application. It should remain useful without an internet connection, synchronize intelligently when connectivity returns, preserve conversations, deliver reliable group messages, establish calls correctly, handle voice notes accurately and provide a proper real-time chat experience.
+
+Fix the actual engineering problems. Do not merely make the errors disappear from the screen.

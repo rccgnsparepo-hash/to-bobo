@@ -6,8 +6,8 @@
 export const AUDIO_ASSETS = {
   incomingCall: "/assets/aistudio/universfield-incoming-call-153318_bf88b340.mp3",
   outgoingRingback: "/assets/aistudio/universfield-ringtone-07-276681_26ddf9ac.mp3",
-  intro: "/assets/aistudio/47313572-intro-sound-1-269293_75ff24f3.mp3",
-  startup: "/assets/aistudio/47313572-soft-startup-sound-269291_a5219ae7.mp3",
+  intro: "/sounds/welcome-to-flick.mp3",
+  startup: "/sounds/welcome-to-flick.mp3",
   notification: "/assets/aistudio/47313572-notification-1-269296_11b70e38.mp3",
   messageNotification: "/assets/aistudio/vadim_makes_sound-modern-app-message-notification-1-614154_c2b84cc0.mp3",
   uiNotification: "/assets/aistudio/soundshelfstudio-ui-app-notification-524745_2501e29a.mp3",

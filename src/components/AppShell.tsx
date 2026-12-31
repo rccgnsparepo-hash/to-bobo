@@ -15,6 +15,7 @@ import {
   Camera,
   LayoutGrid,
   Newspaper,
+  Headphones,
 } from "lucide-react";
 import { CommandPalette } from "./CommandPalette";
 import { FlickPostModal } from "./post/FlickPostModal";
@@ -491,6 +492,21 @@ export function AppShell() {
             )}
           </Link>
 
+          {/* 2c. Flick Music */}
+          <Link
+            to="/music"
+            title="Flick Music"
+            aria-label="Flick Music"
+            className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
+              pathname.startsWith("/music")
+                ? "bg-secondary font-semibold"
+                : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
+            }`}
+          >
+            <Headphones className={`w-5 h-5 shrink-0 ${pathname.startsWith("/music") ? "text-snap" : ""}`} />
+            <span className="hidden xl:inline">Music</span>
+          </Link>
+
           {/* Classic Create button (in Studio, Create CTA lives in top bar like the reference) */}
           {!isStudio && (
             <button
@@ -816,6 +832,16 @@ export function AppShell() {
             </div>
             <div className="flex items-center gap-2.5">
               <PWAInstallButton variant="icon" />
+              <Link
+                to="/music"
+                className={`relative w-10 h-10 rounded-full grid place-items-center transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
+                  pathname.startsWith("/music") ? "bg-snap/20 text-snap" : "bg-secondary text-foreground"
+                }`}
+                aria-label="Flick Music"
+                title="Flick Music"
+              >
+                <Headphones className="w-5 h-5" />
+              </Link>
               <Link
                 to="/hub"
                 className={`relative w-10 h-10 rounded-full grid place-items-center transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${

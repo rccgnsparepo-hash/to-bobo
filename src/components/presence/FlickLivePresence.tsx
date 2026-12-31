@@ -122,15 +122,10 @@ export function FlickLivePresence({
               </div>
             )}
 
-            {/* Online soft emerald glow */}
+            {/* Online subtle dot */}
             {mode === "online" && (
               <div className="relative flex items-center justify-center" style={{ width: avatarSize, height: avatarSize }}>
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
-                <motion.span
-                  animate={{ scale: [1, 2], opacity: [0.55, 0] }}
-                  transition={{ duration: 2, repeat: Infinity, ease: "easeOut" }}
-                  className="absolute w-2.5 h-2.5 rounded-full bg-emerald-400"
-                />
+                <span className="w-2 h-2 rounded-full bg-emerald-500/80" />
               </div>
             )}
 
@@ -166,9 +161,9 @@ export function FlickLivePresence({
               className={`text-[11px] font-medium truncate ${
                 mode === "recording"
                   ? "text-rose-400"
-                  : mode === "reading" || mode === "online"
-                    ? "text-emerald-400"
-                    : "text-sky-400"
+                  : mode === "navigating"
+                    ? "text-sky-400"
+                    : "text-muted-foreground"
               }`}
             >
               {label}

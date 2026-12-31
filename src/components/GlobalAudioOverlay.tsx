@@ -66,7 +66,9 @@ export function GlobalAudioOverlay() {
                 {audio.senderName}
               </span>
               <span className="text-[10px] tabular-nums font-mono text-muted-foreground">
-                {fmt(audio.currentTime)} / {fmt(audio.duration)}
+                {audio.duration > 0 && Number.isFinite(audio.duration)
+                  ? `${fmt(audio.currentTime)} / ${fmt(Math.max(audio.duration, audio.currentTime))}`
+                  : fmt(audio.currentTime)}
               </span>
             </div>
 

@@ -74,6 +74,15 @@ function NewsWireVideoCard({
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [embedStarted, setEmbedStarted] = useState(!dataSaving);
+
+  const relativeTime = useMemo(() => {
+    const diffMin = Math.max(1, Math.floor((Date.now() - item.createdAtMs) / 60000));
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    return `${Math.floor(diffHr / 24)}d ago`;
+  }, [item.createdAtMs]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -115,7 +124,36 @@ function NewsWireVideoCard({
       className="relative h-[calc(100dvh-195px)] min-h-[460px] max-h-[820px] w-full snap-start snap-always overflow-hidden rounded-3xl bg-black border border-white/10 shadow-2xl"
     >
       {/* Video layer */}
-      {item.mediaKind === "direct" && !failed ? (
+      {item.mediaKind === "youtube_embed" ? (
+        isActive && embedStarted ? (
+          <iframe
+            src={`${item.videoUrl}${item.videoUrl.includes("?") ? "&" : "?"}autoplay=0&mute=${muted ? 1 : 0}`}
+            title={item.title}
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowFullScreen
+            className="h-full w-full border-0 bg-black"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setEmbedStarted(true)}
+            className="relative h-full w-full bg-zinc-950 flex items-center justify-center cursor-pointer group"
+            aria-label={`Play ${item.title}`}
+          >
+            {item.posterUrl && (
+              <img
+                src={item.posterUrl}
+                alt={item.title}
+                className="h-full w-full object-cover opacity-85 group-hover:opacity-100 transition"
+                loading="lazy"
+              />
+            )}
+            <span className="absolute w-16 h-16 rounded-full bg-black/70 backdrop-blur-md grid place-items-center text-white ring-1 ring-white/25 group-hover:scale-105 transition">
+              <Play className="w-7 h-7 fill-white translate-x-0.5" />
+            </span>
+          </button>
+        )
+      ) : item.mediaKind === "direct" && !failed ? (
         <video
           ref={videoRef}
           src={item.videoUrl}
@@ -177,6 +215,8 @@ function NewsWireVideoCard({
           <span>{item.origin === "flick_creator" ? "Flick Creator" : item.sourceLabel}</span>
           <span className="text-white/50">·</span>
           <span className="text-white/80">{item.category}</span>
+          <span className="text-white/50">·</span>
+          <span className="text-white/70">{relativeTime}</span>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -372,7 +412,7 @@ export function NewsWireVideoFeed() {
       if (manual) setRefreshing(true);
       else setLoading(true);
       try {
-        const list = await fetchNewsWireVideos(30);
+        const list = await fetchNewsWireVideos(30, manual);
         setAllVideos(list);
         if (list.length > 0 && !activeId) {
           setActiveId(list[0].id);
