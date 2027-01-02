@@ -63,6 +63,7 @@ public class FlickMusicForegroundService extends Service {
     private String currentTitle = "Flick Music";
     private String currentArtist = "";
     private String currentAlbum = "Flick Music";
+    private String currentLyric = "";
     private String currentArtworkUrl = "";
     private String currentDeepLinkUrl = "/music";
     private boolean currentPlaying = false;
@@ -78,6 +79,10 @@ public class FlickMusicForegroundService extends Service {
         try {
             JSONObject obj = new JSONObject(json);
             boolean isPlaying = obj.optBoolean("isPlaying", false);
+            boolean lyricOnly = obj.optBoolean("lyricOnly", false);
+            if (lyricOnly && !running) {
+                return;
+            }
             if (!running && !isPlaying) {
                 return;
             }
@@ -220,22 +225,52 @@ public class FlickMusicForegroundService extends Service {
             return START_NOT_STICKY;
         }
 
+        boolean lyricOnly = false;
         String payload = intent.getStringExtra("payload");
         if (payload != null && !payload.isEmpty()) {
             try {
                 JSONObject obj = new JSONObject(payload);
+                lyricOnly = obj.optBoolean("lyricOnly", false);
+
+                if (lyricOnly) {
+                    if (!running) {
+                        return START_NOT_STICKY;
+                    }
+                    String targetTrackId = obj.optString("trackId", currentTrackId);
+                    if (!currentTrackId.isEmpty() && targetTrackId != null && !targetTrackId.isEmpty() && !currentTrackId.equals(targetTrackId)) {
+                        return START_NOT_STICKY;
+                    }
+                    String nextLyric = sanitizeLyric(obj.optString("currentLyric", ""));
+                    if (nextLyric.equals(currentLyric)) {
+                        return START_NOT_STICKY;
+                    }
+                    currentLyric = nextLyric;
+                    if (obj.has("currentTimeMs")) {
+                        currentPositionMs = Math.max(0L, obj.optLong("currentTimeMs", currentPositionMs));
+                    }
+                    updateMediaSessionAndNotification(false, true);
+                    return START_NOT_STICKY;
+                }
+
                 String nextTrackId = obj.optString("trackId", currentTrackId);
+                String safeNextTrackId = nextTrackId != null ? nextTrackId : "";
+                boolean trackChanged = !safeNextTrackId.equals(currentTrackId);
                 String nextTitle = obj.optString("title", "Flick Music");
                 String nextArtist = obj.optString("artist", "");
                 String nextAlbum = obj.optString("album", "Flick Music");
                 String nextArtworkUrl = obj.optString("artworkUrl", "");
                 String nextDeepLink = obj.optString("deepLinkUrl", "/music");
 
-                currentTrackId = nextTrackId != null ? nextTrackId : "";
+                currentTrackId = safeNextTrackId;
                 currentTitle = (nextTitle != null && !nextTitle.isEmpty()) ? nextTitle : "Flick Music";
                 currentArtist = nextArtist != null ? nextArtist : "";
                 currentAlbum = (nextAlbum != null && !nextAlbum.isEmpty()) ? nextAlbum : "Flick Music";
                 currentDeepLinkUrl = (nextDeepLink != null && !nextDeepLink.isEmpty()) ? nextDeepLink : "/music";
+                if (obj.has("currentLyric")) {
+                    currentLyric = sanitizeLyric(obj.optString("currentLyric", ""));
+                } else if (trackChanged) {
+                    currentLyric = "";
+                }
                 currentPlaying = obj.optBoolean("isPlaying", false);
                 currentShuffle = obj.optBoolean("shuffle", false);
                 currentPositionMs = Math.max(0L, obj.optLong("currentTimeMs", 0L));
@@ -255,11 +290,24 @@ public class FlickMusicForegroundService extends Service {
             }
         }
 
-        updateMediaSessionAndNotification(!running || currentPlaying);
+        updateMediaSessionAndNotification(!running || currentPlaying, false);
         return START_NOT_STICKY;
     }
 
+    private static String sanitizeLyric(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replace('\n', ' ').replace('\r', ' ').trim();
+        if (cleaned.length() > 120) {
+            return cleaned.substring(0, 117) + "...";
+        }
+        return cleaned;
+    }
+
     private void updateMediaSessionAndNotification(boolean promoteForeground) {
+        updateMediaSessionAndNotification(promoteForeground, false);
+    }
+
+    private void updateMediaSessionAndNotification(boolean promoteForeground, boolean silentUpdate) {
         if (mediaSession == null) return;
 
         try {
@@ -270,6 +318,10 @@ public class FlickMusicForegroundService extends Service {
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
                 .putString(MediaMetadata.METADATA_KEY_ALBUM, currentAlbum)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs);
+
+            if (!currentLyric.isEmpty()) {
+                meta.putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, currentLyric);
+            }
 
             if (cachedArtworkBitmap != null && !cachedArtworkBitmap.isRecycled()) {
                 meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cachedArtworkBitmap);
@@ -312,7 +364,11 @@ public class FlickMusicForegroundService extends Service {
         if (notif == null) return;
 
         try {
-            if (!running || promoteForeground || currentPlaying) {
+            if (silentUpdate && running) {
+                if (notificationManager != null) {
+                    notificationManager.notify(MUSIC_NOTIF_ID, notif);
+                }
+            } else if (!running || promoteForeground || currentPlaying) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
                         MUSIC_NOTIF_ID,
@@ -379,12 +435,19 @@ public class FlickMusicForegroundService extends Service {
                 .setMediaSession(mediaSession.getSessionToken())
                 .setShowActionsInCompactView(1, 2, 3);
 
+            String displayContentText = !currentLyric.isEmpty()
+                ? currentLyric
+                : (currentArtist.isEmpty() ? "Flick Music" : currentArtist);
+            String displaySubText = !currentLyric.isEmpty()
+                ? (currentArtist.isEmpty() ? currentAlbum : currentArtist)
+                : currentAlbum;
+
             builder
                 .setSmallIcon(R.drawable.ic_stat_onesignal_default)
                 .setColor(Color.parseColor("#C5E863"))
                 .setContentTitle(currentTitle)
-                .setContentText(currentArtist.isEmpty() ? "Flick Music" : currentArtist)
-                .setSubText(currentAlbum)
+                .setContentText(displayContentText)
+                .setSubText(displaySubText)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setOngoing(currentPlaying)
@@ -521,6 +584,7 @@ public class FlickMusicForegroundService extends Service {
     private void shutdownService() {
         running = false;
         currentPlaying = false;
+        currentLyric = "";
         try {
             if (mediaSession != null) {
                 mediaSession.setActive(false);

@@ -15,6 +15,9 @@ import {
   CornerDownRight,
   CheckCheck,
   PhoneMissed,
+  Music2,
+  Sparkles,
+  GraduationCap,
 } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { notificationAudio } from "@/lib/notificationAudio";
@@ -55,6 +58,11 @@ export function NotchNotification() {
       const item = (e as CustomEvent).detail as NotchNotificationItem;
       if (!item) return;
 
+      // Never show legacy typing notifications in the notch/shade
+      if (item.kind === "typing" || /was typing|started typing|didn't send a message/i.test(`${item.title || ""} ${item.message || ""}`)) {
+        return;
+      }
+
       if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
       if (progressIntervalRef.current) clearInterval(progressIntervalRef.current);
 
@@ -64,21 +72,16 @@ export function NotchNotification() {
       setReplySent(false);
       setProgress(100);
 
-      const isTypingNotch = item.kind === "typing";
-
-      if (item.kind !== "typing" && (notificationAudio.isVoiceEnabled() || soundEngine.isSoundEnabled())) {
+      if (notificationAudio.isVoiceEnabled() || soundEngine.isSoundEnabled()) {
         const headlineOrContent = item.message || item.title;
         void notificationAudio.playNotificationAudio(item.kind, item.actor, undefined, headlineOrContent);
       }
 
-      if (!isTypingNotch) {
-        try {
-          if ("vibrate" in navigator) navigator.vibrate([35, 50, 35]);
-        } catch {}
-      }
+      try {
+        if ("vibrate" in navigator) navigator.vibrate([35, 50, 35]);
+      } catch {}
 
-      // Countdown timer for progress bar (shorter for transient typing alerts)
-      const totalDuration = isTypingNotch ? 3800 : 6500;
+      const totalDuration = 6500;
       const intervalMs = 100;
       const step = (intervalMs / totalDuration) * 100;
 
@@ -92,7 +95,6 @@ export function NotchNotification() {
         });
       }, intervalMs);
 
-      // Auto dismiss after 6.5s
       dismissTimerRef.current = window.setTimeout(() => {
         setCurrent(null);
       }, totalDuration);
@@ -176,7 +178,22 @@ export function NotchNotification() {
       case "call":
         return <PhoneMissed className="w-4 h-4 text-rose-400" />;
       case "news":
-        return <Radio className="w-4 h-4 text-amber-400 animate-pulse" />;
+      case "creator_update":
+      case "discover_update":
+        return <Radio className="w-4 h-4 text-amber-400" />;
+      case "music":
+      case "music_release":
+      case "music_share":
+        return <Music2 className="w-4 h-4 text-emerald-400" />;
+      case "product_update":
+      case "whats_new":
+      case "engagement":
+        return <Sparkles className="w-4 h-4 text-snap" />;
+      case "mtu_space":
+      case "alumni":
+      case "alumni_event":
+      case "alumni_opportunity":
+        return <GraduationCap className="w-4 h-4 text-sky-400" />;
       default:
         return <Bell className="w-4 h-4 text-snap" />;
     }
@@ -186,20 +203,34 @@ export function NotchNotification() {
     switch (k) {
       case "message":
         return current?.title?.includes("New Flick") ? "New Flick" : "New Chat";
-      case "typing":
-        return "Live Typing";
+      case "group_message":
+        return "Group Chat";
       case "like":
         return "New Reaction";
       case "story":
-        return "Story Mention";
+        return "Story Activity";
       case "call":
         return "Missed Call";
       case "news":
-        return "Breaking News Wire";
+      case "creator_update":
+      case "discover_update":
+        return "Discover & News";
+      case "music":
+      case "music_release":
+      case "music_share":
+        return "Flick Music";
+      case "product_update":
+      case "whats_new":
+        return "What's New";
+      case "mtu_space":
+      case "alumni":
+      case "alumni_event":
+      case "alumni_opportunity":
+        return "MTU Space";
       case "post":
         return "Timeline Activity";
       default:
-        return "Flick Push";
+        return "Flick";
     }
   };
 

@@ -2,10 +2,8 @@
  * Central push notification category policy for Flick.
  *
  * Single source of truth used by client dispatchers and notification checks.
- * All user-facing social events (direct messages, likes, comments, replies,
- * mentions, follows, stories, calls, News Wire, and account alerts) are enabled
- * for remote OS push delivery. Typing indicators stay live in-app only so they
- * never wake a locked device.
+ * Typing indicators are strictly ephemeral in-app events and NEVER delivered
+ * as push notifications, inbox events, or Android shade notifications.
  */
 
 export type PushCategory =
@@ -20,6 +18,10 @@ export type PushCategory =
   | "FRIEND_REQUEST"
   | "TYPING"
   | "CALL"
+  | "MUSIC"
+  | "UPDATES"
+  | "MTU_SPACE"
+  | "ENGAGEMENT"
   | "SYSTEM";
 
 export const PUSH_CATEGORY_CONFIG: Readonly<
@@ -32,7 +34,7 @@ export const PUSH_CATEGORY_CONFIG: Readonly<
     enabled: true,
     androidChannelId: "news_v2",
     priority: 9,
-    description: "Official News Wire bulletins and breaking updates",
+    description: "News Wire bulletins, Discover creator uploads, and breaking updates",
   },
   DIRECT_MESSAGE: {
     enabled: true,
@@ -83,16 +85,40 @@ export const PUSH_CATEGORY_CONFIG: Readonly<
     description: "New followers and friend requests",
   },
   TYPING: {
-    enabled: true,
-    androidChannelId: "typing",
-    priority: 4,
-    description: "Smart real-time typing activity alerts updated in place per chat",
+    enabled: false,
+    androidChannelId: "messages_v2",
+    priority: 0,
+    description: "Typing indicators remain strictly in-app and ephemeral (never pushed).",
   },
   CALL: {
     enabled: true,
     androidChannelId: "calls_v2",
     priority: 10,
-    description: "Incoming voice and video calls",
+    description: "Incoming and missed voice or video calls",
+  },
+  MUSIC: {
+    enabled: true,
+    androidChannelId: "music_v2",
+    priority: 6,
+    description: "New music releases and followed artist updates",
+  },
+  UPDATES: {
+    enabled: true,
+    androidChannelId: "updates_v2",
+    priority: 6,
+    description: "Major Flick feature releases and product announcements",
+  },
+  MTU_SPACE: {
+    enabled: true,
+    androidChannelId: "mtu_space_v2",
+    priority: 8,
+    description: "MTU Space, Alumni announcements, events, and mentorship updates",
+  },
+  ENGAGEMENT: {
+    enabled: true,
+    androidChannelId: "updates_v2",
+    priority: 5,
+    description: "Optional profile completion and gentle community reminders",
   },
   SYSTEM: {
     enabled: true,
@@ -154,6 +180,27 @@ export function normalizePushCategory(rawKind: string | null | undefined): PushC
     case "call_missed":
     case "call_answered":
       return "CALL";
+    case "music":
+    case "music_release":
+    case "artist_update":
+      return "MUSIC";
+    case "product_update":
+    case "feature_announcement":
+    case "app_update":
+    case "whats_new":
+      return "UPDATES";
+    case "mtu_space":
+    case "alumni":
+    case "alumni_announcement":
+    case "alumni_event":
+    case "alumni_opportunity":
+    case "alumni_reply":
+      return "MTU_SPACE";
+    case "engagement":
+    case "profile_reminder":
+    case "posting_reminder":
+    case "reengage_reminder":
+      return "ENGAGEMENT";
     default:
       return "SYSTEM";
   }

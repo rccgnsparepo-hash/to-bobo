@@ -619,7 +619,22 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void requestOneSignalPermission() {
-            runOnUiThread(() -> FlickOneSignalManager.requestPermission(true));
+            runOnUiThread(() -> FlickOneSignalManager.requestPermission(false));
+        }
+
+        @JavascriptInterface
+        public void dismissNotificationsForConversation(String conversationId) {
+            FlickOneSignalManager.dismissNotificationsForConversation(getApplicationContext(), conversationId);
+        }
+
+        @JavascriptInterface
+        public void dismissNotificationForStory(String storyId) {
+            FlickOneSignalManager.dismissNotificationForStory(getApplicationContext(), storyId);
+        }
+
+        @JavascriptInterface
+        public void dismissNotificationByEventId(String eventId) {
+            FlickOneSignalManager.dismissNotificationByEventId(getApplicationContext(), eventId);
         }
 
         @JavascriptInterface
@@ -636,9 +651,20 @@ public class MainActivity extends BridgeActivity {
             try {
                 SharedPreferences prefs = getApplicationContext().getSharedPreferences(BG_PREFS, Context.MODE_PRIVATE);
                 prefs.edit().putBoolean("userLoggedIn", false).putBoolean("ongoingStatusEnabled", false).apply();
+                FlickMessageActionReceiver.clearAuthBridge(getApplicationContext());
                 FlickSyncWorker.cancelAll(getApplicationContext());
                 runOnUiThread(() -> FaratechServices.stopSafely(getApplicationContext()));
             } catch (Throwable ignored) {}
+        }
+
+        @JavascriptInterface
+        public void syncAuthBridge(String supabaseUrl, String anonKey, String accessToken, String userId) {
+            FlickMessageActionReceiver.saveAuthBridge(getApplicationContext(), supabaseUrl, anonKey, accessToken, userId);
+        }
+
+        @JavascriptInterface
+        public void clearAuthBridge() {
+            FlickMessageActionReceiver.clearAuthBridge(getApplicationContext());
         }
 
         @JavascriptInterface

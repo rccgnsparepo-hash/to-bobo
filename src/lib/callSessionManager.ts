@@ -45,8 +45,37 @@ export type CallSessionStatus =
   | "connecting"
   | "connected"
   | "reconnecting"
+  | "declined"
+  | "missed"
+  | "cancelled"
   | "failed"
   | "ended";
+
+export interface CallDiagnosticsEvent {
+  at: number;
+  msg: string;
+}
+
+export interface CallDiagnosticsSnapshot {
+  callId: string | null;
+  status: CallSessionStatus;
+  transport: "livekit" | "p2p" | "none";
+  turnConfigured: boolean;
+  callerId: string | null;
+  recipientId: string | null;
+  signallingReady: boolean;
+  iceConnectionState: string;
+  connectionState: string;
+  localAudioTracks: number;
+  localVideoTracks: number;
+  remoteAudioTracks: number;
+  remoteVideoTracks: number;
+  reconnectAttempts: number;
+  failureReason: string | null;
+  connectedAt: number | null;
+  endedAt: number | null;
+  events: CallDiagnosticsEvent[];
+}
 
 export interface CallPeerInfo {
   id: string;
@@ -181,6 +210,38 @@ class CallSessionManager {
   private livekit: LiveKitCallController | null = null;
   private livekitActive = false;
   private livekitAttempted = false;
+  private diagEvents: CallDiagnosticsEvent[] = [];
+  private localMediaFailureReason: string | null = null;
+
+  private recordDiag(msg: string): void {
+    this.diagEvents.push({ at: Date.now(), msg });
+    if (this.diagEvents.length > 40) {
+      this.diagEvents.splice(0, this.diagEvents.length - 40);
+    }
+  }
+
+  public getDiagnostics(): CallDiagnosticsSnapshot {
+    return {
+      callId: this.snap.callId,
+      status: this.snap.status,
+      transport: this.livekitActive ? "livekit" : this.pc ? "p2p" : "none",
+      turnConfigured: hasTurnRelayConfigured(),
+      callerId: this.snap.callerId,
+      recipientId: this.snap.recipientId,
+      signallingReady: this.channelReady,
+      iceConnectionState: this.pc?.iceConnectionState || (this.livekitActive ? "livekit" : ""),
+      connectionState: this.snap.connectionState || this.pc?.connectionState || "",
+      localAudioTracks: this.localStream?.getAudioTracks().filter((t) => t.readyState === "live").length ?? 0,
+      localVideoTracks: this.localStream?.getVideoTracks().filter((t) => t.readyState === "live").length ?? 0,
+      remoteAudioTracks: this.remoteStream?.getAudioTracks().filter((t) => t.readyState === "live").length ?? 0,
+      remoteVideoTracks: this.remoteStream?.getVideoTracks().filter((t) => t.readyState === "live").length ?? 0,
+      reconnectAttempts: this.iceRestartAttempts,
+      failureReason: this.snap.failureReason || this.localMediaFailureReason,
+      connectedAt: this.snap.connectedAt,
+      endedAt: this.snap.endedAt,
+      events: [...this.diagEvents],
+    };
+  }
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -1156,7 +1217,16 @@ class CallSessionManager {
       }
     } catch (err) {
       console.warn("[CallSessionManager] Media permission error:", err);
-      toast.info("Microphone or camera permission not granted.");
+      const errName = (err as { name?: string } | null)?.name || "";
+      this.localMediaFailureReason =
+        errName === "NotAllowedError" || errName === "PermissionDeniedError"
+          ? "Microphone or camera permission denied"
+          : errName === "NotFoundError"
+            ? "No microphone or camera found on this device"
+            : "Could not access microphone or camera";
+      this.recordDiag(`media_error:${errName || "unknown"}`);
+      this.patch({ failureReason: this.localMediaFailureReason });
+      toast.error(this.localMediaFailureReason);
     }
   }
 
@@ -1192,10 +1262,16 @@ class CallSessionManager {
       })
       .on("broadcast", { event: "call:connected" }, ({ payload }) => {
         const ts = (payload as { connectedAt?: number })?.connectedAt;
-        if (this.pc && (this.pc.connectionState === "connected" || this.pc.iceConnectionState === "connected")) {
+        const p2pConnected =
+          Boolean(this.pc) &&
+          (this.pc!.connectionState === "connected" || this.pc!.iceConnectionState === "connected");
+        const livekitConnected =
+          this.livekitActive && Boolean(this.remoteStream && this.remoteStream.getTracks().length > 0);
+        if (p2pConnected || livekitConnected) {
+          this.recordDiag(`peer_call_connected:${p2pConnected ? "p2p" : "livekit"}`);
           this.markConnected(ts);
         } else if (typeof ts === "number" && this.snap.connectedAt === null) {
-          // Record authoritative timestamp only once media connects
+          // Record authoritative timestamp only once media connects locally
           this.patch({ connectedAt: ts });
         }
       })
@@ -1660,6 +1736,8 @@ class CallSessionManager {
     }
 
     if (toastText) toast(toastText);
+    this.recordDiag(`terminated:${toastText || "clean"}`);
+    this.localMediaFailureReason = null;
     this.snap = { ...INITIAL_SNAPSHOT, endReason: toastText || null };
     this.emit();
   }

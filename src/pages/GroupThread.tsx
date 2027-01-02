@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { syncReadGroup } from "@/lib/native/notificationSync";
 import { format, isToday, isYesterday } from "date-fns";
 import {
   ArrowLeft,
@@ -28,6 +29,8 @@ import { toast } from "sonner";
 import { Avatar } from "@/components/Avatar";
 import { VoiceMessage } from "@/components/VoiceMessage";
 import { FlickChatComposer } from "@/components/chat/FlickChatComposer";
+import { ChatBackground } from "@/components/chat/ChatBackground";
+import { readChatBgMode, writeChatBgMode, type ChatBgMode } from "@/lib/chat/chatBackground";
 import { FlickLivePresence } from "@/components/presence/FlickLivePresence";
 import { MessageActionMenu } from "@/components/chat/MessageActionMenu";
 import { ForwardMessageModal, type ForwardTargetMessage } from "@/components/chat/ForwardMessageModal";
@@ -37,6 +40,8 @@ import { GroupPollCard } from "@/components/chat/GroupPollCard";
 import { MusicShareCard } from "@/components/music/MusicShareCard";
 import { InlineChatMusicBar } from "@/components/music/InlineChatMusicBar";
 import { parseMusicShareMessage, stripMusicShareToken, formatMusicSharePreview } from "@/lib/music/musicShare";
+import { DiscoverChatPreviewCard } from "@/components/discover/DiscoverChatPreviewCard";
+import { parseDiscoverShareMessage, stripDiscoverShareToken } from "@/lib/discover/discoverShare";
 import {
   applyPollVote,
   encodeGroupPollMessage,
@@ -226,6 +231,11 @@ function GroupMediaBubble({
 
 export default function GroupThread() {
   const { groupId = "" } = useParams<{ groupId: string }>();
+
+  useEffect(() => {
+    if (!groupId) return;
+    void syncReadGroup(groupId);
+  }, [groupId]);
   const navigate = useNavigate();
   const { user, profile } = useAuth();
 
@@ -1070,9 +1080,10 @@ export default function GroupThread() {
   }
 
   return (
-    <div className="flex flex-col h-[100dvh] max-h-[100dvh] bg-background text-foreground overflow-hidden">
+    <div className="relative flex flex-col h-[100dvh] max-h-[100dvh] bg-background text-foreground overflow-hidden">
+      <ChatBackground mode={readChatBgMode(groupId ? `group:${groupId}` : null, null)} />
       {/* Header */}
-      <header className="shrink-0 z-20 flex items-center gap-2.5 px-3 py-2.5 border-b border-border/70 bg-card/95 backdrop-blur-xl pt-[max(0.625rem,env(safe-area-inset-top))]">
+      <header className="relative shrink-0 z-20 flex items-center gap-2.5 px-3 py-2.5 border-b border-border/70 bg-card/95 backdrop-blur-xl pt-[max(0.625rem,env(safe-area-inset-top))]">
         <button
           type="button"
           onClick={() => navigate("/messages")}
@@ -1127,6 +1138,23 @@ export default function GroupThread() {
             <span>{queuedCount} queued</span>
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => {
+            if (!groupId) return;
+            const key = `group:${groupId}`;
+            const cur: ChatBgMode = readChatBgMode(key, null);
+            const next: ChatBgMode = cur === "doodles" ? "plain" : "doodles";
+            writeChatBgMode(key, next);
+            toast.success(next === "doodles" ? "Flick Doodles active" : "Plain background active");
+            setGroup((prev) => (prev ? { ...prev } : prev));
+          }}
+          className="px-2.5 py-1 rounded-full border border-border/70 bg-secondary/60 hover:bg-secondary text-[10px] font-semibold text-foreground transition shrink-0"
+          title="Toggle Flick Doodles / Plain background"
+        >
+          {readChatBgMode(groupId ? `group:${groupId}` : null, null) === "doodles" ? "Doodles" : "Plain"}
+        </button>
 
         <button
           type="button"
@@ -1338,6 +1366,21 @@ export default function GroupThread() {
                                 />
                               );
                             }
+                            const discoverPayload = parseDiscoverShareMessage(msg.content);
+                            if (discoverPayload) {
+                              const cleanedDiscover = stripDiscoverShareToken(msg.content);
+                              return (
+                                <div className="space-y-1.5 my-1">
+                                  <DiscoverChatPreviewCard payload={discoverPayload} isSender={isMine} />
+                                  {cleanedDiscover && (
+                                    <p className="text-[14px] leading-snug whitespace-pre-wrap break-words">
+                                      {cleanedDiscover}
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            }
+
                             const musicPayload = parseMusicShareMessage(msg.content);
                             const cleaned = musicPayload ? stripMusicShareToken(msg.content) : msg.content;
                             return (

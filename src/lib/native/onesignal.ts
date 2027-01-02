@@ -224,7 +224,7 @@ export function initOneSignal(): Promise<CapacitorOneSignal | null> {
 
 /**
  * User-initiated request for Android 13+ notification permission.
- * First-run verification prompt is owned by FlickOneSignalManager's native dialog.
+ * Guarded natively inside FlickOneSignalManager so duplicate prompts never stack.
  */
 export async function requestPushPermission(): Promise<boolean> {
   const bridge = getNativeBridge();

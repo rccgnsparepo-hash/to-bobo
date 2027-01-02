@@ -30,6 +30,10 @@ import { isNotificationCategoryEnabled } from "@/lib/appPrefs";
 import { toast } from "sonner";
 import { triggerNotchNotification } from "@/lib/notchNotification";
 import { ListRowSkeleton } from "@/components/ui/flick-skeletons";
+import {
+  dismissNativeNotificationForEvent,
+  dismissNativeNotificationForUrl,
+} from "@/lib/native/notificationSync";
 
 const readPerm = (): NotificationPermission => {
   if (typeof window !== "undefined" && localStorage.getItem("flick:push-enabled") === "true") {
@@ -237,6 +241,14 @@ export function NotificationsInbox({ open, onClose }: { open: boolean; onClose: 
     if (!ids.length) return;
     const now = new Date().toISOString();
     if (user) saveReadCache(user.id, ids);
+    const matchedItems = items.filter((x) => ids.includes(x.id));
+    for (const item of matchedItems) {
+      dismissNativeNotificationForUrl(item.url);
+      const dedupeId = (item.data as Record<string, unknown> | null | undefined)?.dedupe_id;
+      if (typeof dedupeId === "string" && dedupeId) {
+        dismissNativeNotificationForEvent(dedupeId);
+      }
+    }
     setItems((xs) =>
       xs.map((x) => (ids.includes(x.id) ? { ...x, read_at: x.read_at || now } : x)),
     );

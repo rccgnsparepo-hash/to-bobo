@@ -55,6 +55,7 @@ public final class FlickOtaManager {
     private static final String KEY_BAD_BUILD_ID = "bad_build_id";
     private static final String KEY_BOOT_ATTEMPTS = "boot_attempts";
     private static final String KEY_LAST_ERROR = "last_error";
+    private static final String KEY_CAPGO_MIGRATED = "capgo_migrated_v1";
 
     private static final long MAX_OTA_ZIP_BYTES = 40L * 1024L * 1024L;
     private static final long MAX_EXTRACTED_FILE_BYTES = 25L * 1024L * 1024L;
@@ -82,118 +83,42 @@ public final class FlickOtaManager {
     private FlickOtaManager() {}
 
     /**
-     * Must be called in MainActivity.onCreate() BEFORE super.onCreate(savedInstanceState)
-     * so Capacitor Bridge loads the promoted/healthy OTA bundle (or rolls back) on frame 1.
+     * Called in MainActivity.onCreate() BEFORE super.onCreate(savedInstanceState).
+     * Performs a ONE-TIME cleanup of any legacy pre-Capgo custom OTA bundle path so
+     * @capgo/capacitor-updater has exclusive, conflict-free ownership of CAP_SERVER_PATH.
      */
     public static void prepareBootBundle(Context context) {
         try {
             Context appCtx = context.getApplicationContext();
             SharedPreferences prefs = appCtx.getSharedPreferences(OTA_PREFS, Context.MODE_PRIVATE);
+            if (prefs.getBoolean(KEY_CAPGO_MIGRATED, false)) {
+                return;
+            }
+            // Clear legacy custom OTA directory & server path override exactly once on upgrade
+            clearCapacitorServerPath(appCtx);
+            deleteDirSafe(new File(appCtx.getFilesDir(), "flick_ota"));
             long currentBinaryCode = getInstalledVersionCode(appCtx);
-            long savedBinaryCode = prefs.getLong(KEY_BINARY_CODE, -1L);
-
-            // If a newer native APK binary was installed, drop stale OTA bundles cleanly
-            if (savedBinaryCode != currentBinaryCode) {
-                clearCapacitorServerPath(appCtx);
-                deleteDirSafe(new File(appCtx.getFilesDir(), "flick_ota"));
-                prefs.edit()
-                    .putLong(KEY_BINARY_CODE, currentBinaryCode)
-                    .remove(KEY_ACTIVE_BUILD_ID)
-                    .remove(KEY_ACTIVE_VERSION)
-                    .remove(KEY_ACTIVE_PATH)
-                    .remove(KEY_STAGED_BUILD_ID)
-                    .remove(KEY_STAGED_VERSION)
-                    .remove(KEY_STAGED_PATH)
-                    .remove(KEY_BAD_BUILD_ID)
-                    .putInt(KEY_BOOT_ATTEMPTS, 0)
-                    .remove(KEY_LAST_ERROR)
-                    .commit();
-                return;
-            }
-
-            // Promote any verified staged OTA bundle before Capacitor reads CAP_SERVER_PATH
-            String stagedPath = prefs.getString(KEY_STAGED_PATH, null);
-            String stagedBuild = prefs.getString(KEY_STAGED_BUILD_ID, null);
-            String stagedVersion = prefs.getString(KEY_STAGED_VERSION, null);
-            if (isValidBundleDir(stagedPath) && stagedBuild != null && !stagedBuild.isEmpty()) {
-                setCapacitorServerPath(appCtx, stagedPath);
-                prefs.edit()
-                    .putString(KEY_ACTIVE_PATH, stagedPath)
-                    .putString(KEY_ACTIVE_BUILD_ID, stagedBuild)
-                    .putString(KEY_ACTIVE_VERSION, stagedVersion != null ? stagedVersion : "")
-                    .remove(KEY_STAGED_PATH)
-                    .remove(KEY_STAGED_BUILD_ID)
-                    .remove(KEY_STAGED_VERSION)
-                    .putInt(KEY_BOOT_ATTEMPTS, 1)
-                    .remove(KEY_LAST_ERROR)
-                    .commit();
-                return;
-            }
-
-            // Check active OTA bundle health & rollback if it failed to boot twice
-            String activePath = prefs.getString(KEY_ACTIVE_PATH, null);
-            String activeBuild = prefs.getString(KEY_ACTIVE_BUILD_ID, null);
-            if (activePath != null && !activePath.isEmpty()) {
-                if (!isValidBundleDir(activePath)) {
-                    clearCapacitorServerPath(appCtx);
-                    prefs.edit()
-                        .remove(KEY_ACTIVE_PATH)
-                        .remove(KEY_ACTIVE_BUILD_ID)
-                        .remove(KEY_ACTIVE_VERSION)
-                        .putInt(KEY_BOOT_ATTEMPTS, 0)
-                        .putString(KEY_LAST_ERROR, "OTA bundle missing on disk; reverted to built-in UI.")
-                        .commit();
-                    return;
-                }
-
-                int attempts = prefs.getInt(KEY_BOOT_ATTEMPTS, 0);
-                if (attempts >= MAX_BOOT_ATTEMPTS_BEFORE_ROLLBACK) {
-                    clearCapacitorServerPath(appCtx);
-                    prefs.edit()
-                        .putString(KEY_BAD_BUILD_ID, activeBuild != null ? activeBuild : "")
-                        .remove(KEY_ACTIVE_PATH)
-                        .remove(KEY_ACTIVE_BUILD_ID)
-                        .remove(KEY_ACTIVE_VERSION)
-                        .putInt(KEY_BOOT_ATTEMPTS, 0)
-                        .putString(KEY_LAST_ERROR, "Rolled back unstable OTA bundle to built-in UI.")
-                        .commit();
-                    return;
-                }
-
-                setCapacitorServerPath(appCtx, activePath);
-                prefs.edit().putInt(KEY_BOOT_ATTEMPTS, attempts + 1).commit();
-            }
+            prefs.edit()
+                .putBoolean(KEY_CAPGO_MIGRATED, true)
+                .putLong(KEY_BINARY_CODE, currentBinaryCode)
+                .remove(KEY_ACTIVE_BUILD_ID)
+                .remove(KEY_ACTIVE_VERSION)
+                .remove(KEY_ACTIVE_PATH)
+                .remove(KEY_STAGED_BUILD_ID)
+                .remove(KEY_STAGED_VERSION)
+                .remove(KEY_STAGED_PATH)
+                .remove(KEY_BAD_BUILD_ID)
+                .putInt(KEY_BOOT_ATTEMPTS, 0)
+                .remove(KEY_LAST_ERROR)
+                .commit();
         } catch (Throwable ignored) {}
     }
 
     /**
-     * Called by JS shortly after React finishes booting to confirm the active OTA bundle works.
+     * Legacy no-op: Capgo manages bundle health confirmation via CapacitorUpdater.notifyAppReady().
      */
     public static void confirmHealthy(Context context) {
-        try {
-            Context appCtx = context.getApplicationContext();
-            SharedPreferences prefs = appCtx.getSharedPreferences(OTA_PREFS, Context.MODE_PRIVATE);
-            prefs.edit().putInt(KEY_BOOT_ATTEMPTS, 0).commit();
-
-            final String activePath = prefs.getString(KEY_ACTIVE_PATH, "");
-            final String stagedPath = prefs.getString(KEY_STAGED_PATH, "");
-            EXECUTOR.execute(() -> {
-                try {
-                    File bundlesRoot = new File(appCtx.getFilesDir(), "flick_ota/bundles");
-                    File[] children = bundlesRoot.listFiles();
-                    if (children != null) {
-                        String activeCanon = activePath != null && !activePath.isEmpty() ? new File(activePath).getCanonicalPath() : "";
-                        String stagedCanon = stagedPath != null && !stagedPath.isEmpty() ? new File(stagedPath).getCanonicalPath() : "";
-                        for (File child : children) {
-                            String cPath = child.getCanonicalPath();
-                            if (!cPath.equals(activeCanon) && !cPath.equals(stagedCanon)) {
-                                deleteDirSafe(child);
-                            }
-                        }
-                    }
-                } catch (Throwable ignored) {}
-            });
-        } catch (Throwable ignored) {}
+        // Intentionally delegated to @capgo/capacitor-updater
     }
 
     public static JSONObject getNativeInfoJson(Context context) {
@@ -201,25 +126,28 @@ public final class FlickOtaManager {
         try {
             Context appCtx = context.getApplicationContext();
             SharedPreferences prefs = appCtx.getSharedPreferences(OTA_PREFS, Context.MODE_PRIVATE);
-            String activePath = prefs.getString(KEY_ACTIVE_PATH, "");
-            boolean usingOta = isValidBundleDir(activePath);
             out.put("available", true);
+            out.put("capgoManaged", true);
             out.put("versionCode", getInstalledVersionCode(appCtx));
             out.put("versionName", getInstalledVersionName(appCtx));
-            out.put("activeOtaBuildId", usingOta ? prefs.getString(KEY_ACTIVE_BUILD_ID, "") : "");
-            out.put("activeOtaVersion", usingOta ? prefs.getString(KEY_ACTIVE_VERSION, "") : "");
-            out.put("stagedOtaBuildId", prefs.getString(KEY_STAGED_BUILD_ID, ""));
-            out.put("stagedOtaVersion", prefs.getString(KEY_STAGED_VERSION, ""));
-            out.put("badOtaBuildId", prefs.getString(KEY_BAD_BUILD_ID, ""));
-            out.put("usingOtaBundle", usingOta);
+            out.put("activeOtaBuildId", "");
+            out.put("activeOtaVersion", "");
+            out.put("stagedOtaBuildId", "");
+            out.put("stagedOtaVersion", "");
+            out.put("badOtaBuildId", "");
+            out.put("usingOtaBundle", false);
             out.put("canRequestInstalls", canRequestPackageInstalls(appCtx));
-            out.put("otaDownloading", OTA_DOWNLOADING.get());
+            out.put("otaDownloading", false);
             out.put("apkDownloading", APK_DOWNLOADING.get());
             out.put("lastError", prefs.getString(KEY_LAST_ERROR, ""));
         } catch (Throwable ignored) {}
         return out;
     }
 
+    /**
+     * Legacy web OTA zip flow is retired in favor of @capgo/capacitor-updater.
+     * Kept as a safe no-op for backward compatibility with older bridge signatures.
+     */
     public static void downloadAndStageOta(
         Context context,
         String rawUrl,
@@ -228,160 +156,15 @@ public final class FlickOtaManager {
         String version,
         ProgressCallback callback
     ) {
-        Context appCtx = context.getApplicationContext();
-        String safeBuild = sanitizeId(buildId);
-        String safeVersion = version != null ? version.trim() : "";
-        String normSha = normalizeSha256(expectedSha256);
-
-        if (safeBuild.isEmpty()) {
-            emit(callback, "error", 0, 0, 0, buildId, safeVersion, "Missing OTA build ID.");
-            return;
-        }
-        if (normSha == null) {
-            emit(callback, "error", 0, 0, 0, safeBuild, safeVersion, "Missing valid SHA-256 checksum for OTA bundle.");
-            return;
-        }
-        if (!isAllowedHttpsUrl(rawUrl)) {
-            emit(callback, "error", 0, 0, 0, safeBuild, safeVersion, "Blocked untrusted OTA download URL.");
-            return;
-        }
-        if (!OTA_DOWNLOADING.compareAndSet(false, true)) {
-            emit(callback, "busy", 0, 0, 0, safeBuild, safeVersion, "An OTA download is already in progress.");
-            return;
-        }
-
-        EXECUTOR.execute(() -> {
-            File zipFile = null;
-            File extractTempDir = null;
-            try {
-                SharedPreferences prefs = appCtx.getSharedPreferences(OTA_PREFS, Context.MODE_PRIVATE);
-                String activeBuild = prefs.getString(KEY_ACTIVE_BUILD_ID, "");
-                String activePath = prefs.getString(KEY_ACTIVE_PATH, "");
-                if (safeBuild.equals(activeBuild) && isValidBundleDir(activePath)) {
-                    emit(callback, "ready", 100, 0, 0, safeBuild, safeVersion, "");
-                    return;
-                }
-                String stagedBuild = prefs.getString(KEY_STAGED_BUILD_ID, "");
-                String stagedPath = prefs.getString(KEY_STAGED_PATH, "");
-                if (safeBuild.equals(stagedBuild) && isValidBundleDir(stagedPath)) {
-                    emit(callback, "ready", 100, 0, 0, safeBuild, safeVersion, "");
-                    return;
-                }
-
-                File updatesCacheDir = new File(appCtx.getCacheDir(), "updates");
-                if (!updatesCacheDir.exists()) updatesCacheDir.mkdirs();
-                zipFile = new File(updatesCacheDir, "ota-" + safeBuild + ".zip");
-
-                emit(callback, "downloading", 0, 0, 0, safeBuild, safeVersion, "");
-                downloadHttpsFile(rawUrl, zipFile, MAX_OTA_ZIP_BYTES, (pct, downloaded, total) ->
-                    emit(callback, "downloading", pct, downloaded, total, safeBuild, safeVersion, "")
-                );
-
-                emit(callback, "verifying", 100, zipFile.length(), zipFile.length(), safeBuild, safeVersion, "");
-                String actualSha = computeSha256(zipFile);
-                if (!normSha.equalsIgnoreCase(actualSha)) {
-                    throw new SecurityException("OTA checksum mismatch.");
-                }
-
-                emit(callback, "extracting", 100, zipFile.length(), zipFile.length(), safeBuild, safeVersion, "");
-                File bundlesRoot = new File(appCtx.getFilesDir(), "flick_ota/bundles");
-                if (!bundlesRoot.exists()) bundlesRoot.mkdirs();
-                File finalDir = new File(bundlesRoot, safeBuild);
-                extractTempDir = new File(bundlesRoot, safeBuild + "_tmp_" + System.currentTimeMillis());
-                if (!extractTempDir.mkdirs()) {
-                    throw new IOException("Could not create OTA staging directory.");
-                }
-
-                unzipSafely(zipFile, extractTempDir);
-                if (!isValidBundleDir(extractTempDir.getAbsolutePath())) {
-                    throw new IOException("OTA bundle is missing index.html.");
-                }
-
-                if (finalDir.exists()) deleteDirSafe(finalDir);
-                if (!extractTempDir.renameTo(finalDir)) {
-                    throw new IOException("Could not finalize OTA bundle directory.");
-                }
-                extractTempDir = null;
-
-                prefs.edit()
-                    .putString(KEY_STAGED_BUILD_ID, safeBuild)
-                    .putString(KEY_STAGED_VERSION, safeVersion)
-                    .putString(KEY_STAGED_PATH, finalDir.getAbsolutePath())
-                    .remove(KEY_LAST_ERROR)
-                    .apply();
-
-                emit(callback, "ready", 100, zipFile.length(), zipFile.length(), safeBuild, safeVersion, "");
-            } catch (Throwable err) {
-                String msg = err.getMessage() != null ? err.getMessage() : "OTA update failed.";
-                try {
-                    appCtx.getSharedPreferences(OTA_PREFS, Context.MODE_PRIVATE)
-                        .edit().putString(KEY_LAST_ERROR, msg).apply();
-                } catch (Throwable ignored) {}
-                emit(callback, "error", 0, 0, 0, safeBuild, safeVersion, msg);
-            } finally {
-                if (zipFile != null && zipFile.exists()) {
-                    try { zipFile.delete(); } catch (Throwable ignored) {}
-                }
-                if (extractTempDir != null && extractTempDir.exists()) {
-                    deleteDirSafe(extractTempDir);
-                }
-                OTA_DOWNLOADING.set(false);
-            }
-        });
+        emit(callback, "error", 0, 0, 0, buildId != null ? buildId : "", version != null ? version : "", "Live web updates are managed by Capgo.");
     }
 
     public static boolean applyStagedOtaNow(Bridge bridge, Context context) {
-        try {
-            Context appCtx = context.getApplicationContext();
-            SharedPreferences prefs = appCtx.getSharedPreferences(OTA_PREFS, Context.MODE_PRIVATE);
-            String stagedPath = prefs.getString(KEY_STAGED_PATH, null);
-            String stagedBuild = prefs.getString(KEY_STAGED_BUILD_ID, null);
-            String stagedVersion = prefs.getString(KEY_STAGED_VERSION, null);
-            if (!isValidBundleDir(stagedPath) || stagedBuild == null || stagedBuild.isEmpty()) {
-                return false;
-            }
-            setCapacitorServerPath(appCtx, stagedPath);
-            prefs.edit()
-                .putString(KEY_ACTIVE_PATH, stagedPath)
-                .putString(KEY_ACTIVE_BUILD_ID, stagedBuild)
-                .putString(KEY_ACTIVE_VERSION, stagedVersion != null ? stagedVersion : "")
-                .remove(KEY_STAGED_PATH)
-                .remove(KEY_STAGED_BUILD_ID)
-                .remove(KEY_STAGED_VERSION)
-                .putInt(KEY_BOOT_ATTEMPTS, 1)
-                .remove(KEY_LAST_ERROR)
-                .commit();
-            if (bridge != null) {
-                bridge.setServerBasePath(stagedPath);
-            }
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return false;
     }
 
     public static boolean resetToBundledAssets(Bridge bridge, Context context) {
-        try {
-            Context appCtx = context.getApplicationContext();
-            clearCapacitorServerPath(appCtx);
-            SharedPreferences prefs = appCtx.getSharedPreferences(OTA_PREFS, Context.MODE_PRIVATE);
-            prefs.edit()
-                .remove(KEY_ACTIVE_PATH)
-                .remove(KEY_ACTIVE_BUILD_ID)
-                .remove(KEY_ACTIVE_VERSION)
-                .remove(KEY_STAGED_PATH)
-                .remove(KEY_STAGED_BUILD_ID)
-                .remove(KEY_STAGED_VERSION)
-                .putInt(KEY_BOOT_ATTEMPTS, 0)
-                .remove(KEY_LAST_ERROR)
-                .commit();
-            if (bridge != null) {
-                bridge.setServerAssetPath(Bridge.DEFAULT_WEB_ASSET_DIR);
-            }
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return false;
     }
 
     public static boolean canRequestPackageInstalls(Context context) {

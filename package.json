@@ -17,6 +17,10 @@
     "format": "prettier --write .",
     "build:android": "npm run build && npx cap sync android && cd android && ./gradlew assembleDebug",
     "build:win": "npm run build && electron-builder --win",
+    "capgo:sync": "npm run build && npx cap sync android",
+    "capgo:upload:dev": "npx @capgo/cli@latest bundle upload --channel development --tus --delta --version-exists-ok",
+    "capgo:upload:testing": "npx @capgo/cli@latest bundle upload --channel testing --tus --delta --version-exists-ok",
+    "capgo:upload:prod": "npx @capgo/cli@latest bundle upload --channel production --tus --delta --version-exists-ok",
     "electron:start": "electron ."
   },
   "dependencies": {
@@ -26,6 +30,7 @@
     "@capacitor/haptics": "^8.0.2",
     "@capacitor/local-notifications": "^8.2.0",
     "@capacitor/network": "^8.0.1",
+    "@capgo/capacitor-updater": "8.54.17",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^2.31.0",
     "@hookform/resolvers": "^5.2.2",

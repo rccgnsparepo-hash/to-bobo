@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -25,6 +25,12 @@ import {
   ShareMusicModal,
 } from "@/components/music/MusicOverlays";
 import { formatTrackDuration } from "@/lib/music/audiusClient";
+import {
+  fetchLyricsForTrack,
+  parseLrcTimestampedLyrics,
+  type LyricLine,
+} from "@/lib/music/lrclibClient";
+import { syncNativeMusicLyricLine } from "@/lib/music/musicNotifications";
 import {
   syncMusicLibraryFromCloud,
   toggleLikeTrack,
@@ -80,6 +86,82 @@ export function GlobalMusicPlayerHost() {
   const [sharePayload, setSharePayload] = useState<MusicSharePayload | null>(null);
   const [expandedIsland, setExpandedIsland] = useState(false);
 
+  const syncedLinesRef = useRef<{ trackId: string; lines: LyricLine[] }>({
+    trackId: "",
+    lines: [],
+  });
+  const lastLockScreenLyricRef = useRef<string>("");
+
+  const activeTrackId = player.currentTrack?.id || "";
+
+  // Fetch & cache LRCLIB synced lyrics once per track for silent Android lock-screen display
+  useEffect(() => {
+    const activeTrack = player.currentTrack;
+    syncedLinesRef.current = { trackId: activeTrack?.id || "", lines: [] };
+    lastLockScreenLyricRef.current = "";
+
+    if (!activeTrack) {
+      syncNativeMusicLyricLine(null, false, "");
+      return;
+    }
+
+    syncNativeMusicLyricLine(activeTrack, player.isPlaying, "");
+
+    const controller = new AbortController();
+    void fetchLyricsForTrack(activeTrack, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (!res || res.instrumental || !res.syncedLyrics) {
+          syncedLinesRef.current = { trackId: activeTrack.id, lines: [] };
+          return;
+        }
+        const parsed = parseLrcTimestampedLyrics(res.syncedLyrics).filter((l) => l.text.length > 0);
+        syncedLinesRef.current = { trackId: activeTrack.id, lines: parsed };
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          syncedLinesRef.current = { trackId: activeTrack.id, lines: [] };
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTrackId]);
+
+  // Silently push only active-line changes to the native Android MediaSession card
+  useEffect(() => {
+    const activeTrack = player.currentTrack;
+    if (!activeTrack) return;
+
+    if (!player.isPlaying) {
+      if (lastLockScreenLyricRef.current !== "") {
+        lastLockScreenLyricRef.current = "";
+        syncNativeMusicLyricLine(activeTrack, false, "", player.currentTime);
+      }
+      return;
+    }
+
+    const cache = syncedLinesRef.current;
+    if (cache.trackId !== activeTrack.id || cache.lines.length === 0) return;
+
+    const pos = Math.max(0, player.currentTime || 0);
+    let activeText = "";
+    for (let i = 0; i < cache.lines.length; i += 1) {
+      if (cache.lines[i].timeSec <= pos + 0.15) {
+        activeText = cache.lines[i].text;
+      } else {
+        break;
+      }
+    }
+
+    if (activeText !== lastLockScreenLyricRef.current) {
+      lastLockScreenLyricRef.current = activeText;
+      syncNativeMusicLyricLine(activeTrack, true, activeText, pos);
+    }
+  }, [activeTrackId, player.currentTrack, player.isPlaying, player.currentTime]);
+
   useEffect(() => {
     if (user?.id) {
       void syncMusicLibraryFromCloud(user.id);
@@ -109,23 +191,30 @@ export function GlobalMusicPlayerHost() {
     };
   }, [navigate]);
 
-  // Collapse island cleanly on route changes into /music
+  const lowerPath = pathname.toLowerCase();
+  const isMusicRoute = lowerPath.startsWith("/music");
+  const isChatRoute =
+    lowerPath.startsWith("/messages") ||
+    lowerPath.startsWith("/group") ||
+    lowerPath.includes("/chat") ||
+    lowerPath.includes("/thread") ||
+    lowerPath.startsWith("/calls");
+
+  // Collapse island cleanly on route changes into /music, chats, or screens with the inline bar
   useEffect(() => {
-    if (pathname.startsWith("/music")) {
+    if (pathname.startsWith("/music") || isChatRoute) {
       setExpandedIsland(false);
     }
-  }, [pathname]);
+  }, [pathname, isChatRoute]);
 
   if (!session) return null;
 
   const track = player.currentTrack;
-  const lowerPath = pathname.toLowerCase();
-  const isMusicRoute = lowerPath.startsWith("/music");
-  const isChatRoute = lowerPath.startsWith("/messages") || /^\/groups\/.+/.test(lowerPath);
   const hasAppShellInlineBar =
     lowerPath === "/" ||
     lowerPath.startsWith("/explore") ||
     lowerPath.startsWith("/hub") ||
+    lowerPath.startsWith("/discover") ||
     lowerPath.startsWith("/news") ||
     lowerPath.startsWith("/profile") ||
     lowerPath.startsWith("/u/") ||

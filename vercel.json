@@ -60,6 +60,7 @@
     { "source": "/api/notify/health", "destination": "/api/notify?__subpath=health" },
     { "source": "/api/gemini/:path*", "destination": "/api/gemini?__subpath=:path*" },
     { "source": "/api/presence/:path*", "destination": "/api/presence?__subpath=:path*" },
+    { "source": "/api/discover/:path*", "destination": "/api/discover?__subpath=:path*" },
     { "source": "/((?!api/.*|ota/.*|version\\.json$).*)", "destination": "/index.html" }
   ]
 }

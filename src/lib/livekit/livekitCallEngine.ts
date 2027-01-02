@@ -467,13 +467,14 @@ export class LiveKitCallController {
       if (connState === ConnectionState.Connected) {
         if (room.remoteParticipants.size > 0) {
           this.remoteJoinedOnce = true;
+          if (this.connectedOnce) {
+            opts.onReconnected();
+          } else {
+            this.connectedOnce = true;
+            opts.onConnected();
+          }
         }
-        if (this.connectedOnce) {
-          opts.onReconnected();
-        } else {
-          this.connectedOnce = true;
-          opts.onConnected();
-        }
+        // If remoteParticipants.size === 0, stay in "connecting" until ParticipantConnected or TrackSubscribed!
       } else if (connState === ConnectionState.Reconnecting) {
         opts.onReconnecting();
       } else if (connState === ConnectionState.Disconnected) {
@@ -500,6 +501,10 @@ export class LiveKitCallController {
           this.remoteStream.addTrack(track.mediaStreamTrack);
         }
         opts.onRemoteStream(this.remoteStream);
+      }
+      if (!this.connectedOnce && room.state === ConnectionState.Connected) {
+        this.connectedOnce = true;
+        opts.onConnected();
       }
       this.emitPeerMediaState(opts);
     });
@@ -555,7 +560,11 @@ export class LiveKitCallController {
     }
     this.emitLocalStream(opts);
 
-    if (room.state === ConnectionState.Connected && !this.connectedOnce) {
+    if (
+      room.state === ConnectionState.Connected &&
+      room.remoteParticipants.size > 0 &&
+      !this.connectedOnce
+    ) {
       this.connectedOnce = true;
       opts.onConnected();
     }

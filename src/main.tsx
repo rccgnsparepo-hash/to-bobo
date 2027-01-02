@@ -6,13 +6,16 @@ import { registerAppSW } from "./pwa/registerSW";
 import { initThemeMode } from "./lib/themeMode";
 import { isNativePlatform } from "./lib/native/platform";
 import { initOneSignal } from "./lib/native/onesignal";
+import { initCapgoUpdater, notifyCapgoAppReadyEarly } from "./lib/updates/capgoUpdater";
 
 initThemeMode();
 
-// Initialize OneSignal Capacitor listeners once at startup (Android native SDK
-// already initializes earlier in FlickApplication.onCreate()).
+// CRITICAL Capgo rollback guard: notify native plugin as early as possible on startup
+// before network calls or heavy initialization.
 if (isNativePlatform()) {
+  notifyCapgoAppReadyEarly();
   void initOneSignal();
+  initCapgoUpdater();
 }
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

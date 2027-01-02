@@ -1,47 +1,51 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AnimatePresence } from "framer-motion";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { Toaster } from "@/components/ui/sonner";
 import { AppShell } from "@/components/AppShell";
 import { PageTransition } from "@/components/PageTransition";
+import { lazyWithRetry } from "@/lib/lazyWithRetry";
 
-const ExplorePage = lazy(() => import("@/pages/Explore"));
+const ExplorePage = lazyWithRetry(() => import("@/pages/Explore"), "Explore");
 import HubPage from "@/pages/Hub";
 import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
-const PrivacyCenterPage = lazy(() => import("@/pages/PrivacyCenter"));
-const BookmarksPage = lazy(() => import("@/pages/Bookmarks"));
-const AdminModerationPage = lazy(() => import("@/pages/AdminModerationPage"));
-const AnonymousPage = lazy(() => import("@/pages/Anonymous"));
-const AboutCreatorPage = lazy(() => import("@/pages/AboutCreator"));
-const CameraPage = lazy(() => import("@/pages/Camera"));
-const MessagesPage = lazy(() => import("@/pages/Messages"));
-const ThreadPage = lazy(() => import("@/pages/Thread"));
-const GroupThreadPage = lazy(() => import("@/pages/GroupThread"));
-const ProfilePage = lazy(() => import("@/pages/Profile"));
-const StoryComposerPage = lazy(() => import("@/pages/StoryComposer"));
-const ChallengesPage = lazy(() => import("@/pages/Challenges"));
-const SpacePage = lazy(() => import("@/pages/Space"));
-const FlickGamesPage = lazy(() => import("@/pages/FlickGames"));
-const NewsWirePage = lazy(() => import("@/pages/NewsWire"));
-const NewsReaderPage = lazy(() => import("@/pages/NewsReader"));
-const UserProfilePage = lazy(() => import("@/pages/UserProfile"));
-const VerificationPage = lazy(() => import("@/pages/Verification"));
-const CreatorInsightsPage = lazy(() => import("@/pages/CreatorInsights"));
-const PostDetailPage = lazy(() => import("@/pages/PostDetail"));
-const OAuthConsentPage = lazy(() => import("@/pages/OAuthConsent"));
-const MusicShellPage = lazy(() =>
-  import("@/components/music/MusicShell").then((m) => ({ default: m.MusicShell })),
+const PrivacyCenterPage = lazyWithRetry(() => import("@/pages/PrivacyCenter"), "PrivacyCenter");
+const NotificationSettingsPage = lazyWithRetry(() => import("@/pages/NotificationSettings"), "NotificationSettings");
+const WhatsNewPage = lazyWithRetry(() => import("@/pages/WhatsNew"), "WhatsNew");
+const BookmarksPage = lazyWithRetry(() => import("@/pages/Bookmarks"), "Bookmarks");
+const AdminModerationPage = lazyWithRetry(() => import("@/pages/AdminModerationPage"), "AdminModerationPage");
+const AnonymousPage = lazyWithRetry(() => import("@/pages/Anonymous"), "Anonymous");
+const AboutCreatorPage = lazyWithRetry(() => import("@/pages/AboutCreator"), "AboutCreator");
+const CameraPage = lazyWithRetry(() => import("@/pages/Camera"), "Camera");
+const MessagesPage = lazyWithRetry(() => import("@/pages/Messages"), "Messages");
+const ThreadPage = lazyWithRetry(() => import("@/pages/Thread"), "Thread");
+const GroupThreadPage = lazyWithRetry(() => import("@/pages/GroupThread"), "GroupThread");
+const ProfilePage = lazyWithRetry(() => import("@/pages/Profile"), "Profile");
+const StoryComposerPage = lazyWithRetry(() => import("@/pages/StoryComposer"), "StoryComposer");
+const ChallengesPage = lazyWithRetry(() => import("@/pages/Challenges"), "Challenges");
+const SpacePage = lazyWithRetry(() => import("@/pages/Space"), "Space");
+const FlickGamesPage = lazyWithRetry(() => import("@/pages/FlickGames"), "FlickGames");
+const DiscoverPage = lazyWithRetry(() => import("@/pages/Discover"), "Discover");
+const NewsReaderPage = lazyWithRetry(() => import("@/pages/NewsReader"), "NewsReader");
+const UserProfilePage = lazyWithRetry(() => import("@/pages/UserProfile"), "UserProfile");
+const VerificationPage = lazyWithRetry(() => import("@/pages/Verification"), "Verification");
+const CreatorInsightsPage = lazyWithRetry(() => import("@/pages/CreatorInsights"), "CreatorInsights");
+const PostDetailPage = lazyWithRetry(() => import("@/pages/PostDetail"), "PostDetail");
+const OAuthConsentPage = lazyWithRetry(() => import("@/pages/OAuthConsent"), "OAuthConsent");
+const MusicShellPage = lazyWithRetry(
+  () => import("@/components/music/MusicShell").then((m) => ({ default: m.MusicShell })),
+  "MusicShell",
 );
-const MusicHomePage = lazy(() => import("@/pages/music/MusicHome"));
-const MusicSearchPage = lazy(() => import("@/pages/music/MusicSearch"));
-const MusicExplorePage = lazy(() => import("@/pages/music/MusicExplore"));
-const MusicLibraryPage = lazy(() => import("@/pages/music/MusicLibrary"));
-const MusicRoomsPage = lazy(() => import("@/pages/music/MusicRooms"));
-const MusicArtistPage = lazy(() => import("@/pages/music/MusicArtist"));
-const MusicTrackPage = lazy(() => import("@/pages/music/MusicTrack"));
-const MusicPlaylistPage = lazy(() => import("@/pages/music/MusicPlaylist"));
+const MusicHomePage = lazyWithRetry(() => import("@/pages/music/MusicHome"), "MusicHome");
+const MusicSearchPage = lazyWithRetry(() => import("@/pages/music/MusicSearch"), "MusicSearch");
+const MusicExplorePage = lazyWithRetry(() => import("@/pages/music/MusicExplore"), "MusicExplore");
+const MusicLibraryPage = lazyWithRetry(() => import("@/pages/music/MusicLibrary"), "MusicLibrary");
+const MusicRoomsPage = lazyWithRetry(() => import("@/pages/music/MusicRooms"), "MusicRooms");
+const MusicArtistPage = lazyWithRetry(() => import("@/pages/music/MusicArtist"), "MusicArtist");
+const MusicTrackPage = lazyWithRetry(() => import("@/pages/music/MusicTrack"), "MusicTrack");
+const MusicPlaylistPage = lazyWithRetry(() => import("@/pages/music/MusicPlaylist"), "MusicPlaylist");
 import HomePage from "@/pages/Home";
 import AuthPage from "@/pages/Auth";
 import IntroPage from "@/pages/Intro";
@@ -201,6 +205,23 @@ function AnimatedRoutes() {
               </PageTransition>
             }
           />
+          <Route
+            path="/settings/notifications"
+            element={
+              <PageTransition>
+                <NotificationSettingsPage />
+              </PageTransition>
+            }
+          />
+          <Route path="/notifications/settings" element={<Navigate to="/settings/notifications" replace />} />
+          <Route
+            path="/whats-new"
+            element={
+              <PageTransition>
+                <WhatsNewPage />
+              </PageTransition>
+            }
+          />
           <Route path="/privacy" element={<Navigate to="/settings/privacy" replace />} />
           <Route
             path="/bookmarks"
@@ -220,10 +241,18 @@ function AnimatedRoutes() {
           />
           <Route path="/me" element={<Navigate to="/profile" replace />} />
           <Route
+            path="/discover"
+            element={
+              <PageTransition>
+                <DiscoverPage />
+              </PageTransition>
+            }
+          />
+          <Route
             path="/news"
             element={
               <PageTransition>
-                <NewsWirePage />
+                <DiscoverPage />
               </PageTransition>
             }
           />
@@ -260,6 +289,7 @@ function AnimatedRoutes() {
           <Route path="/rooms" element={<Navigate to="/space?tab=rooms" replace />} />
           <Route path="/calls" element={<Navigate to="/space?tab=calls" replace />} />
           <Route path="/prep" element={<Navigate to="/space?tab=prep" replace />} />
+          <Route path="/alumni" element={<Navigate to="/space?tab=alumni" replace />} />
           <Route path="/fashion" element={<Navigate to="/space" replace />} />
           <Route path="/wallpapers" element={<Navigate to="/space" replace />} />
           <Route

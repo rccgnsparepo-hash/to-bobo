@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { buildAudiusStreamUrl } from "@/lib/music/audiusClient";
+import { isDownloadPermitted } from "@/lib/music/musicDiscoveryService";
 import type { MusicPlaylist, MusicTrack } from "@/lib/music/types";
 
 const AUDIO_CACHE_NAME = "flick-music-offline-audio-v1";
@@ -175,7 +176,7 @@ async function cacheArtworkSilently(url: string | null | undefined): Promise<voi
 }
 
 export async function downloadTrackOffline(track: MusicTrack): Promise<boolean> {
-  if (!track?.id || !track.streamable || !isCacheStorageSupported()) {
+  if (!isDownloadPermitted(track) || !isCacheStorageSupported()) {
     return false;
   }
   if (downloadingTrackIds.has(track.id)) {
@@ -251,7 +252,7 @@ export async function downloadPlaylistOffline(
   if (!playlist?.id || !isCacheStorageSupported()) {
     return { downloaded: 0, failed: 0 };
   }
-  const streamableTracks = (playlist.tracks || []).filter((t) => t.streamable);
+  const streamableTracks = (playlist.tracks || []).filter((t) => isDownloadPermitted(t));
   if (streamableTracks.length === 0) {
     return { downloaded: 0, failed: 0 };
   }

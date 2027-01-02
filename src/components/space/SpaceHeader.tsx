@@ -1,4 +1,4 @@
-import { Radio, Users, Phone, Mic, Calendar, Compass, ArrowLeft, Plus } from "lucide-react";
+import { Radio, Users, Phone, Mic, Calendar, Compass, ArrowLeft, GraduationCap } from "lucide-react";
 import { triggerLightHaptic, triggerMediumHaptic } from "@/lib/haptics";
 import { useNavigate } from "react-router-dom";
 import type { SpaceTab } from "@/lib/space/types";
@@ -27,6 +27,7 @@ export function SpaceHeader({
     { id: "recordings", label: "Recordings", icon: Mic },
     { id: "schedule", label: "My Schedule", icon: Calendar },
     { id: "discover", label: "Discover", icon: Compass },
+    { id: "alumni", label: "Alumni", icon: GraduationCap },
   ];
 
   return (
@@ -82,6 +83,8 @@ export function SpaceHeader({
                       ? "text-amber-500"
                       : tab.id === "classes"
                       ? "text-blue-500"
+                      : tab.id === "alumni"
+                      ? "text-sky-400"
                       : ""
                   }`}
                 />

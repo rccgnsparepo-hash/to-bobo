@@ -38,6 +38,12 @@ export class RouteErrorBoundary extends Component<Props, State> {
   render() {
     if (!this.state.hasError) return this.props.children;
 
+    const isChunkOrImportError =
+      this.state.message.includes("dynamically imported module") ||
+      this.state.message.includes("Failed to fetch") ||
+      this.state.message.includes("Loading chunk") ||
+      this.state.message.includes("Importing a module script");
+
     return (
       <div className="min-h-[60vh] w-full flex items-center justify-center p-6">
         <div className="w-full max-w-md rounded-3xl border border-border bg-card p-6 text-center space-y-4 shadow-xl">
@@ -46,21 +52,41 @@ export class RouteErrorBoundary extends Component<Props, State> {
           </div>
           <div className="space-y-1">
             <h2 className="font-display text-lg font-bold text-foreground">
-              This page hit a snag
+              {isChunkOrImportError ? "Update Available" : "This page hit a snag"}
             </h2>
             <p className="text-xs text-muted-foreground break-words">
-              {this.state.message}
+              {isChunkOrImportError
+                ? "A fresh version of Flick was deployed. Please refresh to load the latest screen."
+                : this.state.message}
             </p>
           </div>
-          <div className="flex items-center justify-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => this.setState({ hasError: false, message: "" })}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-snap text-snap-foreground text-xs font-bold hover:brightness-105 transition cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Try again
-            </button>
+          <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">
+            {isChunkOrImportError ? (
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    sessionStorage.clear();
+                  } catch {
+                    /* ignore */
+                  }
+                  window.location.reload();
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-snap text-snap-foreground text-xs font-bold hover:brightness-105 transition cursor-pointer shadow-md"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Reload Application
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false, message: "" })}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-snap text-snap-foreground text-xs font-bold hover:brightness-105 transition cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Try again
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

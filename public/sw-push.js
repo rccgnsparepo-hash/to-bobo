@@ -19,17 +19,20 @@ self.addEventListener("push", (event) => {
     payload = { title: "Flick", body: event.data.text() };
   }
 
+  const kindRaw = String(payload.kind || payload.data?.kind || payload.data?.type || "").toLowerCase();
+  const titleRaw = typeof payload.title === "string" ? payload.title.toLowerCase() : "";
   const isTypingPush =
-    payload.kind === "typing" ||
-    payload.data?.kind === "typing" ||
-    (typeof payload.title === "string" && payload.title.includes("is typing"));
+    kindRaw === "typing" ||
+    kindRaw === "typing_start" ||
+    kindRaw === "typing_stop" ||
+    kindRaw === "typing_sent" ||
+    titleRaw.includes("was typing") ||
+    titleRaw.includes("is typing") ||
+    titleRaw.includes("stopped typing");
 
-  // Drop late typing notifications older than 15 seconds so they never arrive out of context
+  // Permanently drop all typing push notifications.
   if (isTypingPush) {
-    const createdAt = Number(payload.data?.created_at || payload.created_at || 0);
-    if (createdAt > 0 && Date.now() - createdAt > 15000) {
-      return;
-    }
+    return;
   }
 
   const title = payload.title || payload.headings?.en || "Flick";
@@ -41,17 +44,15 @@ self.addEventListener("push", (event) => {
     payload.data?.url ||
     "/";
 
-  const kind = String(payload.kind || payload.data?.kind || "").toLowerCase();
+  const kind = kindRaw;
   const isMessagePush =
-    !isTypingPush &&
-    (kind === "message" ||
-      kind === "dm" ||
-      (typeof targetUrl === "string" && targetUrl.startsWith("/messages/")));
+    kind === "message" ||
+    kind === "dm" ||
+    kind === "group_message" ||
+    (typeof targetUrl === "string" && targetUrl.startsWith("/messages/"));
 
   const senderId = payload.data?.senderId || payload.data?.actorId || "";
-  const tag = isTypingPush
-    ? `typing-${senderId || "peer"}`
-    : payload.tag || payload.dedupe_id || `flick-${Date.now()}`;
+  const tag = payload.tag || payload.dedupe_id || (isMessagePush && senderId ? `dm-${senderId}` : `flick-${Date.now()}`);
 
   const actions = isMessagePush
     ? [

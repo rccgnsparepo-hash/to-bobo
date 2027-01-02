@@ -138,12 +138,36 @@ export default function AuthPage() {
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
+  const [resetCooldownSec, setResetCooldownSec] = useState(0);
+  const [resetSubmittedOnce, setResetSubmittedOnce] = useState(false);
 
-  // Recovery state for resetting password
+  // Recovery state for resetting password (handles both valid links and expired/invalid link params)
+  const [recoveryLinkError, setRecoveryLinkError] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const qp = new URLSearchParams(window.location.search);
+    const hp = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const errCode = (qp.get("error_code") || hp.get("error_code") || "").toLowerCase();
+    const err = (qp.get("error") || hp.get("error") || "").toLowerCase();
+    const errDesc = (qp.get("error_description") || hp.get("error_description") || "").toLowerCase();
+    if (!errCode && !err) return null;
+    if (errCode === "otp_expired" || errDesc.includes("expired")) {
+      return "This password reset link has expired or has already been used. Please request a fresh reset link below.";
+    }
+    if (err === "access_denied" || errDesc.includes("invalid")) {
+      return "This password reset link is invalid or incomplete. Please request a new reset link.";
+    }
+    return "We couldn't verify this password reset link. Please request a new one to continue.";
+  });
   const [isRecovery, setIsRecovery] = useState(() => {
     if (typeof window === "undefined") return false;
     const urlParams = new URLSearchParams(window.location.search);
     const hash = window.location.hash;
+    const hasLinkErr =
+      urlParams.has("error") ||
+      urlParams.has("error_code") ||
+      hash.includes("error=") ||
+      hash.includes("error_code=");
+    if (hasLinkErr) return false;
     return (
       urlParams.get("reset") === "true" ||
       hash.includes("type=recovery") ||
@@ -229,10 +253,43 @@ export default function AuthPage() {
     [isRecovery, newPassword, password],
   );
 
+  // Cooldown timer for resend password reset email
+  useEffect(() => {
+    if (resetCooldownSec <= 0) return;
+    const t = window.setTimeout(() => setResetCooldownSec((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [resetCooldownSec]);
+
+  // Surface expired/invalid recovery link banner clearly and clean URL params
+  useEffect(() => {
+    if (!recoveryLinkError) return;
+    setMode("signin");
+    setFeedback({
+      type: "warning",
+      title: "Reset Link Expired or Invalid",
+      message: recoveryLinkError,
+      action: {
+        label: "Request New Reset Link",
+        onClick: () => setShowForgotModal(true),
+      },
+    });
+    try {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } catch {
+      /* ignore */
+    }
+    setRecoveryLinkError(null);
+  }, [recoveryLinkError]);
+
   useEffect(() => {
     const { data: authListener } = supabase.auth.onAuthStateChange(async (event) => {
       if (event === "PASSWORD_RECOVERY") {
         setIsRecovery(true);
+        setFeedback({
+          type: "info",
+          title: "Create a New Password",
+          message: "Choose a strong new password (8+ characters with uppercase, lowercase, a number, and a symbol).",
+        });
       }
     });
     return () => {
@@ -569,40 +626,75 @@ export default function AuthPage() {
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanEmail = resetEmail.trim();
-    if (!cleanEmail) return;
+    if (resetBusy || resetCooldownSec > 0) return;
+    const cleanEmail = resetEmail.trim().toLowerCase();
+    if (!cleanEmail || !STRICT_EMAIL_REGEX.test(cleanEmail)) {
+      triggerShake();
+      setFeedback({
+        type: "warning",
+        title: "Invalid Email Address",
+        message: "Please enter a valid email address so we can send reset instructions.",
+      });
+      return;
+    }
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setFeedback({
+        type: "error",
+        title: "No Internet Connection",
+        message: "Please reconnect to the internet and try requesting a reset link again.",
+      });
+      return;
+    }
+
     setResetBusy(true);
     try {
       const redirectUrl = `${getAppOrigin()}/auth?type=recovery`;
       const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: redirectUrl,
       });
-      if (error) throw error;
 
-      const successMsg = `A secure password reset link has been dispatched to ${cleanEmail}. Please check your inbox to reset your password.`;
+      // Handle explicit network/rate-limit errors gracefully without exposing account existence
+      if (error) {
+        const lower = (error.message || "").toLowerCase();
+        if (lower.includes("rate limit") || lower.includes("too many") || lower.includes("security purposes")) {
+          setResetCooldownSec(60);
+          setFeedback({
+            type: "warning",
+            title: "Please Wait Before Retrying",
+            message: "Too many reset requests were sent recently. Please wait 60 seconds and try again.",
+          });
+          return;
+        }
+        if (lower.includes("network") || lower.includes("fetch")) {
+          setFeedback({
+            type: "error",
+            title: "Connection Issue",
+            message: "We couldn't reach our account service right now. Please check your connection and retry.",
+          });
+          return;
+        }
+      }
+
+      // Generic anti-enumeration confirmation: never disclose whether an email exists
+      setResetSubmittedOnce(true);
+      setResetCooldownSec(60);
       setFeedback({
         type: "success",
-        title: "Password Reset Email Sent",
-        message: successMsg,
+        title: "Check Your Email",
+        message:
+          "If an account exists for that email address, we've sent password reset instructions. Be sure to check your spam or junk folder.",
       });
       trigger3DToast({
         type: "success",
-        title: "Password Reset Email Sent",
-        description: `Check ${cleanEmail} for your reset link.`,
+        title: "Reset Instructions Sent",
+        description: "Check your inbox (and spam folder) if an account matches that email.",
       });
-      setShowForgotModal(false);
-      setResetEmail("");
-    } catch (err) {
-      const msg = (err as Error).message || "Could not send reset email.";
+    } catch {
       setFeedback({
         type: "error",
-        title: "Password Reset Failed",
-        message: msg,
-      });
-      trigger3DToast({
-        type: "error",
-        title: "Password Reset Failed",
-        description: msg,
+        title: "Couldn't Send Reset Link",
+        message: "Something went wrong while requesting your reset link. Please try again shortly.",
       });
     } finally {
       setResetBusy(false);
@@ -611,12 +703,20 @@ export default function AuthPage() {
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 6) {
+    const checks = evaluatePasswordStrength(newPassword).checks;
+    const missing: string[] = [];
+    if (!checks.length) missing.push("8+ characters");
+    if (!checks.upper) missing.push("an uppercase letter");
+    if (!checks.lower) missing.push("a lowercase letter");
+    if (!checks.number) missing.push("a number");
+    if (!checks.symbol) missing.push("a symbol (!@#$%)");
+
+    if (missing.length > 0) {
       triggerShake();
       setFeedback({
-        type: "error",
-        title: "Password Too Short",
-        message: "Password must be at least 6 characters.",
+        type: "warning",
+        title: "Stronger Password Required",
+        message: `Please include ${missing.join(", ")} in your new password.`,
       });
       return;
     }
@@ -631,24 +731,78 @@ export default function AuthPage() {
     }
     setUpdateBusy(true);
     try {
+      const { data: sessionCheck } = await supabase.auth.getSession();
+      if (!sessionCheck.session) {
+        setIsRecovery(false);
+        setMode("signin");
+        setFeedback({
+          type: "warning",
+          title: "Reset Link Expired",
+          message: "Your recovery session has expired or already been used. Please request a fresh reset link.",
+          action: {
+            label: "Request New Reset Link",
+            onClick: () => setShowForgotModal(true),
+          },
+        });
+        return;
+      }
+
       const { error } = await supabase.auth.updateUser({ password: newPassword });
-      if (error) throw error;
+      if (error) {
+        const lower = (error.message || "").toLowerCase();
+        if (lower.includes("expired") || lower.includes("invalid") || lower.includes("session")) {
+          setIsRecovery(false);
+          setMode("signin");
+          setFeedback({
+            type: "warning",
+            title: "Reset Link Expired",
+            message: "This recovery link is no longer valid. Please request a new password reset email.",
+            action: {
+              label: "Request New Reset Link",
+              onClick: () => setShowForgotModal(true),
+            },
+          });
+          return;
+        }
+        if (lower.includes("same") || lower.includes("different")) {
+          setFeedback({
+            type: "warning",
+            title: "Choose a Different Password",
+            message: "Your new password must be different from your previous password.",
+          });
+          return;
+        }
+        throw error;
+      }
+
+      try {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } catch {
+        /* ignore */
+      }
       fireAuthConfetti();
-      trigger3DToast({
-        type: "success",
-        title: "Password Updated! ⚡️",
-        description: "Your new password is now active. Welcome back!",
-      });
-      setIsRecovery(false);
       setNewPassword("");
       setConfirmPassword("");
-      nav("/", { replace: true });
-    } catch (err: unknown) {
+      setIsRecovery(false);
+      setMode("signin");
+      // End the temporary recovery session so user signs in cleanly with their new password
+      await supabase.auth.signOut().catch(() => {});
+      setFeedback({
+        type: "success",
+        title: "Password Updated",
+        message: "Your password has been changed successfully. You can now sign in with your new password.",
+      });
+      trigger3DToast({
+        type: "success",
+        title: "Password Updated!",
+        description: "Please sign in using your new password.",
+      });
+    } catch {
       triggerShake();
       setFeedback({
         type: "error",
-        title: "Update Failed",
-        message: (err as Error).message || "Could not update password.",
+        title: "Couldn't Update Password",
+        message: "We were unable to update your password right now. Please try again or request a fresh reset link.",
       });
     } finally {
       setUpdateBusy(false);
@@ -972,13 +1126,13 @@ export default function AuthPage() {
                         <input
                           type={showNewPassword ? "text" : "password"}
                           required
-                          minLength={6}
+                          minLength={8}
                           value={newPassword}
                           onChange={(e) => setNewPassword(e.target.value)}
                           onKeyDown={handlePasswordKeyEvent}
                           onKeyUp={handlePasswordKeyEvent}
                           autoComplete="new-password"
-                          placeholder="New password (min 6 chars)"
+                          placeholder="New strong password (8+ chars)"
                           className="w-full pl-10 pr-11 py-3 rounded-2xl bg-secondary/50 border border-border focus:outline-none focus:border-snap focus:ring-1 focus:ring-snap text-sm placeholder:text-muted-foreground transition"
                         />
                         <PasswordToggleButton
@@ -995,7 +1149,7 @@ export default function AuthPage() {
                         <input
                           type={showConfirmPassword ? "text" : "password"}
                           required
-                          minLength={6}
+                          minLength={8}
                           value={confirmPassword}
                           onChange={(e) => setConfirmPassword(e.target.value)}
                           onKeyDown={handlePasswordKeyEvent}
@@ -1249,28 +1403,46 @@ export default function AuthPage() {
                 </div>
               </div>
               <form onSubmit={handleResetPassword} className="space-y-4 mt-4">
+                {resetSubmittedOnce && (
+                  <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300 leading-relaxed">
+                    If an account exists for that email address, we&apos;ve sent password reset instructions. Please check your inbox and spam folder.
+                  </div>
+                )}
                 <input
                   type="email"
                   required
                   value={resetEmail}
                   onChange={(e) => setResetEmail(e.target.value)}
                   placeholder="your.email@example.com"
+                  autoComplete="email"
                   className="w-full px-4 py-3 rounded-2xl bg-secondary border border-border text-sm focus:outline-none focus:ring-1 focus:ring-snap"
                 />
+                <p className="text-[11px] text-muted-foreground px-1">
+                  For your security, reset links expire after use and we won&apos;t confirm whether an email is registered.
+                </p>
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowForgotModal(false)}
+                    onClick={() => {
+                      setShowForgotModal(false);
+                      setResetSubmittedOnce(false);
+                    }}
                     className="flex-1 py-2.5 rounded-xl bg-secondary font-semibold text-xs hover:bg-secondary/70 transition cursor-pointer"
                   >
-                    Cancel
+                    {resetSubmittedOnce ? "Back to Sign In" : "Cancel"}
                   </button>
                   <button
                     type="submit"
-                    disabled={resetBusy}
+                    disabled={resetBusy || resetCooldownSec > 0}
                     className="flex-1 py-2.5 rounded-xl bg-snap text-snap-foreground font-bold text-xs hover:brightness-105 transition disabled:opacity-60 cursor-pointer"
                   >
-                    {resetBusy ? "Sending..." : "Send Reset Link"}
+                    {resetBusy
+                      ? "Sending..."
+                      : resetCooldownSec > 0
+                        ? `Resend in ${resetCooldownSec}s`
+                        : resetSubmittedOnce
+                          ? "Resend Link"
+                          : "Send Reset Link"}
                   </button>
                 </div>
               </form>

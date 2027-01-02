@@ -9,6 +9,7 @@ import { CallsView } from "@/components/space/CallsView";
 import { RecordingsView } from "@/components/space/RecordingsView";
 import { ScheduleView } from "@/components/space/ScheduleView";
 import { DiscoverView } from "@/components/space/DiscoverView";
+import { AlumniSpaceView } from "@/components/space/AlumniSpaceView";
 import { SpaceService } from "@/lib/space/spaceService";
 import { useAuth } from "@/lib/auth";
 import type { SpaceTab, LiveBroadcastSession } from "@/lib/space/types";
@@ -108,6 +109,8 @@ export default function SpacePage() {
             }}
           />
         )}
+
+        {activeTab === "alumni" && <AlumniSpaceView />}
       </main>
 
       {/* Full-Screen Live Stream Viewer Modal */}

@@ -16,6 +16,7 @@ import {
   LayoutGrid,
   Newspaper,
   Headphones,
+  Clapperboard,
 } from "lucide-react";
 import { CommandPalette } from "./CommandPalette";
 import { FlickPostModal } from "./post/FlickPostModal";
@@ -163,7 +164,7 @@ export function AppShell() {
     !fullBleed &&
     !isAnonymousRoute &&
     !isCreatorRoute &&
-    ["/", "/explore", "/news", "/challenges", "/wallpapers", "/fashion", "/games", "/bookmarks"].includes(pathname);
+    ["/", "/explore", "/discover", "/news", "/challenges", "/wallpapers", "/fashion", "/games", "/bookmarks"].includes(pathname);
 
   // Top-level tab order for swipe navigation
   const tabOrder = ["/", "/explore", "/messages", "/profile"];
@@ -473,13 +474,13 @@ export function AppShell() {
             <span className="hidden xl:inline">Explore</span>
           </Link>
 
-          {/* 2b. News Wire */}
+          {/* 2b. Flick Discover (replaces standalone News Wire, includes News Wire tab) */}
           <Link
-            to="/news"
-            title="News Wire"
-            aria-label="News Wire"
+            to="/discover"
+            title="Discover"
+            aria-label="Discover"
             className={`flex items-center justify-center xl:justify-start gap-3.5 px-3 xl:px-3.5 py-2.5 rounded-xl text-[15px] transition relative focus-visible:ring-2 focus-visible:ring-snap focus:outline-none whitespace-nowrap ${
-              pathname.startsWith("/news")
+              pathname.startsWith("/discover") || pathname.startsWith("/news")
                 ? isGraffiti
                   ? "graffiti-nav-active font-bold"
                   : isStudio
@@ -488,8 +489,12 @@ export function AppShell() {
                 : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
             }`}
           >
-            <Newspaper className={`w-5 h-5 shrink-0 ${pathname.startsWith("/news") ? "text-snap" : ""}`} />
-            <span className="hidden xl:inline">News Wire</span>
+            <Clapperboard
+              className={`w-5 h-5 shrink-0 ${
+                pathname.startsWith("/discover") || pathname.startsWith("/news") ? "text-snap" : ""
+              }`}
+            />
+            <span className="hidden xl:inline">Discover</span>
             {formatNavBadge(unreadNews) && (
               <span className="hidden xl:inline ml-auto bg-snap text-snap-foreground text-[10px] font-bold rounded-full px-1.5 py-0.5 shadow-sm tabular-nums">
                 {formatNavBadge(unreadNews)}
@@ -859,14 +864,22 @@ export function AppShell() {
                 <LayoutGrid className="w-5 h-5" />
               </Link>
               <Link
-                to="/news"
+                to="/discover"
                 className={`relative w-10 h-10 rounded-full grid place-items-center transition focus-visible:ring-2 focus-visible:ring-snap focus:outline-none ${
-                  pathname.startsWith("/news") ? "bg-snap text-snap-foreground" : "bg-secondary text-foreground"
+                  pathname.startsWith("/discover") || pathname.startsWith("/news")
+                    ? "bg-snap text-snap-foreground"
+                    : "bg-secondary text-foreground"
                 }`}
-                aria-label="Flick News Wire"
-                title="Flick News Wire"
+                aria-label="Flick Discover"
+                title="Flick Discover"
               >
-                <Newspaper className={`w-5 h-5 ${pathname.startsWith("/news") ? "text-snap-foreground" : "text-snap"}`} />
+                <Clapperboard
+                  className={`w-5 h-5 ${
+                    pathname.startsWith("/discover") || pathname.startsWith("/news")
+                      ? "text-snap-foreground"
+                      : "text-snap"
+                  }`}
+                />
                 {formatNavBadge(unreadNews) && (
                   <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-snap text-snap-foreground text-[11px] font-bold grid place-items-center tabular-nums">
                     {formatNavBadge(unreadNews)}

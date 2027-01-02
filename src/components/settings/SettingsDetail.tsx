@@ -114,7 +114,7 @@ const TITLES: Record<SettingsPanel, string> = {
   hideStory: "Hide Story From",
   messages: "Messages & Story Replies",
   mediaStorage: "Media & Storage",
-  updates: "App Refresh",
+  updates: "Flick Update Center",
   tools: "Account Tools",
 };
 

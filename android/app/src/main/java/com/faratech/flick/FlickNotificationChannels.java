@@ -31,8 +31,10 @@ public final class FlickNotificationChannels {
     public static final String CHANNEL_POSTS = "posts_v2";
     public static final String CHANNEL_STORIES = "stories_v2";
     public static final String CHANNEL_NEWS = "news_v2";
+    public static final String CHANNEL_MUSIC = "music_v2";
+    public static final String CHANNEL_UPDATES = "updates_v2";
+    public static final String CHANNEL_MTU_SPACE = "mtu_space_v2";
     public static final String CHANNEL_UPLOADS = "uploads";
-    public static final String CHANNEL_TYPING = "typing";
     public static final String CHANNEL_LIVE_UPDATES = "live_updates_v2";
     public static final String CHANNEL_MUSIC_PLAYBACK = "music_playback";
     public static final String CHANNEL_BACKGROUND_STATUS = "background_activity";
@@ -46,7 +48,8 @@ public final class FlickNotificationChannels {
         "stories",
         "news",
         "account",
-        "live_updates_v1"
+        "live_updates_v1",
+        "typing"
     };
 
     private static final String SOUND_MESSAGE = "flick_message";
@@ -208,6 +211,48 @@ public final class FlickNotificationChannels {
             createIfMissing(
                 context,
                 nm,
+                CHANNEL_MUSIC,
+                context.getString(R.string.channel_music_name),
+                context.getString(R.string.channel_music_desc),
+                NotificationManager.IMPORTANCE_DEFAULT,
+                true,
+                false,
+                accent,
+                SOUND_NOTIFY,
+                false
+            );
+
+            createIfMissing(
+                context,
+                nm,
+                CHANNEL_UPDATES,
+                context.getString(R.string.channel_updates_name),
+                context.getString(R.string.channel_updates_desc),
+                NotificationManager.IMPORTANCE_DEFAULT,
+                true,
+                false,
+                accent,
+                SOUND_NOTIFY,
+                false
+            );
+
+            createIfMissing(
+                context,
+                nm,
+                CHANNEL_MTU_SPACE,
+                context.getString(R.string.channel_mtu_space_name),
+                context.getString(R.string.channel_mtu_space_desc),
+                NotificationManager.IMPORTANCE_DEFAULT,
+                true,
+                true,
+                accent,
+                SOUND_SOCIAL,
+                false
+            );
+
+            createIfMissing(
+                context,
+                nm,
                 CHANNEL_UPLOADS,
                 context.getString(R.string.channel_uploads_name),
                 context.getString(R.string.channel_uploads_desc),
@@ -218,21 +263,6 @@ public final class FlickNotificationChannels {
                 null,
                 false
             );
-
-            NotificationChannel typing = nm.getNotificationChannel(CHANNEL_TYPING);
-            if (typing == null) {
-                typing = new NotificationChannel(
-                    CHANNEL_TYPING,
-                    context.getString(R.string.channel_typing_name),
-                    NotificationManager.IMPORTANCE_LOW
-                );
-                typing.setDescription(context.getString(R.string.channel_typing_desc));
-                typing.setShowBadge(false);
-                typing.enableLights(false);
-                typing.enableVibration(false);
-                typing.setSound(null, null);
-                nm.createNotificationChannel(typing);
-            }
 
             NotificationChannel liveUpdates = nm.getNotificationChannel(CHANNEL_LIVE_UPDATES);
             if (liveUpdates == null) {

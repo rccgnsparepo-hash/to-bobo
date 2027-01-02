@@ -2,9 +2,11 @@
  * Core music domain models for Flick Music (powered by Audius).
  */
 
-export type MusicProviderId = "audius" | "jamendo" | "navidrome";
+export type MusicProviderId = "audius" | "jamendo" | "navidrome" | "musicbrainz";
 
 export type PlaybackAuthStatus = "playable" | "gated" | "unavailable";
+
+export type MusicPlaybackAvailability = "full" | "preview" | "metadata_only" | "unavailable";
 
 export interface MusicArtist {
   id: string;
@@ -51,6 +53,13 @@ export interface MusicTrack {
   streamable: boolean;
   isGated?: boolean;
   playbackStatus?: PlaybackAuthStatus;
+  /** Honest playback capability separate from catalogue metadata discovery. */
+  playbackAvailability?: MusicPlaybackAvailability;
+  /** True only when the upstream source explicitly permits offline caching. */
+  downloadAllowed?: boolean;
+  /** Canonical MusicBrainz recording MBID when enriched from MusicBrainz metadata. */
+  musicBrainzId?: string | null;
+  metadataSource?: MusicProviderId;
   permalink?: string | null;
   streamUrl?: string | null;
 }

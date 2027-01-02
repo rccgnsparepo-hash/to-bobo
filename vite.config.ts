@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import tsconfigPaths from "vite-tsconfig-paths";
@@ -13,6 +13,15 @@ import { handleNotifyMiddleware } from "./src/server/notifyHandler";
 import { handleNewsWireVideosMiddleware } from "./src/server/newsWireVideosHandler";
 import { handleLiveKitTokenMiddleware } from "./src/server/livekitTokenHandler";
 import { handleAudiusMiddleware } from "./src/server/audiusProxyHandler";
+import { handleDiscoverMiddleware } from "./src/server/discoverHandler";
+
+// Populate server-only env vars (never exposed to browser bundle because they lack VITE_ prefix)
+const _serverEnv = loadEnv(process.env.NODE_ENV || "development", process.cwd(), "");
+for (const key of ["YOUTUBE_API_KEY", "DISCOVER_ADMIN_SECRET", "DISCOVER_ADMIN_EMAILS"]) {
+  if (!process.env[key] && _serverEnv[key]) {
+    process.env[key] = _serverEnv[key];
+  }
+}
 
 function wallpaperApiProxyPlugin() {
   return {
@@ -326,6 +335,29 @@ function audiusApiPlugin() {
   };
 }
 
+function discoverApiPlugin() {
+  const handler = async (req: any, res: any, next: any) => {
+    try {
+      const handled = await handleDiscoverMiddleware(req, res);
+      if (!handled) {
+        next();
+      }
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  return {
+    name: "flick-discover-api",
+    configureServer(server: any) {
+      server.middlewares.use(handler);
+    },
+    configurePreviewServer(server: any) {
+      server.middlewares.use(handler);
+    },
+  };
+}
+
 function readBaseVersionManifest(): {
   version: string;
   build: number;
@@ -431,6 +463,7 @@ export default defineConfig({
     presenceApiPlugin(),
     notifyApiPlugin(),
     newsWireVideosApiPlugin(),
+    discoverApiPlugin(),
     livekitTokenApiPlugin(),
     audiusApiPlugin(),
     fyopOsintApiPlugin(),

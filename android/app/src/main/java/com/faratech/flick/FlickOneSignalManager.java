@@ -1,13 +1,17 @@
 package com.faratech.flick;
 
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.service.notification.StatusBarNotification;
 import android.util.Log;
-import androidx.appcompat.app.AlertDialog;
 import com.onesignal.Continue;
 import com.onesignal.OneSignal;
 import com.onesignal.debug.LogLevel;
@@ -27,12 +31,11 @@ public final class FlickOneSignalManager {
     public static final String APP_ID = "050ecfbd-c43d-453d-a578-2f3ece4649ea";
 
     private static final String PREFS_NAME = "flick_onesignal_prefs";
-    private static final String KEY_INTEGRATION_DIALOG_SHOWN = "integration_dialog_shown_v1";
     private static final String KEY_LAST_EXTERNAL_ID = "last_external_id_v1";
 
     private static final AtomicBoolean initialized = new AtomicBoolean(false);
-    private static final AtomicBoolean dialogShownInMemory = new AtomicBoolean(false);
     private static final AtomicBoolean observersAttached = new AtomicBoolean(false);
+    private static final AtomicBoolean permissionPromptInFlight = new AtomicBoolean(false);
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     // OneSignal stores observers weakly — keep strong static references for app lifetime.
@@ -100,7 +103,6 @@ public final class FlickOneSignalManager {
                     }
                 } catch (Throwable ignored) {}
                 Log.i(TAG, "Push subscription updated; registered=" + isRegistered(currentId));
-                maybeShowIntegrationCompleteDialog(appCtx, currentId);
                 notifyStateChanged();
             }
         };
@@ -126,14 +128,12 @@ public final class FlickOneSignalManager {
         }
     }
 
-    /** Attach the active foreground Activity so the one-time verification dialog can display safely. */
+    /** Attach the active foreground Activity without launching intrusive system dialogs on cold start. */
     public static void attachActivity(Activity activity, Runnable onStateChanged) {
         if (activity == null) return;
         initialize(activity.getApplicationContext());
         currentActivityRef = new WeakReference<>(activity);
         stateChangeCallback = onStateChanged;
-
-        recheckRegistration(activity);
     }
 
     public static void detachActivity(Activity activity) {
@@ -144,78 +144,25 @@ public final class FlickOneSignalManager {
         }
     }
 
-    /**
-     * Re-evaluate current subscription ID immediately — on SDK 5.x the server-assigned ID
-     * can already exist before an Activity attaches its observer.
-     */
+    /** Safe no-op/state refresh on resume — never re-prompts or pops up SDK verification dialogs. */
     public static void recheckRegistration(Activity activity) {
         if (activity == null) return;
         try {
             initialize(activity.getApplicationContext());
-            String subId = OneSignal.getUser().getPushSubscription().getId();
-            maybeShowIntegrationCompleteDialog(activity.getApplicationContext(), subId);
+            notifyStateChanged();
         } catch (Throwable t) {
             Log.w(TAG, "recheckRegistration failed: " + t.getMessage());
         }
     }
 
-    private static boolean hasShownDialogBefore(Context context) {
-        if (dialogShownInMemory.get()) return true;
-        try {
-            SharedPreferences prefs = context.getApplicationContext()
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            return prefs.getBoolean(KEY_INTEGRATION_DIALOG_SHOWN, false);
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static void markDialogShown(Context context) {
-        dialogShownInMemory.set(true);
-        try {
-            SharedPreferences prefs = context.getApplicationContext()
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            prefs.edit().putBoolean(KEY_INTEGRATION_DIALOG_SHOWN, true).apply();
-        } catch (Throwable ignored) {}
-    }
-
-    private static void maybeShowIntegrationCompleteDialog(Context appCtx, String subscriptionId) {
-        if (!isRegistered(subscriptionId)) return;
-        if (hasShownDialogBefore(appCtx)) return;
-
-        mainHandler.post(() -> {
-            Activity activity = currentActivityRef.get();
-            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-                // Retry next time an Activity resumes instead of burning the one-time flag.
-                return;
-            }
-            if (hasShownDialogBefore(appCtx)) return;
-            if (!dialogShownInMemory.compareAndSet(false, true)) return;
-            markDialogShown(appCtx);
-            showIntegrationCompleteDialog(activity);
-        });
-    }
-
-    private static void showIntegrationCompleteDialog(Activity activity) {
-        try {
-            new AlertDialog.Builder(activity)
-                .setTitle("Your OneSignal SDK integration is complete!")
-                .setMessage(
-                    "You can now send Push Notifications & In-App Messages through OneSignal. " +
-                    "Tap below to enable push notifications."
-                )
-                .setPositiveButton("Got it", (dialog, which) -> requestPermission(true))
-                .setCancelable(false)
-                .show();
-        } catch (Throwable t) {
-            Log.w(TAG, "Could not display integration dialog: " + t.getMessage());
-        }
-    }
-
-    /** Request Android 13+ notification permission via OneSignal SDK 5.x Continue API. */
+    /** Request Android 13+ notification permission via OneSignal SDK 5.x Continue API (guarded against concurrent prompts). */
     public static void requestPermission(boolean fallbackToSettings) {
+        if (!permissionPromptInFlight.compareAndSet(false, true)) {
+            return;
+        }
         try {
             if (OneSignal.getNotifications().getPermission()) {
+                permissionPromptInFlight.set(false);
                 optIn();
                 notifyStateChanged();
                 return;
@@ -224,6 +171,7 @@ public final class FlickOneSignalManager {
             OneSignal.getNotifications().requestPermission(
                 fallbackToSettings,
                 Continue.with(result -> {
+                    permissionPromptInFlight.set(false);
                     if (result.isSuccess()) {
                         Boolean granted = result.getData();
                         if (Boolean.TRUE.equals(granted)) {
@@ -237,7 +185,90 @@ public final class FlickOneSignalManager {
                 })
             );
         } catch (Throwable t) {
+            permissionPromptInFlight.set(false);
             Log.w(TAG, "requestPermission failed: " + t.getMessage());
+        }
+    }
+
+    /** Cancel only active OS notifications matching a conversation / group / sender id. */
+    public static void dismissNotificationsForConversation(Context context, String conversationId) {
+        if (context == null || conversationId == null || conversationId.trim().isEmpty()) return;
+        final String target = conversationId.trim();
+        dismissMatchingActiveNotifications(context, target, new String[] { "dm-" + target, "grp-" + target });
+    }
+
+    /** Cancel only active OS notifications matching a specific story id. */
+    public static void dismissNotificationForStory(Context context, String storyId) {
+        if (context == null || storyId == null || storyId.trim().isEmpty()) return;
+        final String target = storyId.trim();
+        dismissMatchingActiveNotifications(context, target, new String[] { "story-" + target });
+    }
+
+    /** Cancel only active OS notifications matching a specific event/dedupe id. */
+    public static void dismissNotificationByEventId(Context context, String eventId) {
+        if (context == null || eventId == null || eventId.trim().isEmpty()) return;
+        final String target = eventId.trim();
+        dismissMatchingActiveNotifications(context, target, new String[] { "evt-" + target });
+    }
+
+    private static void dismissMatchingActiveNotifications(
+        Context context,
+        String matchToken,
+        String[] groupKeys
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        try {
+            NotificationManager nm = (NotificationManager) context.getApplicationContext()
+                .getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            StatusBarNotification[] active = nm.getActiveNotifications();
+            if (active == null || active.length == 0) return;
+
+            for (StatusBarNotification sbn : active) {
+                if (sbn == null) continue;
+                int id = sbn.getId();
+                // Never cancel foreground call or music playback notifications here.
+                if (id == FlickMusicForegroundService.MUSIC_NOTIF_ID) continue;
+
+                String tag = sbn.getTag();
+                String groupKey = sbn.getGroupKey();
+                Notification n = sbn.getNotification();
+                boolean matched = false;
+
+                if (tag != null && tag.contains(matchToken)) {
+                    matched = true;
+                }
+                if (!matched && groupKeys != null) {
+                    String nGroup = n != null ? n.getGroup() : null;
+                    for (String gk : groupKeys) {
+                        if (gk == null || gk.isEmpty()) continue;
+                        if ((nGroup != null && nGroup.equals(gk)) || (groupKey != null && groupKey.contains(gk))) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+                if (!matched && n != null && n.extras != null) {
+                    Bundle ex = n.extras;
+                    for (String key : ex.keySet()) {
+                        Object val = ex.get(key);
+                        if (val != null) {
+                            String s = String.valueOf(val);
+                            if (s.contains(matchToken)) {
+                                matched = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (matched) {
+                    if (tag != null) nm.cancel(tag, id);
+                    else nm.cancel(id);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "dismissMatchingActiveNotifications failed: " + t.getMessage());
         }
     }
 

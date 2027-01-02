@@ -10,10 +10,12 @@ export type ChannelId =
   | "posts_v2"
   | "stories_v2"
   | "news_v2"
+  | "music_v2"
+  | "updates_v2"
+  | "mtu_space_v2"
   | "account_v2"
   | "uploads"
-  | "music_playback"
-  | "typing";
+  | "music_playback";
 
 const CHANNELS: Array<{
   id: ChannelId;
@@ -26,17 +28,19 @@ const CHANNELS: Array<{
   lights: boolean;
   lightColor?: string;
 }> = [
-  { id: "messages_v2", name: "Messages", description: "Direct messages, replies, and reactions", importance: 5, vibration: true, sound: "flick_message.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "messages_v2", name: "Messages", description: "Direct messages, group messages, replies, and reactions", importance: 5, vibration: true, sound: "flick_message.wav", visibility: 0, lights: true, lightColor: "#C5E863" },
   { id: "calls_v2",    name: "Calls",    description: "Incoming and missed voice or video calls", importance: 5, vibration: true, sound: "flick_call.mp3", visibility: 1, lights: true, lightColor: "#C5E863" },
   { id: "social_v2",   name: "Social Activity", description: "Follows and friend requests", importance: 4, vibration: true, sound: "flick_social.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
   { id: "likes_v2",    name: "Likes & Reactions", description: "Likes and reactions on your posts, comments and stories", importance: 3, vibration: false, sound: "flick_social.wav", visibility: 1, lights: false },
   { id: "posts_v2",    name: "New Flicks & Replies", description: "Comments, replies, mentions and tags", importance: 4, vibration: true, sound: "flick_social.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
   { id: "stories_v2",  name: "Stories",  description: "Story updates, mentions and replies", importance: 4, vibration: true, sound: "flick_social.wav", visibility: 1, lights: false },
-  { id: "news_v2",     name: "News Wire", description: "Breaking news and featured announcements", importance: 5, vibration: true, sound: "flick_notify.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "news_v2",     name: "News Wire & Discover", description: "Creator updates, breaking news and featured announcements", importance: 4, vibration: true, sound: "flick_notify.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
+  { id: "music_v2",    name: "Flick Music", description: "Artist releases, shared tracks and music activity", importance: 3, vibration: false, sound: "flick_notify.wav", visibility: 1, lights: false },
+  { id: "updates_v2",  name: "Flick Updates", description: "New features, product updates and helpful reminders", importance: 3, vibration: false, sound: "flick_notify.wav", visibility: 1, lights: false },
+  { id: "mtu_space_v2", name: "MTU Space & Alumni", description: "Campus discussions, alumni events, jobs and community alerts", importance: 4, vibration: true, sound: "flick_social.wav", visibility: 1, lights: true, lightColor: "#C5E863" },
   { id: "account_v2",  name: "Account & Security", description: "Important account updates and security alerts", importance: 4, vibration: false, sound: "flick_notify.wav", visibility: 1, lights: false },
   { id: "uploads",     name: "Background Uploads", description: "Progress and completion alerts for uploads", importance: 2, vibration: false, visibility: 0, lights: false },
   { id: "music_playback", name: "Flick Music Playback", description: "Persistent now-playing music controls", importance: 2, vibration: false, visibility: 1, lights: false },
-  { id: "typing",      name: "Typing",   description: "In-app typing indicators", importance: 2, vibration: false, visibility: 1, lights: false },
 ];
 
 let created = false;

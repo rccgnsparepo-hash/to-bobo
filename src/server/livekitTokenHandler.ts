@@ -89,6 +89,50 @@ function readJsonBody(req: any): Promise<Record<string, unknown>> {
   });
 }
 
+/**
+ * Validate a Bearer JWT directly against Supabase Auth so tokens can never be minted
+ * with forged strings or impersonated participant identities.
+ */
+export async function verifySupabaseBearerUser(
+  authHeader: string,
+): Promise<{ ok: true; userId: string } | { ok: false; status: number; error: string }> {
+  if (!authHeader.startsWith("Bearer ") || authHeader.length < 20) {
+    return { ok: false, status: 401, error: "Authentication token required." };
+  }
+  const token = authHeader.slice("Bearer ".length).trim();
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim().replace(/\/+$/, "");
+  const supabaseAnonKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    ""
+  ).trim();
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return { ok: false, status: 503, error: "Auth verification service is not configured." };
+  }
+
+  try {
+    const res = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        apikey: supabaseAnonKey,
+      },
+    });
+    if (!res.ok) {
+      return { ok: false, status: 401, error: "Invalid or expired authentication token." };
+    }
+    const user = (await res.json()) as { id?: string };
+    if (!user?.id || typeof user.id !== "string") {
+      return { ok: false, status: 401, error: "Could not resolve authenticated user." };
+    }
+    return { ok: true, userId: user.id };
+  } catch {
+    return { ok: false, status: 503, error: "Unable to reach authentication service." };
+  }
+}
+
 export async function handleLiveKitTokenMiddleware(
   req: any,
   res: {
@@ -129,9 +173,10 @@ export async function handleLiveKitTokenMiddleware(
   }
 
   const authHeader = String(req.headers?.authorization || req.headers?.Authorization || "");
-  if (!authHeader.startsWith("Bearer ") || authHeader.length < 20) {
-    res.statusCode = 401;
-    res.end(JSON.stringify({ error: "Authentication token required." }));
+  const authCheck = await verifySupabaseBearerUser(authHeader);
+  if (!authCheck.ok) {
+    res.statusCode = authCheck.status;
+    res.end(JSON.stringify({ error: authCheck.error }));
     return true;
   }
 
@@ -146,10 +191,16 @@ export async function handleLiveKitTokenMiddleware(
     return true;
   }
 
+  if (participantIdentity !== authCheck.userId) {
+    res.statusCode = 403;
+    res.end(JSON.stringify({ error: "Participant identity does not match authenticated user." }));
+    return true;
+  }
+
   try {
     const result = await mintLiveKitAccessToken({
       roomName,
-      participantIdentity,
+      participantIdentity: authCheck.userId,
       participantName,
     });
     res.statusCode = 200;

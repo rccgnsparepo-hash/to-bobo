@@ -93,7 +93,7 @@ export function ProfileSettings({ open, onClose }: { open: boolean; onClose: () 
           } · ${mode === "light" ? "Light" : "Dark"}`,
           onClick: () => setPanel("appearance"),
         },
-        { icon: RefreshCw, label: "App Refresh", sub: "Refresh files & clear cache", onClick: () => setPanel("updates") },
+        { icon: RefreshCw, label: "Flick Update Center", sub: "Live updates, release notes & APK", onClick: () => setPanel("updates") },
         { icon: Film, label: "Welcome Screen", sub: "View launch screen", onClick: () => { onClose(); navigate("/intro"); } },
         { icon: Bookmark, label: "Saved", sub: "View collection", onClick: () => setPanel("saved") },
         { icon: Archive, label: "Archive", sub: String(prefs.archivedPosts?.length ?? 0), onClick: () => setPanel("archive") },

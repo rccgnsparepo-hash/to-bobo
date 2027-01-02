@@ -8,7 +8,8 @@ export type SpaceTab =
   | "prep"
   | "recordings"
   | "schedule"
-  | "discover";
+  | "discover"
+  | "alumni";
 
 // ==================== 1. GO LIVE & BROADCASTING ====================
 export type LiveSessionStatus = "scheduled" | "starting" | "live" | "ending" | "ended";

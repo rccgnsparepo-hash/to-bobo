@@ -31,10 +31,13 @@ import {
   getStoryViews,
   recordStoryView,
   addStoryReaction,
+  toggleStoryReaction,
+  getMyStoryReaction,
   listenStoryViews,
   type StoryViewsData,
 } from "@/lib/storyViews";
 import { useAuth } from "@/lib/auth";
+import { syncReadStory } from "@/lib/native/notificationSync";
 import { notify } from "@/lib/notify";
 import { encodeStoryReplySnippet } from "@/lib/storyReply";
 import { supabase } from "@/integrations/supabase/client";
@@ -152,6 +155,11 @@ export function StoryViewer({
           setViewsData(remoteData);
         });
       });
+    }
+
+    // Automatically sync read state & dismiss matching active Android notification for this story
+    if (user?.id) {
+      void syncReadStory(seg.id, user.id);
     }
 
     // If viewer is ANOTHER user (not author), record their real view with timestamp
@@ -425,18 +433,20 @@ export function StoryViewer({
     const currentAuthorId = seg?.author_id || group?.author?.id;
     // STRICT RULE: An author can NEVER react to their own story!
     if (isOwner || (user && currentAuthorId && user.id === currentAuthorId)) {
-      console.warn("[StoryViewer] Rejected self-reaction: author cannot react to their own story.");
+      return;
+    }
+    if (!user?.id) {
+      toast.error("Please sign in to react to stories");
       return;
     }
 
-    const actor = profile || {
-      id: user?.id || "u-current",
-      handle: "me",
-      display_name: "You",
-      avatar_url: null,
+    const actor = {
+      id: user.id,
+      handle: profile?.handle || "user",
+      display_name: profile?.display_name || profile?.handle || "Flick User",
+      avatar_url: profile?.avatar_url || null,
     };
-    
-    // addStoryReaction safely records the viewer's reaction and notifies author
+
     const updated = await addStoryReaction(seg.id, actor, emoji, currentAuthorId);
     const cleanViewers = currentAuthorId
       ? updated.viewers.filter((v) => v.id !== currentAuthorId && !v.id.startsWith("u-"))
@@ -446,6 +456,13 @@ export function StoryViewer({
       totalCount: cleanViewers.length,
       viewers: cleanViewers,
     });
+    if (emoji === "❤️") {
+      setLikedIds((prev) => {
+        const next = new Set(prev);
+        next.add(seg.id);
+        return next;
+      });
+    }
 
     // Floating reaction animation
     const id = `float-${Date.now()}-${Math.random()}`;
@@ -591,15 +608,74 @@ export function StoryViewer({
     }
   };
 
-  const handleToggleHeart = () => {
+  const handleToggleHeart = async () => {
     if (!seg || isOwner) return;
+    if (!user?.id) {
+      toast.error("Please sign in to like stories");
+      return;
+    }
+    const currentAuthorId = seg?.author_id || group?.author?.id;
+    const wasLiked = likedIds.has(seg.id);
+    // Optimistic toggle
     setLikedIds((prev) => {
       const next = new Set(prev);
-      next.add(seg.id);
+      if (wasLiked) next.delete(seg.id);
+      else next.add(seg.id);
       return next;
     });
-    void handleQuickReaction("❤️");
+
+    const actor = {
+      id: user.id,
+      handle: profile?.handle || "user",
+      display_name: profile?.display_name || profile?.handle || "Flick User",
+      avatar_url: profile?.avatar_url || null,
+    };
+    const { data, activeEmoji } = await toggleStoryReaction(
+      seg.id,
+      actor,
+      "❤️",
+      currentAuthorId,
+      { toggleOffIfSame: true },
+    );
+    const cleanViewers = currentAuthorId
+      ? data.viewers.filter((v) => v.id !== currentAuthorId && !v.id.startsWith("u-"))
+      : data.viewers.filter((v) => !v.id.startsWith("u-"));
+    setViewsData({ ...data, totalCount: cleanViewers.length, viewers: cleanViewers });
+    setLikedIds((prev) => {
+      const next = new Set(prev);
+      if (activeEmoji === "❤️") next.add(seg.id);
+      else next.delete(seg.id);
+      return next;
+    });
+
+    if (activeEmoji === "❤️") {
+      const id = `float-${Date.now()}-${Math.random()}`;
+      setFloatingEmojis((prev) => [...prev, { id, emoji: "❤️" }]);
+      setTimeout(() => {
+        setFloatingEmojis((prev) => prev.filter((item) => item.id !== id));
+      }, 1400);
+    }
   };
+
+  // Hydrate persisted heart reaction state when changing story segments
+  useEffect(() => {
+    if (!seg?.id || !user?.id || isOwner) return;
+    let cancelled = false;
+    void getMyStoryReaction(seg.id, user.id).then((emoji) => {
+      if (cancelled || !emoji) return;
+      if (emoji === "❤️") {
+        setLikedIds((prev) => {
+          if (prev.has(seg.id)) return prev;
+          const next = new Set(prev);
+          next.add(seg.id);
+          return next;
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [seg?.id, user?.id, isOwner]);
 
   if (!groups || !group || !seg) return null;
 

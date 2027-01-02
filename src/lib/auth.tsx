@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/client";
 import {
   readPersistentAuthItem,
   writePersistentAuthItem,
@@ -97,6 +97,12 @@ function saveCachedOfflineProfile(p: Profile | null) {
 
 function emitAuthReady(s: Session | null) {
   if (typeof window === "undefined" || !s?.user?.id || !s.access_token) return;
+  try {
+    const bridge = (window as unknown as {
+      FlickAndroid?: { syncAuthBridge?: (url: string, key: string, token: string, uid: string) => void };
+    }).FlickAndroid;
+    bridge?.syncAuthBridge?.(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, s.access_token, s.user.id);
+  } catch {}
   window.dispatchEvent(
     new CustomEvent("flick:auth-ready", {
       detail: { userId: s.user.id, accessToken: s.access_token },
@@ -418,6 +424,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       writePersistentAuthItem(MANUAL_SIGNOUT_KEY, "1");
       sessionStorage.setItem(MANUAL_SIGNOUT_KEY, "1");
       await cleanupBackgroundOnLogout();
+      try {
+        const bridge = (window as unknown as { FlickAndroid?: { clearAuthBridge?: () => void } }).FlickAndroid;
+        bridge?.clearAuthBridge?.();
+      } catch {}
       saveCachedOfflineSession(null);
       saveCachedOfflineProfile(null);
       setSessionExpired(false);

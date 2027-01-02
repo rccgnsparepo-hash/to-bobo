@@ -1,6 +1,7 @@
 import {
   isLiveKitServerConfigured,
   mintLiveKitAccessToken,
+  verifySupabaseBearerUser,
 } from "../../src/server/livekitTokenHandler";
 
 export default async function handler(req: any, res: any) {
@@ -22,8 +23,9 @@ export default async function handler(req: any, res: any) {
   }
 
   const authHeader = String(req.headers?.authorization || "");
-  if (!authHeader.startsWith("Bearer ") || authHeader.length < 20) {
-    res.status(401).json({ error: "Authentication token required." });
+  const authCheck = await verifySupabaseBearerUser(authHeader);
+  if (!authCheck.ok) {
+    res.status(authCheck.status).json({ error: authCheck.error });
     return;
   }
 
@@ -32,11 +34,15 @@ export default async function handler(req: any, res: any) {
     res.status(400).json({ error: "roomName and participantIdentity are required." });
     return;
   }
+  if (String(participantIdentity).trim() !== authCheck.userId) {
+    res.status(403).json({ error: "Participant identity does not match authenticated user." });
+    return;
+  }
 
   try {
     const result = await mintLiveKitAccessToken({
       roomName: String(roomName),
-      participantIdentity: String(participantIdentity),
+      participantIdentity: authCheck.userId,
       participantName: participantName ? String(participantName) : undefined,
     });
     res.status(200).json(result);

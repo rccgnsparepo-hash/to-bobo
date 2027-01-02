@@ -1,5 +1,6 @@
 import { useParams, Link, useSearchParams, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
+import { syncReadConversation } from "@/lib/native/notificationSync";
 import {
   ArrowLeft,
   Send,
@@ -100,6 +101,8 @@ import { applySmartSpaceAutocorrect } from "@/lib/smartAutocorrect";
 import { tokenizeMessageLinks } from "@/lib/linkify";
 import { MusicShareCard } from "@/components/music/MusicShareCard";
 import { formatMusicSharePreview, parseMusicShareMessage, stripMusicShareToken } from "@/lib/music/musicShare";
+import { DiscoverChatPreviewCard } from "@/components/discover/DiscoverChatPreviewCard";
+import { parseDiscoverShareMessage, stripDiscoverShareToken } from "@/lib/discover/discoverShare";
 import { parseStoryReplySnippet, storyDeepLinkPath } from "@/lib/storyReply";
 import { ForwardMessageModal } from "@/components/chat/ForwardMessageModal";
 import { cacheMessagesForThread, readCachedMessagesForThread } from "@/lib/localDb";
@@ -111,7 +114,8 @@ import {
   type ActiveTyper,
   type ActivePresenceUser,
 } from "@/lib/chat/typingPresenceService";
-import { TypingPushLifecycle } from "@/lib/chat/typingLifecycle";
+import { ChatBackground } from "@/components/chat/ChatBackground";
+import { readChatBgMode, writeChatBgMode, type ChatBgMode } from "@/lib/chat/chatBackground";
 import { FlickLivePresence } from "@/components/presence/FlickLivePresence";
 import { readAppPrefs } from "@/lib/appPrefs";
 import { CAMERA_FLICK_PREFIX, getDisplayMediaCaption } from "@/lib/chat/messageKind";
@@ -565,43 +569,11 @@ export default function ThreadPage() {
     connectionState !== "offline" &&
     (isPeerLive || isAnyPeerTyping || isPeerInChat || isOnline || hasRecentMessage);
   const typingRoomId = useMemo(() => (user && userId ? [user.id, userId].sort().join(":") : null), [user, userId]);
-  const typingPushLifecycleRef = useRef<TypingPushLifecycle | null>(null);
-
+  const [bgModePref, setBgModePref] = useState<ChatBgMode>("doodles");
   useEffect(() => {
-    if (!user || !userId || !typingRoomId) return;
-    const senderName = profile?.display_name || (profile?.handle ? `@${profile.handle}` : "Someone");
-    const lifecycle = new TypingPushLifecycle({
-      idleStopMs: 9000,
-      startCooldownMs: 25000,
-      isEnabled: () => typingPresenceService.isTypingEnabled() && readAppPrefs().typingPushAlerts,
-      onDispatch: ({ kind, conversationId, sessionId, recipientIds, timestamp }) => {
-        void notify({
-          kind,
-          actor: {
-            id: user.id,
-            display_name: senderName,
-            handle: profile?.handle || "user",
-            avatar_url: profile?.avatar_url,
-          },
-          data: {
-            recipient_id: userId,
-            senderId: user.id,
-            conversation_id: conversationId,
-            typing_session_id: sessionId,
-            created_at: timestamp,
-          },
-          recipients: recipientIds,
-          url: `/messages/${user.id}`,
-          dedupe_id: `typing:${kind}:${sessionId}`,
-        });
-      },
-    });
-    typingPushLifecycleRef.current = lifecycle;
-    return () => {
-      lifecycle.dispose();
-      typingPushLifecycleRef.current = null;
-    };
-  }, [user, userId, typingRoomId, profile?.display_name, profile?.handle, profile?.avatar_url]);
+    setBgModePref(readChatBgMode(userId, bg));
+  }, [userId, bg]);
+  const effectiveBgMode: ChatBgMode = bg ? "custom" : bgModePref === "plain" ? "plain" : "doodles";
 
   useEffect(() => {
     if (!user || !typingRoomId) return;
@@ -652,11 +624,7 @@ export default function ThreadPage() {
       at: typingAt,
     });
 
-    // Smart typing push lifecycle (start -> stop-without-sending OR replaced by message-sent).
-    // Strictly zero draft content or characters ever leave the composer.
-    if (typingRoomId) {
-      typingPushLifecycleRef.current?.onTypingActivity(typingRoomId, [userId], isTyping, typingAt);
-    }
+    // Ephemeral real-time typing signal only — never triggers push notifications.
   };
 
   const scrollToBottom = (instant = false) => {
@@ -816,6 +784,9 @@ export default function ThreadPage() {
         if (clearedNotifs && clearedNotifs.length > 0) {
           didClearUnread = true;
           window.dispatchEvent(new Event("flick:notifications-updated"));
+        }
+        if (userId) {
+          void syncReadConversation(userId);
         }
       }
 
@@ -1368,7 +1339,6 @@ export default function ThreadPage() {
       }
       if (typingRoomId) {
         typingPresenceService.onMessageSent(typingRoomId);
-        typingPushLifecycleRef.current?.markMessageSent(typingRoomId);
       }
 
       try {
@@ -1407,7 +1377,6 @@ export default function ThreadPage() {
     }
     if (typingRoomId) {
       typingPresenceService.onMessageSent(typingRoomId);
-      typingPushLifecycleRef.current?.markMessageSent(typingRoomId);
     }
     if (typingInactivityTimerRef.current) {
       window.clearTimeout(typingInactivityTimerRef.current);
@@ -2270,6 +2239,21 @@ export default function ThreadPage() {
   };
 
   const renderMessageContentWithLinks = (content: string, mine: boolean) => {
+    const discoverPayload = parseDiscoverShareMessage(content);
+    if (discoverPayload) {
+      const cleaned = stripDiscoverShareToken(content);
+      return (
+        <div className="px-2.5 py-2 space-y-2">
+          <DiscoverChatPreviewCard payload={discoverPayload} isSender={mine} />
+          {cleaned && (
+            <div className="px-1.5 break-words text-[14px] font-normal leading-relaxed select-text cursor-text text-inherit">
+              {cleaned}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     const musicPayload = parseMusicShareMessage(content);
     const cleaned = musicPayload ? stripMusicShareToken(content) : content;
     const tokens = tokenizeMessageLinks(cleaned);
@@ -2346,9 +2330,6 @@ export default function ThreadPage() {
     <div
       className="flex flex-col flex-1 h-full min-h-0 relative min-w-0 overflow-hidden bg-background"
       style={{
-        ...(bg
-          ? { backgroundImage: `url(${bg})`, backgroundSize: "cover", backgroundPosition: "center" }
-          : {}),
         fontFamily: FONT_MAP[fontFamily] ?? undefined,
       }}
       onDragOver={(e) => {
@@ -2364,10 +2345,7 @@ export default function ThreadPage() {
         }
       }}
     >
-      {/* Subtle wallpaper darkening scrim so chat bubbles and UI elements remain high-contrast */}
-      {bg && (
-        <div className="absolute inset-0 bg-black/45 backdrop-blur-[0.5px] pointer-events-none z-0" />
-      )}
+      <ChatBackground mode={effectiveBgMode} customUrl={bg} />
 
       {/* Pinned Top Navigation Header — sits structurally above the scrolling message stream so it never disappears or twitches */}
       <header className="shrink-0 relative z-30 bg-background/95 border-b border-border/80 px-2.5 sm:px-4 py-2 flex items-center justify-between gap-2 min-w-0 shadow-sm">
@@ -2605,23 +2583,52 @@ export default function ThreadPage() {
                     exit={{ opacity: 0, scale: 0.94, y: 4 }}
                     className="absolute right-0 mt-2 w-56 bg-popover border border-border rounded-2xl p-1.5 z-50 shadow-2xl space-y-0.5"
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMoreMenu(false);
-                        bgInputRef.current?.click();
-                      }}
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 text-foreground hover:bg-secondary transition cursor-pointer"
-                    >
-                      <ImageIcon className="w-4 h-4 text-snap shrink-0" />
-                      <span>{bg ? "Change wallpaper" : "Set wallpaper"}</span>
-                    </button>
+                    <div className="px-2.5 pt-1.5 pb-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
+                        Chat Background
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(["doodles", "plain", "custom"] as ChatBgMode[]).map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={async () => {
+                              if (opt === "custom") {
+                                setShowMoreMenu(false);
+                                bgInputRef.current?.click();
+                                return;
+                              }
+                              setShowMoreMenu(false);
+                              setBgModePref(opt);
+                              writeChatBgMode(userId, opt);
+                              if (bg) {
+                                setBg(null);
+                                localStorage.removeItem(`flick:chat_bg:${userId}`);
+                                if (user && userId) {
+                                  await persistChatSettings(user.id, userId, { bg_url: null });
+                                }
+                              }
+                              toast.success(opt === "doodles" ? "Flick Doodles active" : "Plain background active");
+                            }}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-semibold capitalize transition cursor-pointer ${
+                              effectiveBgMode === opt
+                                ? "bg-snap text-snap-foreground"
+                                : "bg-secondary text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     {bg && (
                       <button
                         type="button"
                         onClick={async () => {
                           setShowMoreMenu(false);
                           setBg(null);
+                          setBgModePref("doodles");
+                          writeChatBgMode(userId, "doodles");
                           localStorage.removeItem(`flick:chat_bg:${userId}`);
                           if (user && userId) {
                             const { error } = await persistChatSettings(user.id, userId, { bg_url: null });
@@ -2630,12 +2637,12 @@ export default function ThreadPage() {
                               return;
                             }
                           }
-                          toast.success("Wallpaper reset to default");
+                          toast.success("Reset to Flick Doodles");
                         }}
                         className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
                       >
                         <X className="w-4 h-4 shrink-0" />
-                        <span>Remove wallpaper</span>
+                        <span>Remove custom photo</span>
                       </button>
                     )}
                     <button

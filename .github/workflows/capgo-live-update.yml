@@ -1,0 +1,141 @@
+name: Capgo Live Update Publish
+
+on:
+  # Manual trigger with explicit channel selection so experimental commits never hit production.
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Capgo target release channel"
+        required: true
+        type: choice
+        default: "testing"
+        options:
+          - development
+          - testing
+          - production
+      bundle_version:
+        description: "Optional version label (defaults to package.json + run number)"
+        required: false
+        type: string
+        default: ""
+      comment:
+        description: "Optional release note shown in Flick Update Center"
+        required: false
+        type: string
+        default: ""
+
+  # Optional automatic publishing ONLY for dedicated release/* branches -> testing channel.
+  push:
+    branches:
+      - "release/**"
+
+concurrency:
+  group: capgo-live-update-${{ github.ref }}-${{ inputs.channel || 'testing' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish-live-update:
+    name: Build & Publish Capgo Live Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify Capgo credentials
+        env:
+          CAPGO_TOKEN: ${{ secrets.CAPGO_TOKEN }}
+        run: |
+          if [ -z "$CAPGO_TOKEN" ]; then
+            echo "::error::Missing CAPGO_TOKEN repository secret. Add it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci || npm install --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: Determine target channel and bundle version
+        id: meta
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.bundle_version }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_CHANNEL" ]; then
+            CHANNEL="$INPUT_CHANNEL"
+          else
+            CHANNEL="testing"
+          fi
+
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="$INPUT_VERSION"
+          else
+            BASE_VER=$(node -p "require('./package.json').version || '1.0.0'")
+            VERSION="${BASE_VER}.${RUN_NUMBER}"
+          fi
+
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Target Capgo channel: $CHANNEL | Bundle version: $VERSION"
+
+      - name: Build production web bundle
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://lyuwkxfqgknaddmmigek.supabase.co' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx5dXdreGZxZ2tuYWRkbW1pZ2VrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3MDc0MjcsImV4cCI6MjA5NDI4MzQyN30.kn51u7xeL8MLJgxdvi4-dmvmFXss8Je9ASgp595ESio' }}
+          VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID || 'lyuwkxfqgknaddmmigek' }}
+          VITE_ONESIGNAL_APP_ID: ${{ secrets.VITE_ONESIGNAL_APP_ID }}
+          VITE_CAPGO_DEFAULT_CHANNEL: production
+        run: npm run build
+
+      - name: Verify built dist bundle
+        run: |
+          if [ ! -f "dist/index.html" ]; then
+            echo "::error::dist/index.html is missing after build. Aborting Capgo upload."
+            exit 1
+          fi
+          echo "Verified dist/index.html exists."
+          ls -lh dist/index.html
+
+      - name: Publish live bundle to Capgo Cloud
+        env:
+          CAPGO_TOKEN: ${{ secrets.CAPGO_TOKEN }}
+          CAPGO_PRIVATE_KEY: ${{ secrets.CAPGO_PRIVATE_KEY }}
+          TARGET_CHANNEL: ${{ steps.meta.outputs.channel }}
+          TARGET_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_COMMENT: ${{ inputs.comment }}
+        run: |
+          ARGS=(
+            bundle upload
+            --channel "$TARGET_CHANNEL"
+            --bundle "$TARGET_VERSION"
+            --tus
+            --delta
+            --version-exists-ok
+          )
+
+          if [ -n "$RELEASE_COMMENT" ]; then
+            ARGS+=(--comment "$RELEASE_COMMENT")
+          fi
+
+          if [ -n "$CAPGO_PRIVATE_KEY" ]; then
+            echo "End-to-end encryption v2 key detected — signing/encrypting live bundle."
+            ARGS+=(--key-data-v2 "$CAPGO_PRIVATE_KEY")
+          else
+            echo "No CAPGO_PRIVATE_KEY secret set — uploading standard HTTPS-protected delta bundle."
+          fi
+
+          npx @capgo/cli@latest "${ARGS[@]}"

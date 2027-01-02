@@ -20,6 +20,7 @@ export type UpdateKind = "none" | "ota-reload" | "sw-waiting" | "native-ota-zip"
 
 export type NativeAppUpdateInfo = {
   available: boolean;
+  capgoManaged?: boolean;
   versionCode: number;
   versionName: string;
   activeOtaBuildId: string;
@@ -201,6 +202,7 @@ export function getNativeAppUpdateInfo(): NativeAppUpdateInfo {
     if (!parsed || !parsed.available) return fallback;
     return {
       available: true,
+      capgoManaged: Boolean(parsed.capgoManaged),
       versionCode: Number(parsed.versionCode || 0),
       versionName: String(parsed.versionName || CURRENT_VERSION),
       activeOtaBuildId: String(parsed.activeOtaBuildId || ""),
@@ -482,16 +484,22 @@ export function evaluateManifestForUpdate(
       };
     }
 
-    const canDownloadOta = Boolean(
-      otaUrl &&
-        otaSha256 &&
-        otaBuildId &&
-        otaBuildId !== effectiveBuildId &&
-        otaBuildId !== opts.nativeInfo.badOtaBuildId,
-    );
+    // When Capgo manages live web bundles on Android, appUpdater.ts strictly checks
+    // version.json for native APK binary upgrades (avoiding duplicate OTA downloads/toasts).
+    const capgoManaged = Boolean(opts.nativeInfo.capgoManaged);
+    const canDownloadOta =
+      !capgoManaged &&
+      Boolean(
+        otaUrl &&
+          otaSha256 &&
+          otaBuildId &&
+          otaBuildId !== effectiveBuildId &&
+          otaBuildId !== opts.nativeInfo.badOtaBuildId,
+      );
     const serverDiffers =
-      latestVersion !== effectiveVersion ||
-      (effectiveBuildId !== "dev" && Boolean(data.buildId) && latestBuildId !== effectiveBuildId);
+      !capgoManaged &&
+      (latestVersion !== effectiveVersion ||
+        (effectiveBuildId !== "dev" && Boolean(data.buildId) && latestBuildId !== effectiveBuildId));
 
     const updateKind: UpdateKind = canDownloadOta
       ? "native-ota-zip"
@@ -895,7 +903,7 @@ export function startUpdateListener(onUpdate?: (info: AppUpdateInfo) => void): (
       onUpdate?.(info);
       toast("Android update available", {
         id: "flick-native-apk-update",
-        description: `Open Settings → App Updates to install Flick v${info.latestNativeVersionName || info.latestVersion}.`,
+        description: `Open Settings → Flick Update Center to install Flick v${info.latestNativeVersionName || info.latestVersion}.`,
         duration: 10000,
       });
       return;

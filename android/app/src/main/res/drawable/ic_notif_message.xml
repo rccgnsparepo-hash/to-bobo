@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Flick f mark -->
+    <path android:fillColor="#FFFFFF" android:pathData="M34,30 C34,21 41,14 51,14 C57,14 62,17 65,20 L59,29 C56,26 53,24 50,24 C47,24 45,26 45,30 L45,38 L61,38 L61,48 L45,48 L45,92 L32,92 L32,48 L20,48 L20,38 L32,38 L32,30 Z" />
+    <!-- Chat bubble badge -->
+    <path android:fillColor="#FFFFFF" android:pathData="M62,56 C62,52 65,49 69,49 L93,49 C97,49 100,52 100,56 L100,74 C100,78 97,81 93,81 L76,81 L65,91 L67,81 L69,81 C65,81 62,78 62,74 Z" />
+</vector>

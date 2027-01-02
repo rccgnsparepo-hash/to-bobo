@@ -8,8 +8,10 @@ import {
   ArrowUp,
   ArrowUpRight,
   Check,
+  CheckCircle2,
   ChevronDown,
   Copy,
+  Download,
   Heart,
   ListMusic,
   ListPlus,
@@ -32,6 +34,11 @@ import { toast } from "sonner";
 import { MusicArtwork } from "@/components/music/MusicArtwork";
 import { SyncedLyricsView } from "@/components/music/SyncedLyricsView";
 import { formatTrackDuration } from "@/lib/music/audiusClient";
+import {
+  downloadTrackOffline,
+  removeOfflineTrack,
+  useMusicOfflineCache,
+} from "@/lib/music/musicOfflineCache";
 import {
   addTrackToPlaylist,
   createUserPlaylist,
@@ -169,6 +176,7 @@ export function MusicFullPlayer({
   const navigate = useNavigate();
   const player = useMusicPlayer();
   const library = useMusicLibrary();
+  const offline = useMusicOfflineCache();
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const track = player.currentTrack;
 
@@ -180,6 +188,8 @@ export function MusicFullPlayer({
 
   const liked = library.likedTracks.some((t) => t.id === track.id);
   const dur = player.duration > 0 ? player.duration : track.durationSec || 0;
+  const isCachedOffline = Boolean(offline.tracks[track.id]);
+  const isDownloadingOffline = Boolean(offline.downloadingTrackIds[track.id]);
 
   const overlay = (
     <AnimatePresence>
@@ -421,6 +431,56 @@ export function MusicFullPlayer({
                 >
                   <ListPlus className="w-4 h-4" />
                   <span>Playlist</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!track.streamable) {
+                      toast.error("This track is unavailable for offline download.");
+                      return;
+                    }
+                    if (isDownloadingOffline) return;
+                    if (isCachedOffline) {
+                      await removeOfflineTrack(track.id);
+                      toast.success("Removed from offline downloads");
+                      return;
+                    }
+                    toast(`Downloading "${track.title}" for offline play…`);
+                    const ok = await downloadTrackOffline(track);
+                    if (ok) {
+                      toast.success(`Downloaded "${track.title}" for offline & Cache Mode`);
+                    } else {
+                      toast.error("Could not download track. Check connection and retry.");
+                    }
+                  }}
+                  aria-label={isCachedOffline ? "Downloaded offline" : "Download offline"}
+                  title={
+                    isCachedOffline
+                      ? "Saved for offline / Cache Mode (tap to remove)"
+                      : "Download for offline / Cache Mode"
+                  }
+                  className={`flex items-center gap-2 px-3 py-2 rounded-full text-xs font-medium transition ${
+                    isCachedOffline
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : isDownloadingOffline
+                        ? "bg-[#ff375f]/20 text-[#ff375f]"
+                        : "text-white/75 hover:text-white hover:bg-white/10"
+                  }`}
+                >
+                  {isDownloadingOffline ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#ff375f]" />
+                  ) : isCachedOffline ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isDownloadingOffline
+                      ? "Downloading…"
+                      : isCachedOffline
+                        ? "Downloaded"
+                        : "Download"}
+                  </span>
                 </button>
                 <button
                   type="button"

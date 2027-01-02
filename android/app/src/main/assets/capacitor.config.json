@@ -27,6 +27,25 @@
 			"showSpinner": false,
 			"androidSplashResourceName": "splash",
 			"androidScaleType": "CENTER_CROP"
+		},
+		"CapacitorUpdater": {
+			"autoUpdate": "onlyDownload",
+			"defaultChannel": "production",
+			"allowSetDefaultChannel": true,
+			"persistDefaultChannelOnReinstall": true,
+			"appReadyTimeout": 10000,
+			"responseTimeout": 20,
+			"periodCheckDelay": 1800,
+			"autoDeleteFailed": true,
+			"autoDeletePrevious": true,
+			"resetWhenUpdate": true,
+			"keepUrlPathAfterReload": true,
+			"httpsOnly": true,
+			"allowHttpsToHttpRedirect": false,
+			"allowModifyUrl": false,
+			"allowModifyAppId": false,
+			"disableJSLogging": true,
+			"osLogging": true
 		}
 	}
 }

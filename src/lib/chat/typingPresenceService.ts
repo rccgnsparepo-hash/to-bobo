@@ -28,15 +28,17 @@ export type TypingEventType =
 export type EphemeralPayload = {
   conversation_id: string;
   sender_id: string;
+  session_id?: string;
   event: TypingEventType;
   display_name?: string;
   avatar_url?: string | null;
-  // Ephemeral sequence/timestamp for rate limiting
+  // Ephemeral sequence/timestamp for deduplication and ordering
   seq?: number;
 };
 
 export type ActiveTyper = {
   sender_id: string;
+  session_id?: string;
   display_name?: string;
   avatar_url?: string | null;
   lastSeenAt: number;
@@ -62,11 +64,12 @@ type GlobalTypingListener = (data: {
   displayName?: string;
 }) => void;
 
+const START_DEBOUNCE_MS = 220;
 const HEARTBEAT_INTERVAL_MS = 3000;
-const IDLE_TIMEOUT_MS = 4000;
-const RECEIVER_TTL_MS = 5000;
-const STOP_TRANSITION_MS = 200;
-const MIN_SEND_INTERVAL_MS = 1000;
+const IDLE_TIMEOUT_MS = 8500;
+const RECEIVER_TTL_MS = 10000;
+const STOP_TRANSITION_MS = 180;
+const MIN_SEND_INTERVAL_MS = 750;
 
 class TypingPresenceManager {
   private currentUserId: string | null = null;
@@ -77,7 +80,10 @@ class TypingPresenceManager {
 
   // Sender state per conversation
   private isTypingMap = new Map<string, boolean>();
+  private sessionIdMap = new Map<string, string>();
+  private seqMap = new Map<string, number>();
   private lastSentTimeMap = new Map<string, number>();
+  private startDebounceMap = new Map<string, number>();
   private heartbeatIntervalMap = new Map<string, number>();
   private idleTimeoutMap = new Map<string, number>();
   private currentOpenChatId: string | null = null;
@@ -85,6 +91,7 @@ class TypingPresenceManager {
   // Receiver state per conversation
   private activeTypers = new Map<string, Map<string, ActiveTyper>>();
   private inChatUsers = new Map<string, Map<string, ActivePresenceUser>>();
+  private lastSeenSeqMap = new Map<string, number>();
   private stopGraceTimers = new Map<string, number>(); // key: `${convId}:${senderId}`
 
   // Listeners
@@ -264,36 +271,45 @@ class TypingPresenceManager {
     }
 
     const isCurrentlyTyping = Boolean(this.isTypingMap.get(conversationId));
-    const now = Date.now();
 
     if (!isCurrentlyTyping) {
-      // First keystroke -> typing:start
-      this.isTypingMap.set(conversationId, true);
-      this.broadcastEvent(conversationId, "typing:start");
-      this.lastSentTimeMap.set(conversationId, now);
-
-      // Start periodic heartbeat
-      this.startHeartbeat(conversationId);
-
-      // Broadcast to other tabs of this account to stay in sync
-      this.tabBus?.postMessage({
-        type: "local:typing:start",
-        conversationId,
-        tabId: this.tabId,
-      });
+      // Debounce initial typing:start slightly so accidental single-tap blips don't spam peers
+      if (!this.startDebounceMap.has(conversationId)) {
+        const debounceTimer = (setTimeout as any)(() => {
+          this.startDebounceMap.delete(conversationId);
+          if (!this.currentUserId || !this.isTypingEnabled()) return;
+          const sid =
+            this.sessionIdMap.get(conversationId) ||
+            `${this.tabId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+          this.sessionIdMap.set(conversationId, sid);
+          this.isTypingMap.set(conversationId, true);
+          this.broadcastEvent(conversationId, "typing:start");
+          this.lastSentTimeMap.set(conversationId, Date.now());
+          this.startHeartbeat(conversationId);
+          this.tabBus?.postMessage({
+            type: "local:typing:start",
+            conversationId,
+            sessionId: sid,
+            tabId: this.tabId,
+          });
+        }, START_DEBOUNCE_MS);
+        this.startDebounceMap.set(conversationId, debounceTimer as unknown as number);
+      }
     }
 
-    // Reset idle timeout (send typing:stop after 4s without input)
+    // Reset idle timeout (send typing:stop after 8.5s without input)
     this.resetIdleTimeout(conversationId);
   }
 
   public onComposerBlur(conversationId: string) {
+    this.clearStartDebounce(conversationId);
     if (this.isTypingMap.get(conversationId)) {
       this.stopTyping(conversationId);
     }
   }
 
   public onMessageSent(conversationId: string) {
+    this.clearStartDebounce(conversationId);
     if (this.isTypingMap.get(conversationId)) {
       this.stopTyping(conversationId);
     }
@@ -302,17 +318,27 @@ class TypingPresenceManager {
   public stopTyping(conversationId: string) {
     if (!conversationId || !this.currentUserId) return;
 
+    this.clearStartDebounce(conversationId);
     this.isTypingMap.set(conversationId, false);
     this.clearSenderTimers(conversationId);
 
-    // Broadcast stop
+    // Broadcast stop immediately
     this.broadcastEvent(conversationId, "typing:stop");
+    this.sessionIdMap.delete(conversationId);
 
     this.tabBus?.postMessage({
       type: "local:typing:stop",
       conversationId,
       tabId: this.tabId,
     });
+  }
+
+  private clearStartDebounce(conversationId: string) {
+    const dt = this.startDebounceMap.get(conversationId);
+    if (dt) {
+      clearTimeout(dt);
+      this.startDebounceMap.delete(conversationId);
+    }
   }
 
   private startHeartbeat(conversationId: string) {
@@ -347,6 +373,7 @@ class TypingPresenceManager {
   }
 
   private clearSenderTimers(conversationId: string) {
+    this.clearStartDebounce(conversationId);
     const hb = this.heartbeatIntervalMap.get(conversationId);
     if (hb) {
       clearInterval(hb);
@@ -436,12 +463,17 @@ class TypingPresenceManager {
     const ch = this.channels.get(conversationId);
     if (!ch) return;
 
+    const nextSeq = (this.seqMap.get(conversationId) || 0) + 1;
+    this.seqMap.set(conversationId, nextSeq);
+
     const payload: EphemeralPayload = {
       conversation_id: conversationId,
       sender_id: this.currentUserId,
+      session_id: this.sessionIdMap.get(conversationId) || `${this.tabId}-presence`,
       event,
       display_name: this.currentProfile?.display_name || undefined,
       avatar_url: this.currentProfile?.avatar_url || undefined,
+      seq: nextSeq,
     };
 
     ch.send({
@@ -475,6 +507,20 @@ class TypingPresenceManager {
 
     const senderKey = `${convId}:${payload.sender_id}`;
 
+    // Duplicate/out-of-order event prevention per session
+    if (payload.session_id && typeof payload.seq === "number") {
+      const seqKey = `${senderKey}:${payload.session_id}`;
+      const prevSeq = this.lastSeenSeqMap.get(seqKey);
+      if (prevSeq !== undefined && payload.seq <= prevSeq) {
+        return;
+      }
+      this.lastSeenSeqMap.set(seqKey, payload.seq);
+      if (this.lastSeenSeqMap.size > 300) {
+        const firstKey = this.lastSeenSeqMap.keys().next().value;
+        if (firstKey) this.lastSeenSeqMap.delete(firstKey);
+      }
+    }
+
     // 3. Per-chat override check
     const override = getChatPrivacyOverride(convId);
 
@@ -501,6 +547,7 @@ class TypingPresenceManager {
 
         convTypers.set(payload.sender_id, {
           sender_id: payload.sender_id,
+          session_id: payload.session_id,
           display_name: payload.display_name,
           avatar_url: payload.avatar_url,
           lastSeenAt: Date.now(),
@@ -618,9 +665,11 @@ class TypingPresenceManager {
         if (!msg || msg.tabId === this.tabId) return;
 
         if (msg.type === "local:typing:start" && msg.conversationId) {
-          // Another tab is actively typing, don't conflict
+          // Track sibling tab activity so duplicate start events are avoided
+          if (msg.sessionId) this.sessionIdMap.set(msg.conversationId, msg.sessionId);
         } else if (msg.type === "local:typing:stop" && msg.conversationId) {
-          // Sync stop
+          this.clearSenderTimers(msg.conversationId);
+          this.isTypingMap.set(msg.conversationId, false);
         }
       };
     } catch {}

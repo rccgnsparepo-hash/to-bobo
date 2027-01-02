@@ -66,6 +66,11 @@
             android:name=".FlickCallActionReceiver"
             android:exported="false" />
 
+        <!-- Native notification Quick Reply & Mark as Read handler -->
+        <receiver
+            android:name=".FlickMessageActionReceiver"
+            android:exported="false" />
+
         <!-- Android 14+ compliant foreground service for active ongoing calls only -->
         <service
             android:name=".FlickCallForegroundService"

@@ -7,12 +7,16 @@ import { isPushCategoryEnabled } from "@/lib/notifications/pushPolicy";
 import { getAppOrigin } from "@/lib/appLinks";
 import { isNativePlatform } from "@/lib/native/platform";
 
+import { formatMessageNotification } from "@/lib/notifications/messagePreview";
+
 export type NotifyKind =
   | "post"
   | "news"
   | "message"
   | "group_message"
   | "story"
+  | "story_reply"
+  | "story_reaction"
   | "comment"
   | "reply"
   | "like"
@@ -32,6 +36,19 @@ export type NotifyKind =
   | "call_end"
   | "call_missed"
   | "call_answered"
+  | "music_release"
+  | "artist_update"
+  | "product_update"
+  | "feature_announcement"
+  | "app_update"
+  | "mtu_space"
+  | "alumni_announcement"
+  | "alumni_event"
+  | "alumni_opportunity"
+  | "alumni_reply"
+  | "profile_reminder"
+  | "posting_reminder"
+  | "reengage_reminder"
   | "verification"
   | "system"
   | "other";
@@ -208,59 +225,64 @@ function scrubRemoteData(data: Record<string, unknown> | undefined): Record<stri
   return out;
 }
 
+const TYPING_BLOCKED_KINDS = new Set<string>([
+  "typing",
+  "typing_start",
+  "typing_stop",
+  "typing_sent",
+]);
+
 /** Dispatch directly to Flick's standalone /api/notify backend -> OneSignal REST API -> FCM. */
 async function send(input: NotifyInput, attempts = 3): Promise<boolean> {
+  // Permanently block all typing notifications from entering the push pipeline.
+  if (TYPING_BLOCKED_KINDS.has(input.kind)) return true;
+
   const endpoint = getNotifyEndpoint();
   const origin = getAppOrigin();
+  const prefs = readAppPrefs();
   const isPrivateDm = PRIVATE_MESSAGE_NOTIFY_KINDS.has(input.kind);
-  const showSenderName = readAppPrefs().showMessagePreviewInPush === true;
   const cleanData = scrubRemoteData(input.data);
   const isCameraFlick = cleanData.is_camera_flick === true;
-  const isGroupMessage = input.kind === "group_message";
-  const isTypingEvent =
-    input.kind === "typing" ||
-    input.kind === "typing_start" ||
-    input.kind === "typing_stop" ||
-    input.kind === "typing_sent";
-  const actorLabel =
-    input.actor?.display_name?.trim() ||
-    (input.actor?.handle ? `@${input.actor.handle.replace(/^@+/, "")}` : "") ||
-    "Someone";
-  const typingTitle =
-    input.kind === "typing_stop"
-      ? `${actorLabel} was typing but didn't send a message`
-      : input.kind === "typing_sent"
-        ? `${actorLabel} sent you a message`
-        : `${actorLabel} is typing…`;
+  const rawMediaType = typeof cleanData.media_type === "string" ? cleanData.media_type : undefined;
+  const rawFileName = typeof cleanData.file_name === "string" ? cleanData.file_name : undefined;
+  const rawDurationSec = typeof cleanData.duration_sec === "number" ? cleanData.duration_sec : undefined;
+  const rawGroupName = typeof cleanData.group_name === "string" ? cleanData.group_name : undefined;
+
+  const dmPreview = isPrivateDm
+    ? formatMessageNotification({
+        senderName: input.actor?.display_name,
+        senderHandle: input.actor?.handle,
+        senderAvatarUrl: input.actor?.avatar_url,
+        groupName: input.kind === "group_message" ? rawGroupName || "Group chat" : null,
+        text: input.message,
+        mediaType: rawMediaType,
+        fileName: rawFileName,
+        durationSec: rawDurationSec,
+        isCameraFlick,
+        showContent: prefs.notifShowMessageContent !== false,
+        showSenderName: prefs.notifShowSenderName !== false,
+        showProfilePicture: prefs.notifShowProfilePicture !== false,
+        hideOnLockScreen: prefs.notifLockScreenPreviewsOnlyUnlocked === true,
+      })
+    : null;
+
   const payload = {
     ...input,
-    // STRICT PRIVACY: never transmit private DM bodies, attachments, or typing drafts to the push gateway.
-    title: isTypingEvent
-      ? typingTitle
-      : isPrivateDm
-        ? isGroupMessage
-          ? "New group message"
-          : showSenderName && input.actor?.display_name
-            ? `New message from ${input.actor.display_name}`
-            : isCameraFlick
-              ? "New Flick"
-              : "New message"
-        : input.title,
-    message: isTypingEvent
-      ? input.kind === "typing_sent"
-        ? "Tap to read your message"
-        : "Tap to open chat"
-      : isPrivateDm
-        ? isGroupMessage
-          ? "You have a new group message on Flick."
-          : isCameraFlick
-            ? "You have a new Flick."
-            : "You have a new message on Flick."
-        : input.message,
+    title: dmPreview ? dmPreview.title : input.title,
+    message: dmPreview ? dmPreview.body : input.message,
     recipients: input.recipients ?? [],
     data: {
       ...cleanData,
-      ...(isPrivateDm ? { show_sender_name: showSenderName } : {}),
+      ...(dmPreview
+        ? {
+            hide_content: prefs.notifShowMessageContent === false,
+            hide_sender: prefs.notifShowSenderName === false,
+            hide_avatar: prefs.notifShowProfilePicture === false,
+            lock_screen_private: prefs.notifLockScreenPreviewsOnlyUnlocked === true,
+            ...(dmPreview.mediaLabel ? { media_label: dmPreview.mediaLabel } : {}),
+            sent_at: Date.now(),
+          }
+        : {}),
       app_origin: origin,
     },
   };
@@ -365,27 +387,9 @@ async function insertInboxRowsIfNeeded(rows: any[]) {
 const recentLocalNotifications = new Map<string, number>();
 
 export async function notify(input: NotifyInput) {
-  // Smart typing lifecycle alerts update in place per conversation (no draft leak, no inbox row spam).
-  const isTypingLifecycle =
-    input.kind === "typing" ||
-    input.kind === "typing_start" ||
-    input.kind === "typing_stop" ||
-    input.kind === "typing_sent";
-  if (isTypingLifecycle) {
-    if (!isPushCategoryEnabled(input.kind)) return;
-    if (!readAppPrefs().typingPushAlerts) return;
-    const actorId = input.actor?.id ?? null;
-    const clean = (input.recipients ?? []).filter((r) => Boolean(r) && r !== actorId);
-    if (clean.length === 0) return;
-    const now = Date.now();
-    // Rate-limit only typing_start to prevent keystroke spam; stop/sent always pass through
-    // to cleanly update or replace the active typing notification in place.
-    if ((input.kind === "typing" || input.kind === "typing_start") && input.dedupe_id) {
-      const last = recentLocalNotifications.get(input.dedupe_id);
-      if (last && now - last < 20_000) return;
-      recentLocalNotifications.set(input.dedupe_id, now);
-    }
-    void send({ ...input, recipients: clean }, 1);
+  // Typing events are strictly ephemeral in-app indicators and must NEVER produce
+  // push notifications, inbox records, or Android notification-shade cards.
+  if (TYPING_BLOCKED_KINDS.has(input.kind)) {
     return;
   }
 
@@ -589,26 +593,33 @@ export async function notify(input: NotifyInput) {
         document.hasFocus();
       if (!isNativePlatform() && !isAppVisible && isPushCategoryEnabled(sanitizedInput.kind)) {
         const isPrivateDm = PRIVATE_MESSAGE_NOTIFY_KINDS.has(sanitizedInput.kind);
-        const isGroupMsg = sanitizedInput.kind === "group_message";
-        const allowPreview = readAppPrefs().showMessagePreviewInPush === true;
-        const safeLocalTitle = isGroupMsg
-          ? "New group message"
-          : isPrivateDm && !allowPreview
-            ? "New message"
-            : normalizedTitle;
-        const safeLocalBody = isGroupMsg
-          ? "You have a new group message on Flick."
-          : isPrivateDm
-            ? (sanitizedInput.data as { is_camera_flick?: boolean } | undefined)?.is_camera_flick
-              ? "You have a new Flick."
-              : "You have a new message on Flick."
-            : sanitizedInput.message ?? "";
+        const prefsNow = readAppPrefs();
+        const localPreview = isPrivateDm
+          ? formatMessageNotification({
+              senderName: sanitizedInput.actor?.display_name,
+              senderHandle: sanitizedInput.actor?.handle,
+              senderAvatarUrl: sanitizedInput.actor?.avatar_url,
+              groupName:
+                sanitizedInput.kind === "group_message"
+                  ? String((sanitizedInput.data as { group_name?: string } | undefined)?.group_name || "Group chat")
+                  : null,
+              text: sanitizedInput.message,
+              mediaType: (sanitizedInput.data as { media_type?: string } | undefined)?.media_type,
+              fileName: (sanitizedInput.data as { file_name?: string } | undefined)?.file_name,
+              durationSec: (sanitizedInput.data as { duration_sec?: number } | undefined)?.duration_sec,
+              isCameraFlick: (sanitizedInput.data as { is_camera_flick?: boolean } | undefined)?.is_camera_flick,
+              showContent: prefsNow.notifShowMessageContent !== false,
+              showSenderName: prefsNow.notifShowSenderName !== false,
+              showProfilePicture: prefsNow.notifShowProfilePicture !== false,
+              hideOnLockScreen: prefsNow.notifLockScreenPreviewsOnlyUnlocked === true,
+            })
+          : null;
         void sendSmartNativeNotification({
           kind: sanitizedInput.kind,
-          title: safeLocalTitle,
-          body: safeLocalBody,
+          title: localPreview ? localPreview.title : normalizedTitle,
+          body: localPreview ? localPreview.body : sanitizedInput.message ?? "",
           url: sanitizedInput.url,
-          icon: isPrivateDm && !allowPreview ? undefined : sanitizedInput.actor?.avatar_url,
+          icon: localPreview ? localPreview.avatarUrl : sanitizedInput.actor?.avatar_url,
           tag:
             sanitizedInput.dedupe_id ||
             `${sanitizedInput.kind}:${sanitizedInput.data ? JSON.stringify(sanitizedInput.data).slice(0, 60) : ""}`,

@@ -59,14 +59,38 @@ export type AppPrefs = {
   dataSavingMode: boolean;
   /** Show sender display name in remote push alerts (off by default; message text is never sent to OneSignal) */
   showMessagePreviewInPush: boolean;
-  /** Send and receive real-time typing push alerts outside open chat */
+  /** Deprecated: typing indicators are strictly in-app ephemeral and never sent as push */
   typingPushAlerts: boolean;
+  /** Granular message notification privacy controls */
+  notificationsGroups: boolean;
+  notifShowMessageContent: boolean;
+  notifShowSenderName: boolean;
+  notifShowProfilePicture: boolean;
+  notifLockScreenPreviewsOnlyUnlocked: boolean;
+  notifQuickReplyEnabled: boolean;
+  /** Call notification controls */
+  notificationsCalls: boolean;
+  notificationsMissedCalls: boolean;
+  notificationsCallSounds: boolean;
   /** News Wire breaking news push alerts */
   newsBreakingAlerts: boolean;
   /** News Wire alerts when followed creators publish new videos */
   newsCreatorVideoAlerts: boolean;
   /** News Wire trending video & story digests */
   newsTrendingAlerts: boolean;
+  /** Music alerts */
+  notificationsMusic: boolean;
+  notificationsArtistUpdates: boolean;
+  /** Product & feature announcements */
+  notificationsProductUpdates: boolean;
+  /** Community: MTU Space & Alumni */
+  notificationsMtuSpace: boolean;
+  notificationsAlumniSpace: boolean;
+  notificationsAlumniEvents: boolean;
+  /** Intelligent rule-based engagement reminders */
+  notificationsEngagementProfile: boolean;
+  notificationsEngagementPosting: boolean;
+  notificationsEngagementReengage: boolean;
   /** Enter key behavior in chat composer */
   enterKeyMode: "send" | "newline";
   /** Automatically download incoming chat media */
@@ -111,11 +135,29 @@ export const DEFAULT_APP_PREFS: AppPrefs = {
   backgroundUploads: true,
   socialNotificationsEnabled: true,
   dataSavingMode: false,
-  showMessagePreviewInPush: false,
-  typingPushAlerts: true,
+  showMessagePreviewInPush: true,
+  typingPushAlerts: false,
+  notificationsGroups: true,
+  notifShowMessageContent: true,
+  notifShowSenderName: true,
+  notifShowProfilePicture: true,
+  notifLockScreenPreviewsOnlyUnlocked: false,
+  notifQuickReplyEnabled: true,
+  notificationsCalls: true,
+  notificationsMissedCalls: true,
+  notificationsCallSounds: true,
   newsBreakingAlerts: true,
   newsCreatorVideoAlerts: true,
   newsTrendingAlerts: true,
+  notificationsMusic: true,
+  notificationsArtistUpdates: true,
+  notificationsProductUpdates: true,
+  notificationsMtuSpace: true,
+  notificationsAlumniSpace: true,
+  notificationsAlumniEvents: true,
+  notificationsEngagementProfile: true,
+  notificationsEngagementPosting: false,
+  notificationsEngagementReengage: true,
   enterKeyMode: "send",
   mediaAutoDownload: true,
   voicePlaybackSpeed: 1,
@@ -307,11 +349,19 @@ export function isNotificationCategoryEnabled(kind: string): boolean {
     case "chat":
     case "dm":
       return p.notificationsDMs;
+    case "group_message":
+      return p.notificationsDMs && p.notificationsGroups;
     case "typing":
     case "typing_start":
     case "typing_stop":
     case "typing_sent":
-      return p.notificationsDMs && p.typingPushAlerts;
+      // Typing events are strictly ephemeral in-app indicators, never notifications.
+      return false;
+    case "call":
+    case "call_invite":
+      return p.notificationsCalls;
+    case "call_missed":
+      return p.notificationsMissedCalls;
     case "like":
     case "reaction":
       return p.socialNotificationsEnabled && p.notificationsLikes;
@@ -322,6 +372,8 @@ export function isNotificationCategoryEnabled(kind: string): boolean {
     case "reply":
       return p.socialNotificationsEnabled && p.notificationsComments;
     case "story":
+    case "story_reaction":
+    case "story_reply":
       return p.socialNotificationsEnabled && p.notificationsStories;
     case "tag":
     case "mention":
@@ -337,6 +389,31 @@ export function isNotificationCategoryEnabled(kind: string): boolean {
     case "news_wire":
     case "institutional_news":
       return p.newsPopups;
+    case "music":
+    case "music_release":
+      return p.notificationsMusic;
+    case "artist_update":
+      return p.notificationsMusic && p.notificationsArtistUpdates;
+    case "product_update":
+    case "feature_announcement":
+    case "app_update":
+    case "whats_new":
+      return p.notificationsProductUpdates;
+    case "mtu_space":
+      return p.notificationsMtuSpace;
+    case "alumni":
+    case "alumni_announcement":
+    case "alumni_opportunity":
+    case "alumni_reply":
+      return p.notificationsAlumniSpace;
+    case "alumni_event":
+      return p.notificationsAlumniSpace && p.notificationsAlumniEvents;
+    case "profile_reminder":
+      return p.notificationsEngagementProfile;
+    case "posting_reminder":
+      return p.notificationsEngagementPosting;
+    case "reengage_reminder":
+      return p.notificationsEngagementReengage;
     default:
       return true;
   }

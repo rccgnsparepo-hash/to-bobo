@@ -28,6 +28,30 @@ const config: CapacitorConfig = {
       androidSplashResourceName: "splash",
       androidScaleType: "CENTER_CROP",
     },
+    CapacitorUpdater: {
+      // Check and download live bundles automatically without forcing a mid-session reload.
+      // Flick's Update Center + idle guards queue and apply updates safely when appropriate.
+      autoUpdate: "onlyDownload",
+      defaultChannel: "production",
+      allowSetDefaultChannel: true,
+      persistDefaultChannelOnReinstall: true,
+      appReadyTimeout: 10000,
+      responseTimeout: 20,
+      periodCheckDelay: 1800,
+      autoDeleteFailed: true,
+      autoDeletePrevious: true,
+      resetWhenUpdate: true,
+      keepUrlPathAfterReload: true,
+      httpsOnly: true,
+      allowHttpsToHttpRedirect: false,
+      allowModifyUrl: false,
+      allowModifyAppId: false,
+      disableJSLogging: true,
+      osLogging: true,
+      // To enable end-to-end signed/encrypted live updates (v2), place your PUBLIC key here
+      // and store the matching PRIVATE key ONLY in GitHub Actions secret CAPGO_PRIVATE_KEY.
+      // publicKey: "-----BEGIN RSA PUBLIC KEY-----\n...\n-----END RSA PUBLIC KEY-----",
+    },
   },
 };
 

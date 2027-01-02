@@ -17,6 +17,8 @@ import type { MusicTrack, RepeatMode } from "@/lib/music/types";
 
 const MUSIC_NOTIF_ID = 42420;
 let lastNotifKey = "";
+let lastSyncedLyricKey = "";
+let lastLyricSyncAt = 0;
 let actionsWired = false;
 let desktopNotif: Notification | null = null;
 
@@ -36,6 +38,7 @@ export interface MusicNotificationSyncOptions {
   repeat?: RepeatMode;
   currentTime?: number;
   duration?: number;
+  currentLyric?: string | null;
   force?: boolean;
 }
 
@@ -156,6 +159,8 @@ export async function syncNativeMusicNotification(
 
   if (!track) {
     lastNotifKey = "";
+    lastSyncedLyricKey = "";
+    lastLyricSyncAt = 0;
     lastNotifiedElectronTrackKey = "";
     if (desktopNotif) {
       try {
@@ -201,6 +206,10 @@ export async function syncNativeMusicNotification(
   // 1. Native Android APK MediaSession + Notification.MediaStyle Lock-Screen Service
   if (isNativePlatform() && androidBridge?.syncMusicPlayback) {
     try {
+      const sanitizedLyric =
+        typeof options?.currentLyric === "string"
+          ? options.currentLyric.replace(/[\r\n]+/g, " ").trim().slice(0, 120)
+          : undefined;
       androidBridge.syncMusicPlayback(
         JSON.stringify({
           trackId: track.id,
@@ -213,6 +222,7 @@ export async function syncNativeMusicNotification(
           currentTimeMs: Math.round(currentTime * 1000),
           durationMs: Math.round(duration * 1000),
           deepLinkUrl,
+          ...(sanitizedLyric !== undefined ? { currentLyric: sanitizedLyric } : {}),
         }),
       );
       return;
@@ -312,3 +322,51 @@ export async function syncNativeMusicNotification(
     }
   }
 }
+
+/**
+ * Silently updates only the current synced lyric line inside the active Android
+ * MediaSession / MediaStyle lock-screen card without sending push notifications
+ * or restarting a stopped playback service.
+ */
+export function syncNativeMusicLyricLine(
+  track: MusicTrack | null,
+  isPlaying: boolean,
+  lyricLine: string | null | undefined,
+  currentTimeSec?: number,
+): void {
+  if (!isNativePlatform()) return;
+  const androidBridge = getNativeMusicBridge();
+  if (!androidBridge?.syncMusicPlayback) return;
+
+  if (!track) {
+    lastSyncedLyricKey = "";
+    return;
+  }
+
+  const normalized = (lyricLine || "").replace(/[\r\n]+/g, " ").trim().slice(0, 120);
+  const nextKey = `${track.id}:${isPlaying ? "1" : "0"}:${normalized}`;
+  if (nextKey === lastSyncedLyricKey) return;
+
+  const now = Date.now();
+  if (normalized && now - lastLyricSyncAt < 350) return;
+
+  lastSyncedLyricKey = nextKey;
+  lastLyricSyncAt = now;
+
+  try {
+    androidBridge.syncMusicPlayback(
+      JSON.stringify({
+        trackId: track.id,
+        lyricOnly: true,
+        isPlaying,
+        currentLyric: normalized,
+        ...(typeof currentTimeSec === "number" && Number.isFinite(currentTimeSec)
+          ? { currentTimeMs: Math.max(0, Math.round(currentTimeSec * 1000)) }
+          : {}),
+      }),
+    );
+  } catch {
+    /* ignore bridge errors */
+  }
+}
+
